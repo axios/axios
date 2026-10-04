@@ -63,3 +63,13 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
   - **pino:** pino's default `err` serializer copies the error's enumerable properties and never calls `toJSON()`, so `serializeErrorResponse` and `redact` do not apply there and pino logs the raw `response`; pass a custom `err` serializer that calls `error.toJSON()` to use them.
 - **Examples:** `catch (error) { console.log(error.toJSON()); }` with `serializeErrorResponse: true` and optional `redact: ['Authorization', 'set-cookie']`. For pino: `pino({ serializers: { err: (err) => (axios.isAxiosError(err) ? err.toJSON() : pino.stdSerializers.err(err)) } })`.
 - **Notes:** The security page `redact` row currently describes config redaction only; extend it to cover the response snapshot and the string-body limitation.
+
+### Nested URL-encoded Buffer fields
+
+- **Change:** Preserve nested Buffer field names during automatic URL-encoded serialization in Node.
+- **Source:** [PR #11290](https://github.com/axios/axios/pull/11290), [issue #11289](https://github.com/axios/axios/issues/11289), and the Node URL-encoded Buffer fields entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** README's automatic serialization to URLSearchParams section and the corresponding documentation page.
+- **Required content:** Explain that a Buffer value uses the existing base64 encoding and keeps its enclosing object or array path, including `formSerializer.dots` when enabled.
+- **Examples:** `{ user: { file: Buffer.from('abc') } }` produces `user[file]=YWJj`; with `dots: true`, the field name is `user.file`.
+- **Notes:** This corrects field names without changing the public API, top-level Buffer encoding, or browser behavior.

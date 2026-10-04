@@ -19,6 +19,7 @@
 - **HTTP/2 sessions:** Server push is now disabled by default, and a pushed stream that still arrives is cancelled unless the application listens for it on the session. Set `http2Options.settings.enablePush: true` to allow push. The `createConnection`, `lookup`, `path`, `servername` and `socket` connection options now apply only when axios or `http2Options` sets them. No public API or type changes. ([#11646](https://github.com/axios/axios/pull/11646))
 - **Large header sets:** `AxiosHeaders` now sets and normalizes many headers in linear time, which shortens the time spent on a response with a large number of headers. Header casing and merge behavior are unchanged. No public API or type changes. ([#11646](https://github.com/axios/axios/pull/11646))
 - **Long malformed URLs:** The `ERR_INVALID_URL` message for an `http:` or `https:` URL that is missing `//` is now built in linear time. The message is unchanged. No public API or type changes. ([#11646](https://github.com/axios/axios/pull/11646))
+- **Node URL-encoded Buffer fields:** Preserve parent paths and configured dot notation when serializing nested Buffer values. Their existing base64 encoding and root-level field behavior are unchanged. (**[#11290](https://github.com/axios/axios/pull/11290)**, closes **[#11289](https://github.com/axios/axios/issues/11289)**)
 
 ## Documentation
 

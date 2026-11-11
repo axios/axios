@@ -3897,6 +3897,61 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should decode URL proxy credentials once and leave plain proxy objects as given', async () => {
+    const proxy = await startHTTPServer(
+      (req, res) => {
+        res.end(Buffer.from(req.headers['proxy-authorization'].slice(6), 'base64'));
+      },
+      { port: PROXY_PORT }
+    );
+    const port = proxy.address().port;
+
+    try {
+      for (const [config, expected] of [
+        [new URL(`http://us%2540er:p%3Ass@localhost:${port}`), 'us%40er:p:ss'],
+        [new URL(`http://us%E0%A4%A:p%3Ass@localhost:${port}`), 'us%E0%A4%A:p:ss'],
+        [
+          { protocol: 'http', host: 'localhost', port, username: 'us%40er', password: 'p%3Ass' },
+          'us%40er:p%3Ass',
+        ],
+        [
+          {
+            protocol: 'http',
+            host: 'localhost',
+            port,
+            auth: { username: 'us%40er', password: 'p%3Ass' },
+          },
+          'us%40er:p%3Ass',
+        ],
+      ]) {
+        const { data } = await axios.get('http://example.com/', { proxy: config });
+        assert.strictEqual(data, expected);
+      }
+    } finally {
+      await stopHTTPServer(proxy);
+    }
+  });
+
+  it('should decode URL proxy credentials on the CONNECT request for HTTPS targets', async () => {
+    let connectAuth;
+    const proxy = await startHTTPServer(() => {});
+    proxy.on('connect', (req, socket) => {
+      connectAuth = req.headers['proxy-authorization'];
+      socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+    });
+
+    try {
+      await assert.rejects(
+        axios.get('https://example.com/', {
+          proxy: new URL(`http://us%40er:p%3Ass@localhost:${proxy.address().port}`),
+        })
+      );
+      assert.strictEqual(connectAuth, `Basic ${Buffer.from('us@er:p:ss').toString('base64')}`);
+    } finally {
+      await stopHTTPServer(proxy);
+    }
+  });
+
   describe('when invalid proxy options are provided', () => {
     it('should throw error', async () => {
       const proxy = {

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, it } from 'vitest';
 import assert from 'assert';
 import fs from 'fs';
-import http from 'http';
 import https from 'https';
 import net from 'net';
 import path from 'path';
@@ -10,6 +9,7 @@ import { fileURLToPath } from 'url';
 import axios from '../../../index.js';
 import { getProxyForUrl } from '../../../lib/helpers/proxyFromEnv.js';
 import shouldBypassProxy from '../../../lib/helpers/shouldBypassProxy.js';
+import { startHTTPServer, stopHTTPServer } from '../../setup/server.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -228,14 +228,16 @@ describe('helpers::proxyFromEnv', () => {
     let tunnelSockets;
     let redirectTo;
 
-    const listen = (server) =>
+    // The HTTPS target is the only server the shared helper cannot create.
+    const listenSecure = (server) =>
       new Promise((resolve) => {
         server.listen(0, '127.0.0.1', () => resolve(server.address().port));
       });
 
-    const close = (server) =>
+    const closeSecure = (server) =>
       new Promise((resolve) => {
         server.close(() => resolve());
+        server.closeAllConnections();
       });
 
     beforeEach(async () => {
@@ -243,15 +245,15 @@ describe('helpers::proxyFromEnv', () => {
       proxyTunnels = [];
       tunnelSockets = [];
       redirectTo = null;
-      target = http.createServer((req, res) => {
-        res.setHeader('Connection', 'close');
-        res.end('target');
-      });
       secureTarget = https.createServer(tlsOptions, (req, res) => {
         res.setHeader('Connection', 'close');
         res.end('secure target');
       });
-      proxy = http.createServer((req, res) => {
+      const startTarget = startHTTPServer((req, res) => {
+        res.setHeader('Connection', 'close');
+        res.end('target');
+      });
+      const startProxy = startHTTPServer((req, res) => {
         proxyRequests.push(req.url);
         res.setHeader('Connection', 'close');
 
@@ -263,6 +265,9 @@ describe('helpers::proxyFromEnv', () => {
 
         res.end('proxy');
       });
+
+      [target, proxy] = await Promise.all([startTarget, startProxy, listenSecure(secureTarget)]);
+
       proxy.on('connect', (req, clientSocket, head) => {
         proxyTunnels.push(req.url);
 
@@ -279,14 +284,12 @@ describe('helpers::proxyFromEnv', () => {
         upstream.on('error', () => clientSocket.destroy());
         clientSocket.on('error', () => upstream.destroy());
       });
-
-      await Promise.all([listen(target), listen(secureTarget), listen(proxy)]);
     });
 
     afterEach(async () => {
       tunnelSockets.forEach((socket) => socket.destroy());
 
-      await Promise.all([close(target), close(secureTarget), close(proxy)]);
+      await Promise.all([stopHTTPServer(target), closeSecure(secureTarget), stopHTTPServer(proxy)]);
     });
 
     const proxyUrl = () => 'http://127.0.0.1:' + proxy.address().port;

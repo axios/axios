@@ -1,5 +1,5 @@
 /* eslint-disable no-prototype-builtins */
-import { afterEach, describe, it } from 'vitest';
+import { afterEach, beforeAll, describe, it } from 'vitest';
 import assert from 'assert';
 import fs from 'fs';
 import http from 'http';
@@ -10,11 +10,19 @@ import utils from '../../lib/utils.js';
 import mergeConfig from '../../lib/core/mergeConfig.js';
 import defaults from '../../lib/defaults/index.js';
 import AxiosError from '../../lib/core/AxiosError.js';
+import { startHTTPServer, stopHTTPServer } from '../setup/server.js';
 import AxiosHeaders from '../../lib/core/AxiosHeaders.js';
 import resolveConfig from '../../lib/helpers/resolveConfig.js';
 import axios from '../../index.js';
 
 describe('Prototype Pollution Protection', () => {
+  // The shared server helper builds its TLS certificate in the background when
+  // it is imported. Wait for that to finish before any test sets a property on
+  // Object.prototype, which would break the certificate build.
+  beforeAll(async () => {
+    await stopHTTPServer(await startHTTPServer(() => {}));
+  });
+
   afterEach(() => {
     // Clean up any pollution that might have occurred.
     delete Object.prototype.polluted;
@@ -467,8 +475,7 @@ describe('Prototype Pollution Protection', () => {
 
   describe('http adapter inherited socketPath', () => {
     it('should pass an own inert socketPath option when one is inherited', async () => {
-      const server = http.createServer((req, res) => res.end('ok'));
-      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const server = await startHTTPServer((req, res) => res.end('ok'));
 
       try {
         Object.prototype.socketPath = '/tmp/axios-should-never-be-used.sock';
@@ -487,7 +494,7 @@ describe('Prototype Pollution Protection', () => {
         assert.strictEqual(response.data, 'ok');
       } finally {
         delete Object.prototype.socketPath;
-        await new Promise((resolve) => server.close(resolve));
+        await stopHTTPServer(server);
       }
     }, 10000);
   });
@@ -1764,24 +1771,15 @@ describe('Prototype Pollution Protection', () => {
   describe('redirect options passed to follow-redirects', () => {
     const servers = [];
 
-    // Listens on 127.0.0.1 by default. Pass a path to listen on a socket.
-    function listen(handler, address) {
-      return new Promise((resolve, reject) => {
-        const server = http.createServer(handler);
-        servers.push(server);
-        server.once('error', reject);
-        if (address === undefined) {
-          server.listen(0, '127.0.0.1', () => resolve(server));
-        } else {
-          server.listen(address, () => resolve(server));
-        }
-      });
+    // Listens on a free port by default. Pass a path to listen on a socket.
+    async function listen(handler, address) {
+      const server = await startHTTPServer(handler, address === undefined ? {} : { port: address });
+      servers.push(server);
+      return server;
     }
 
     afterEach(async () => {
-      await Promise.all(
-        servers.splice(0).map((server) => new Promise((resolve) => server.close(() => resolve())))
-      );
+      await Promise.all(servers.splice(0).map((server) => stopHTTPServer(server)));
     });
 
     const origin = (server) => 'http://127.0.0.1:' + server.address().port;

@@ -185,7 +185,7 @@ describe('request url validation (vitest browser)', () => {
       await axios.get(url, { baseURL: '/', allowAbsoluteUrls: false });
 
       expect(opened).toHaveLength(1);
-      expect(new URL(opened[0], window.location.href).host).toBe(window.location.host);
+      expect(new URL(opened[0], window.location.href).origin).toBe(window.location.origin);
     });
 
     it.each(URLS)('keeps the fetch request for %j on the current origin', async (url) => {
@@ -199,7 +199,7 @@ describe('request url validation (vitest browser)', () => {
       });
 
       expect(fetch).toHaveBeenCalledTimes(1);
-      expect(new URL(fetch.mock.calls[0][0].url).host).toBe(window.location.host);
+      expect(new URL(fetch.mock.calls[0][0].url).origin).toBe(window.location.origin);
     });
   });
 });

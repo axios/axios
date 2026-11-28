@@ -26,7 +26,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Source:** Port of the v0.x fix in [PR #11475](https://github.com/axios/axios/pull/11475); see the `allowedSocketPaths` entry in `PRE_RELEASE_CHANGELOG.md`.
 - **Status:** Pending.
 - **Docs targets:** The `allowedSocketPaths` comment in the README request config block; the `allowedSocketPaths` entry in `docs/pages/advanced/request-config.md` and its Spanish, French, and Chinese translations.
-- **Required content:** Say that paths are compared after resolving `.` and `..` segments (symlinks are not followed) and that the request connects to that normalized path. Windows named pipes and Linux abstract socket names (leading `\0`) are compared exactly as given. Without `allowedSocketPaths`, `socketPath` is used as given.
+- **Required content:** Say that paths are compared after resolving `.` and `..` segments (symlinks are not followed) and that the request connects to that normalized path. The connected path is absolute unless the absolute path exceeds 103 bytes, in which case a shorter path relative to the current working directory is used. Windows named pipes and Linux abstract socket names (leading `\0`) are compared exactly as given. Without `allowedSocketPaths`, `socketPath` is used as given.
 - **Examples:** None needed.
 - **Notes:** The v0.x README already carries this wording under `allowedSocketPaths`.
 

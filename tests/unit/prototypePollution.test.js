@@ -63,6 +63,8 @@ describe('Prototype Pollution Protection', () => {
     delete Object.prototype.headers;
     delete Object.prototype.createConnection;
     delete Object.prototype.customNested;
+    delete Object.prototype.synchronous;
+    delete Object.prototype.runWhen;
   });
 
   describe('utils.merge', () => {
@@ -1615,5 +1617,110 @@ describe('Prototype Pollution Protection', () => {
         await stop(server);
       }
     }, 10000);
+  });
+
+  describe('interceptor options', () => {
+    function stubAdapter(store) {
+      return (config) => {
+        store.config = config;
+        return Promise.resolve({
+          data: null,
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          request: {},
+        });
+      };
+    }
+
+    it('should only read synchronous and runWhen from the options object itself', () => {
+      const instance = axios.create();
+
+      Object.prototype.synchronous = true;
+      Object.prototype.runWhen = () => false;
+
+      instance.interceptors.request.use((config) => config, null, {});
+
+      const handler = instance.interceptors.request.handlers[0];
+
+      assert.strictEqual(handler.synchronous, false);
+      assert.strictEqual(handler.runWhen, null);
+    });
+
+    it('should still run an asynchronous interceptor when synchronous is set on Object.prototype', async () => {
+      const store = {};
+      const instance = axios.create({ adapter: stubAdapter(store) });
+
+      Object.prototype.synchronous = true;
+
+      instance.interceptors.request.use(
+        (config) =>
+          new Promise((resolve) => {
+            setTimeout(() => {
+              config.headers['X-Async'] = 'yes';
+              resolve(config);
+            }, 0);
+          }),
+        null,
+        {}
+      );
+
+      await instance.get('http://example.com/');
+
+      assert.strictEqual(store.config.headers['X-Async'], 'yes');
+    });
+
+    it('should not skip an interceptor when runWhen is set on Object.prototype', async () => {
+      const store = {};
+      const instance = axios.create({ adapter: stubAdapter(store) });
+
+      Object.prototype.runWhen = () => false;
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Interceptor'] = 'ran';
+          return config;
+        },
+        null,
+        { synchronous: true }
+      );
+
+      await instance.get('http://example.com/');
+
+      assert.strictEqual(store.config.headers['X-Interceptor'], 'ran');
+    });
+
+    it('should still honour explicit synchronous and runWhen options', async () => {
+      const store = {};
+      const instance = axios.create({ adapter: stubAdapter(store) });
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Skipped'] = 'ran';
+          return config;
+        },
+        null,
+        { synchronous: true, runWhen: () => false }
+      );
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Run'] = 'ran';
+          return config;
+        },
+        null,
+        { synchronous: true, runWhen: () => true }
+      );
+
+      const handlers = instance.interceptors.request.handlers;
+      assert.strictEqual(handlers[0].synchronous, true);
+      assert.strictEqual(typeof handlers[1].runWhen, 'function');
+
+      await instance.get('http://example.com/');
+
+      assert.strictEqual(store.config.headers['X-Skipped'], undefined);
+      assert.strictEqual(store.config.headers['X-Run'], 'ran');
+    });
   });
 });

@@ -143,4 +143,19 @@ describe('core::buildFullPath', () => {
     expect(error.code).toBe(AxiosError.ERR_INVALID_URL);
     expect(error.message).toBe('Invalid URL "http:example.com/api": missing "//" after protocol');
   });
+
+  it('keeps the request on the current origin with a slash-only baseURL when allowAbsoluteUrls is false', () => {
+    const origin = 'https://origin.example/app/page';
+
+    [
+      '\\\\evil.example/users',
+      '/\\evil.example/users',
+      '\t/evil.example/users',
+      '//evil.example/users',
+    ].forEach((url) => {
+      const fullPath = buildFullPath('/', url, false);
+
+      expect(new URL(fullPath, origin).host).toBe('origin.example');
+    });
+  });
 });

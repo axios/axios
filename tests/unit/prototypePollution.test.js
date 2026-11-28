@@ -455,6 +455,33 @@ describe('Prototype Pollution Protection', () => {
     }, 10000);
   });
 
+  describe('http adapter inherited socketPath', () => {
+    it('should pass an own inert socketPath option when one is inherited', async () => {
+      const server = http.createServer((req, res) => res.end('ok'));
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+      try {
+        Object.prototype.socketPath = '/tmp/axios-should-never-be-used.sock';
+
+        const response = await axios.get(`http://127.0.0.1:${server.address().port}/`, {
+          proxy: false,
+          transport: {
+            request(options, handleResponse) {
+              assert.strictEqual(Object.prototype.hasOwnProperty.call(options, 'socketPath'), true);
+              assert.strictEqual(options.socketPath, undefined);
+              return http.request(options, handleResponse);
+            },
+          },
+        });
+
+        assert.strictEqual(response.data, 'ok');
+      } finally {
+        delete Object.prototype.socketPath;
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }, 10000);
+  });
+
   // Five config properties were read via direct property
   // access in the http adapter and resolveConfig, bypassing hasOwnProperty and
   // allowing prototype pollution gadgets (auth, baseURL, socketPath,

@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### `allowedSocketPaths` path normalization
+
+- **Change:** When `allowedSocketPaths` is set, the Node HTTP adapter connects to the normalized `socketPath` it checked against the allowlist, and compares Windows named pipes and Linux abstract socket names exactly.
+- **Source:** Port of the v0.x fix in [PR #11475](https://github.com/axios/axios/pull/11475); see the `allowedSocketPaths` entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** The `allowedSocketPaths` comment in the README request config block; the `allowedSocketPaths` entry in `docs/pages/advanced/request-config.md` and its Spanish, French, and Chinese translations; the security page if it describes `socketPath`.
+- **Required content:** Say that paths are compared after resolving `.` and `..` segments (symlinks are not followed) and that the request connects to that normalized path, so `..` cannot step out through a symlinked directory. Windows named pipes and Linux abstract socket names (leading `\0`) are compared exactly as given. Without `allowedSocketPaths`, `socketPath` is used as given.
+- **Examples:** None needed.
+- **Notes:** The v0.x README already carries this wording under `allowedSocketPaths`.
+
 ### `getUri` rejects a nullish url
 
 - **Change:** `getUri` throws `AxiosError` with `ERR_INVALID_URL` for a `null` or `undefined` url without `baseURL` when the adapter is a built-in one, the same configs a request rejects.

@@ -1096,6 +1096,23 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
   });
 
   describe('fetch adapter - timeout normalization', () => {
+    it('should not time out immediately when the timeout exceeds the signed 32-bit timer range (#11505)', async () => {
+      const server = await startHTTPServer((req, res) => res.end('OK'), { port: 0 });
+
+      try {
+        const ts = Date.now();
+
+        const { data } = await fetchAxios(`http://localhost:${server.address().port}/`, {
+          timeout: 2 ** 31,
+        });
+
+        assert.strictEqual(data, 'OK');
+        assert.ok(Date.now() - ts < 10000, 'request took unexpectedly long');
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
     it('should reject with an AxiosError(ETIMEDOUT) on timeout', async () => {
       const server = await startHTTPServer(
         async (req, res) => {

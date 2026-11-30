@@ -223,6 +223,23 @@ describe('core::AxiosError', () => {
       expect(error.toJSON().response.data).toEqual({ safe: 'ok' });
     });
 
+    it('does not walk live stream response bodies', () => {
+      const stream = { pipe: () => stream, req: { _header: 'Authorization: Bearer secret-token\r\n' } };
+
+      const error = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true, redact: ['Authorization'] },
+        { path: '/' },
+        { status: 500, data: stream },
+      );
+
+      const json = error.toJSON();
+      expect(json.response.status).toBe(500);
+      expect(Object.prototype.hasOwnProperty.call(json.response, 'data')).toBe(false);
+      expect(JSON.stringify(json)).not.toContain('secret-token');
+    });
+
     it('omits axios errors embedded in response.data', () => {
       const inner = new AxiosError('Inner', 'ERR_INNER', { url: '/inner' });
       const outer = new AxiosError(

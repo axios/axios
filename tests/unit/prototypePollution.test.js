@@ -1766,6 +1766,51 @@ describe('Prototype Pollution Protection', () => {
       assert.strictEqual(store.config.headers['X-Skipped'], undefined);
       assert.strictEqual(store.config.headers['X-Run'], 'ran');
     });
+
+    it('should honour options from a class instance or a template object', async () => {
+      const store = {};
+      const instance = axios.create({ adapter: stubAdapter(store) });
+
+      class InterceptorOptions {
+        get synchronous() {
+          return true;
+        }
+
+        runWhen() {
+          return false;
+        }
+      }
+
+      Object.prototype.synchronous = false;
+      Object.prototype.runWhen = () => true;
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Class'] = 'ran';
+          return config;
+        },
+        null,
+        new InterceptorOptions()
+      );
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Template'] = 'ran';
+          return config;
+        },
+        null,
+        Object.create({ synchronous: true, runWhen: () => false })
+      );
+
+      const handlers = instance.interceptors.request.handlers;
+      assert.strictEqual(handlers[0].synchronous, true);
+      assert.strictEqual(handlers[1].synchronous, true);
+
+      await instance.get('http://example.com/');
+
+      assert.strictEqual(store.config.headers['X-Class'], undefined);
+      assert.strictEqual(store.config.headers['X-Template'], undefined);
+    });
   });
 
   describe('redirect options passed to follow-redirects', () => {
@@ -2031,12 +2076,13 @@ describe('Prototype Pollution Protection', () => {
       ]);
     });
 
-    it('should not use search or hash from Object.prototype for the response URL', async () => {
+    it('should not use search, hash or query from Object.prototype for the response URL', async () => {
       const hits = [];
       const server = await relativeChainServer(hits);
 
       Object.prototype.search = '?injected=1';
       Object.prototype.hash = '#injected';
+      Object.prototype.query = { injected: '1' };
 
       const response = await axios.get(origin(server) + '/a/3', { proxy: false });
 
@@ -2062,6 +2108,31 @@ describe('Prototype Pollution Protection', () => {
         ['/a/1', '/a/2', '/a/3']
       );
       assert.strictEqual(response.request.res.responseUrl, origin(server) + '/a/3');
+    });
+
+    it('should pass own redirect options to a custom transport', async () => {
+      const server = await listen((req, res) => res.end('DONE'));
+
+      Object.prototype.pathname = '/other';
+      Object.prototype.query = { injected: '1' };
+      Object.prototype.sensitiveHeaders = ['x-other'];
+
+      const response = await axios.get(origin(server) + '/a/1', {
+        proxy: false,
+        transport: {
+          request(options, handleResponse) {
+            ['pathname', 'query', 'sensitiveHeaders', 'followRedirects', 'trackRedirects'].forEach(
+              (key) => {
+                assert.strictEqual(Object.prototype.hasOwnProperty.call(options, key), true, key);
+                assert.strictEqual(options[key], undefined, key);
+              }
+            );
+            return http.request(options, handleResponse);
+          },
+        },
+      });
+
+      assert.strictEqual(response.data, 'DONE');
     });
 
     it('should not use slashes from Object.prototype for the response URL', async () => {

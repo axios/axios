@@ -123,6 +123,17 @@ describe('helpers::proxyFromEnv', () => {
       assert.strictEqual(getProxyForUrl('http://other.local/'), 'http://proxy.local:8080');
     });
 
+    it('should match a no_proxy port against the default port of the scheme', () => {
+      process.env.HTTPS_PROXY = 'http://proxy.local:8080';
+      process.env.HTTP_PROXY = 'http://proxy.local:8080';
+      process.env.NO_PROXY = 'example.com:443';
+
+      assert.strictEqual(getProxyForUrl('https://example.com/'), '');
+      assert.strictEqual(getProxyForUrl('https://example.com:443/'), '');
+      assert.strictEqual(getProxyForUrl('https://example.com:8443/'), 'http://proxy.local:8080');
+      assert.strictEqual(getProxyForUrl('http://example.com/'), 'http://proxy.local:8080');
+    });
+
     it('should not proxy anything when no_proxy is a wildcard', () => {
       process.env.HTTP_PROXY = 'http://proxy.local:8080';
       process.env.no_proxy = '*';

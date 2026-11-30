@@ -26,9 +26,19 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Source:** Port of the v0.x fix in [PR #11475](https://github.com/axios/axios/pull/11475); see the `allowedSocketPaths` entry in `PRE_RELEASE_CHANGELOG.md`.
 - **Status:** Pending.
 - **Docs targets:** The `allowedSocketPaths` comment in the README request config block; the `allowedSocketPaths` entry in `docs/pages/advanced/request-config.md` and its Spanish, French, and Chinese translations.
-- **Required content:** Say that paths are compared after resolving `.` and `..` segments (symlinks are not followed) and that the request connects to that normalized path. The connected path is absolute unless the absolute path exceeds 103 bytes, in which case a shorter path relative to the current working directory is used. Windows named pipes and Linux abstract socket names (leading `\0`) are compared exactly as given. Without `allowedSocketPaths`, `socketPath` is used as given.
+- **Required content:** Say that paths are compared after resolving `.` and `..` segments (symlinks are not followed) and that the request connects to that normalized path, so `/run/link/../app.sock` connects to `/run/app.sock` even when `link` is a symlinked directory. An absolute `socketPath` connects to its normalized absolute path. A relative `socketPath` connects to its resolved absolute path, unless that exceeds 103 bytes, in which case a shorter path relative to the current working directory is used. Windows named pipes and Linux abstract socket names (leading `\0`) are compared exactly as given. Without `allowedSocketPaths`, `socketPath` is used as given.
 - **Examples:** None needed.
 - **Notes:** The v0.x README already carries this wording under `allowedSocketPaths`.
+
+### `proxy-from-env` no longer a dependency
+
+- **Change:** The proxy environment variable lookup now lives in `lib/helpers/proxyFromEnv.js`, and `proxy-from-env` is no longer a runtime dependency.
+- **Source:** Port of the v0.x fix in [PR #11472](https://github.com/axios/axios/pull/11472); see the proxy environment variables entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** The disclosure timeline list in `docs/pages/misc/security.md` and its Spanish, French, and Chinese translations.
+- **Required content:** Drop `proxy-from-env` from the list of upstream packages whose release can extend the disclosure timeline, leaving `follow-redirects` and `form-data`, to match `SECURITY.md`.
+- **Examples:** None needed.
+- **Notes:** `SECURITY.md` and `THREATMODEL.md` are updated in the same PR.
 
 ### `getUri` rejects a nullish url
 

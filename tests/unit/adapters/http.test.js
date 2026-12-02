@@ -7670,5 +7670,267 @@ describe('supports http with nodejs', () => {
         }
       );
     });
+
+    describe('connects to the normalized path that was allow-listed', () => {
+      const isWindows = process.platform === 'win32';
+
+      // Builds two real sockets, allowed/app.sock and other/app.sock, and a
+      // symlink allowed/link -> other/sub. allowed/link/../app.sock collapses
+      // lexically to allowed/app.sock, but the kernel follows the link first and
+      // reaches other/app.sock. Runs `run(tree)`, then restores the working
+      // directory, closes the servers and removes the directory whether or not
+      // `run` succeeded.
+      async function withSocketTree(run) {
+        const initialCwd = process.cwd();
+        const servers = [];
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axios-sock-'));
+        const tree = {
+          root,
+          allowedDir: path.join(root, 'allowed'),
+          allowedSocket: path.join(root, 'allowed', 'app.sock'),
+          otherSocket: path.join(root, 'other', 'app.sock'),
+        };
+
+        const listen = (socketPath, body) =>
+          new Promise((resolve, reject) => {
+            const server = http.createServer((req, res) => {
+              // Closing the connection makes an Agent open a new one for a
+              // queued request instead of reusing this one.
+              res.setHeader('Connection', 'close');
+              res.end(body);
+            });
+            servers.push(server);
+            server.once('error', reject);
+            server.listen(socketPath, resolve);
+          });
+
+        try {
+          fs.mkdirSync(tree.allowedDir);
+          fs.mkdirSync(path.join(root, 'other', 'sub'), { recursive: true });
+          fs.symlinkSync(path.join(root, 'other', 'sub'), path.join(tree.allowedDir, 'link'));
+
+          await Promise.all([
+            listen(tree.allowedSocket, 'allowed'),
+            listen(tree.otherSocket, 'other'),
+          ]);
+
+          return await run(tree);
+        } finally {
+          process.chdir(initialCwd);
+          await Promise.all(
+            servers.map((server) => new Promise((resolve) => server.close(() => resolve())))
+          );
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      }
+
+      it.skipIf(isWindows)('when the path goes through a symlinked directory', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // Built by hand: path.join would normalize the ".." away.
+            socketPath: tree.allowedDir + '/link/../app.sock',
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when a relative path goes through a symlinked directory', async () => {
+        const response = await withSocketTree((tree) => {
+          process.chdir(tree.root);
+
+          return axios({
+            socketPath: 'allowed/link/../app.sock',
+            allowedSocketPaths: ['allowed/app.sock'],
+            url: '/',
+            timeout: 5000,
+          });
+        });
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when the path contains a NUL byte', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // Some Node versions cut the path at the NUL, which would reach
+            // other/app.sock.
+            socketPath: tree.otherSocket + '\0/../../allowed/app.sock',
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when a relative path is longer than the absolute path', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // More ".." than the working directory is deep, so the path
+            // resolves to the allowed socket but is far longer than it. Some
+            // Node versions truncate a socket path that is too long and
+            // connect to a prefix of it.
+            socketPath: '../'.repeat(64) + tree.allowedSocket.slice(1),
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)(
+        'when the working directory changes before a queued request connects',
+        async () => {
+          const agent = new http.Agent({ maxSockets: 1 });
+
+          try {
+            const responses = await withSocketTree(async (tree) => {
+              process.chdir(tree.allowedDir);
+
+              const requests = [1, 2].map(() =>
+                axios({
+                  socketPath: 'app.sock',
+                  allowedSocketPaths: ['app.sock'],
+                  url: '/',
+                  httpAgent: agent,
+                  timeout: 5000,
+                })
+              );
+
+              // Both requests have passed the allowlist by now, but the second
+              // one is queued by the Agent and opens its own connection only
+              // after the server closes the first one.
+              await new Promise((resolve) => setImmediate(resolve));
+              process.chdir(path.join(tree.root, 'other'));
+
+              return Promise.all(requests);
+            });
+
+            assert.deepStrictEqual(
+              responses.map((response) => response.data),
+              ['allowed', 'allowed']
+            );
+          } finally {
+            agent.destroy();
+          }
+        }
+      );
+
+      it.skipIf(isWindows)(
+        'but connects to the path as given when no allowlist is set',
+        async () => {
+          const response = await withSocketTree((tree) =>
+            axios({
+              socketPath: tree.allowedDir + '/link/../app.sock',
+              url: '/',
+              timeout: 5000,
+            })
+          );
+
+          assert.strictEqual(response.data, 'other');
+        }
+      );
+
+      it.skipIf(isWindows)(
+        'and keeps a relative path relative when the absolute path is too long',
+        async () => {
+          const initialCwd = process.cwd();
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axios-sock-'));
+          // Deep enough that the absolute socket path is longer than the Unix
+          // socket path limit (108 bytes on Linux, 104 on macOS), while
+          // "app.sock" is not.
+          const deepDir = path.join(root, 'd'.repeat(120));
+          let server;
+
+          fs.mkdirSync(path.join(deepDir, 'sub'), { recursive: true });
+
+          try {
+            process.chdir(deepDir);
+
+            server = await new Promise((resolve, reject) => {
+              const created = http.createServer((req, res) => res.end('relative'));
+              created.once('error', reject);
+              created.listen('app.sock', () => resolve(created));
+            });
+
+            const response = await axios({
+              socketPath: 'sub/../app.sock',
+              allowedSocketPaths: ['app.sock'],
+              url: '/',
+              timeout: 5000,
+            });
+
+            assert.strictEqual(response.data, 'relative');
+          } finally {
+            process.chdir(initialCwd);
+            if (server) {
+              await new Promise((resolve) => server.close(() => resolve()));
+            }
+            fs.rmSync(root, { recursive: true, force: true });
+          }
+        }
+      );
+
+      it('compares Linux abstract socket names exactly', async () => {
+        // These used to be resolved like file paths, so they matched an
+        // allowlist entry but connected to a different abstract socket.
+        const cases = [
+          { socketPath: '\0x/../app.sock', allowedSocketPaths: [path.resolve('app.sock')] },
+          { socketPath: '\0name/', allowedSocketPaths: ['\0name'] },
+          { socketPath: '\0a/../\0name', allowedSocketPaths: ['\0name'] },
+        ];
+
+        for (const testCase of cases) {
+          await assert.rejects(
+            axios({
+              socketPath: testCase.socketPath,
+              allowedSocketPaths: testCase.allowedSocketPaths,
+              url: '/',
+              timeout: 5000,
+            }),
+            (err) => {
+              assert.strictEqual(
+                err.code,
+                AxiosError.ERR_BAD_OPTION_VALUE,
+                JSON.stringify(testCase.socketPath)
+              );
+              return true;
+            }
+          );
+        }
+      });
+
+      it.skipIf(process.platform !== 'linux')(
+        'connects to an allow-listed Linux abstract socket',
+        async () => {
+          // The "//" would be collapsed if the name were normalized like a file path.
+          const socketName = '\0axios-test-' + process.pid + '-' + Date.now() + '//x';
+          const server = await new Promise((resolve, reject) => {
+            const created = http.createServer((req, res) => res.end('abstract'));
+            created.once('error', reject);
+            created.listen(socketName, () => resolve(created));
+          });
+
+          try {
+            const response = await axios({
+              socketPath: socketName,
+              allowedSocketPaths: [socketName],
+              url: '/',
+            });
+
+            assert.strictEqual(response.data, 'abstract');
+          } finally {
+            await new Promise((resolve) => server.close(() => resolve()));
+          }
+        }
+      );
+    });
   });
 });

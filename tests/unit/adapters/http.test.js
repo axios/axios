@@ -5931,6 +5931,39 @@ describe('supports http with nodejs', () => {
       }
     });
 
+    it('should send basic auth credentials with HTTP/2 requests', async () => {
+      const server = await startHTTPServer(
+        (req, res) => {
+          res.end(req.headers.authorization || '');
+        },
+        {
+          useHTTP2: true,
+          port: SERVER_PORT,
+        }
+      );
+
+      try {
+        const localServerURL = `https://localhost:${server.address().port}`;
+        const http2Axios = createHttp2Axios(localServerURL);
+        const base64 = Buffer.from('foo:bar', 'utf8').toString('base64');
+        const expected = `Basic ${base64}`;
+
+        const { data: configAuth } = await http2Axios.get('/', {
+          auth: { username: 'foo', password: 'bar' },
+          proxy: false,
+        });
+        assert.strictEqual(configAuth, expected);
+
+        const { data: urlAuth } = await http2Axios.get(
+          `https://foo:bar@localhost:${server.address().port}/`,
+          { proxy: false }
+        );
+        assert.strictEqual(urlAuth, expected);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
     it('should use a custom DNS lookup for HTTP/2 connections', async () => {
       const server = await startHTTPServer(
         (req, res) => {

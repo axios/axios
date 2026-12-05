@@ -34,4 +34,28 @@ describe('helpers::throttle', () => {
 
     expect(listener.mock.calls).toEqual([['first'], ['replacement']]);
   });
+
+  it('should skip a trailing timer whose id was dropped by a wrapped setTimeout (repro #11338)', () => {
+    const listener = vi.fn();
+    const [throttled, flush] = throttle(listener, 1);
+    const originalSetTimeout = globalThis.setTimeout;
+    // Third-party wrapper that schedules the callback but drops the timer id,
+    // so clearTimeout inside invoke()/flush() cannot cancel the trailing timer.
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, ms, ...rest) => {
+      originalSetTimeout(fn, ms, ...rest);
+      return undefined;
+    });
+
+    try {
+      throttled('first');
+      throttled('pending');
+      flush();
+
+      listener.mockClear();
+      expect(() => vi.runAllTimers()).not.toThrow();
+      expect(listener.mock.calls).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

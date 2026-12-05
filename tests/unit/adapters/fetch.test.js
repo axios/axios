@@ -1457,6 +1457,45 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         await stopHTTPServer(server);
       }
     });
+
+    describe('Blob and File bodies', () => {
+      const sendBlob = async (blob, config) => {
+        const server = await startHTTPServer(
+          (req, res) => res.end(String(req.headers['content-type'])),
+          { port: SERVER_PORT }
+        );
+
+        try {
+          const { data } = await fetchAxios.put(
+            `http://localhost:${server.address().port}/upload`,
+            blob,
+            config
+          );
+          return data;
+        } finally {
+          await stopHTTPServer(server);
+        }
+      };
+
+      it("should send a File's type as Content-Type", async () => {
+        const file = new File(['{"a":1}'], 'a.json', { type: 'application/json' });
+
+        assert.strictEqual(await sendBlob(file), 'application/json');
+      });
+
+      it('should send application/octet-stream for a Blob without a type', async () => {
+        assert.strictEqual(await sendBlob(new Blob(['raw'])), 'application/octet-stream');
+      });
+
+      it('should keep an explicit Content-Type for a Blob', async () => {
+        const blob = new Blob(['raw'], { type: 'application/json' });
+
+        assert.strictEqual(
+          await sendBlob(blob, { headers: { 'Content-Type': 'image/png' } }),
+          'image/png'
+        );
+      });
+    });
   });
 
   describe('fetch adapter - User-Agent header', () => {

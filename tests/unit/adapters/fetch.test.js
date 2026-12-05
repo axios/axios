@@ -1460,9 +1460,8 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
 
     describe('Blob and File bodies', () => {
       const sendBlob = async (blob, config) => {
-        const server = await startHTTPServer(
-          (req, res) => res.end(String(req.headers['content-type'])),
-          { port: SERVER_PORT }
+        const server = await startHTTPServer((req, res) =>
+          res.end(String(req.headers['content-type']))
         );
 
         try {

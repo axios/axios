@@ -162,6 +162,243 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should reject a negative timeout as an immediate timeout instead of crashing', async () => {
+    let requests = 0;
+    let connections = 0;
+    const server = await startHTTPServer((req, res) => {
+      requests++;
+      res.end('ok');
+    });
+    server.on('connection', () => connections++);
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      for (const [timeout, maxRedirects] of [
+        [-1, undefined],
+        [-1, 0],
+        [-0.5, undefined],
+        [-0.5, 0],
+        ['-1', undefined],
+        ['-1', 0],
+        [-1n, undefined],
+        [-Infinity, undefined],
+        [-Infinity, 0],
+        ['-1e-324', undefined],
+        ['-1e-324', 0],
+        ['-1e-7', undefined],
+        ['-1e-7', 0],
+      ]) {
+        await assert.rejects(
+          axios.get(url, { timeout, maxRedirects }),
+          (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+            assert.strictEqual(error.message, `timeout of ${timeout}ms exceeded`);
+            return true;
+          },
+          `timeout ${String(timeout)} with maxRedirects ${maxRedirects}`
+        );
+      }
+
+      await assert.rejects(
+        axios.get(url, {
+          timeout: -1,
+          transitional: { clarifyTimeoutError: true },
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ETIMEDOUT);
+          return true;
+        }
+      );
+
+      await assert.rejects(
+        axios.get(url, { timeout: -1, timeoutErrorMessage: 'deadline passed' }),
+        (error) => {
+          assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+          assert.strictEqual(error.message, 'deadline passed');
+          return true;
+        }
+      );
+
+      // Give any socket that was opened time to reach the server before counting.
+      await setTimeoutAsync(50);
+
+      assert.strictEqual(requests, 0);
+      assert.strictEqual(connections, 0);
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should report other config errors before a negative timeout', async () => {
+    const server = await startHTTPServer((req, res) => res.end('ok'));
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      await assert.rejects(
+        axios.post(url, 'x'.repeat(100), { timeout: -1, maxBodyLength: 10 }),
+        (error) => {
+          assert.strictEqual(error.code, AxiosError.ERR_BAD_REQUEST);
+          return true;
+        }
+      );
+
+      await assert.rejects(axios.get(url, { timeout: -1, socketPath: 123 }), (error) => {
+        assert.strictEqual(error.code, AxiosError.ERR_BAD_OPTION_VALUE);
+        return true;
+      });
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should convert the timeout once, so the checked value is the applied value', async () => {
+    let requests = 0;
+    const server = await startHTTPServer((req, res) => {
+      requests++;
+      setTimeout(() => res.end('ok'), 300);
+    });
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      for (const maxRedirects of [undefined, 0]) {
+        let conversions = 0;
+        // Valid on the first conversion and negative afterwards: converting again would either
+        // fail the request early or hand -1 to req.setTimeout and crash.
+        const timeout = { toString: () => (conversions++ === 0 ? '50' : '-1') };
+
+        await assert.rejects(
+          axios.get(url, { timeout, maxRedirects }),
+          (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+            assert.strictEqual(error.message, 'timeout of 50ms exceeded');
+            return true;
+          },
+          `maxRedirects ${maxRedirects}`
+        );
+      }
+
+      assert.strictEqual(requests, 2);
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not start reading an upload body when the config is rejected', async () => {
+    const server = await startHTTPServer((req, res) => res.end('ok'));
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      for (const [name, config, code] of [
+        ['negative timeout', { timeout: -1 }, AxiosError.ECONNABORTED],
+        [
+          'throwing paramsSerializer',
+          {
+            params: { a: 1 },
+            paramsSerializer: () => {
+              throw new Error('bad params');
+            },
+          },
+          AxiosError.ERR_BAD_REQUEST,
+        ],
+      ]) {
+        for (const upload of [{ onUploadProgress: () => {} }, { maxRate: [1024, 0] }]) {
+          let reads = 0;
+          const body = new stream.Readable({
+            read() {
+              reads++;
+              this.push('x'.repeat(1024));
+            },
+          });
+
+          await assert.rejects(
+            axios.post(url, body, { ...config, ...upload }),
+            (error) => {
+              assert.strictEqual(error.code, code);
+              return true;
+            },
+            `${name} with ${Object.keys(upload)[0]}`
+          );
+
+          await setTimeoutAsync(20);
+
+          assert.strictEqual(reads, 0, `${name} with ${Object.keys(upload)[0]}`);
+          body.destroy();
+        }
+      }
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should reject a timeout that converts to Infinity as unparsable', async () => {
+    // parseInt returns Infinity for very long digit strings, which Node rejects like a negative.
+    const server = await startHTTPServer((req, res) => res.end('ok'));
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      for (const timeout of ['9'.repeat(400), 10n ** 400n]) {
+        for (const maxRedirects of [undefined, 0]) {
+          await assert.rejects(
+            axios.get(url, { timeout, maxRedirects }),
+            (error) => {
+              assert.ok(error instanceof AxiosError);
+              assert.strictEqual(error.code, AxiosError.ERR_BAD_OPTION_VALUE);
+              assert.strictEqual(error.message, 'error trying to parse `config.timeout` to int');
+              return true;
+            },
+            `${typeof timeout} timeout with maxRedirects ${maxRedirects}`
+          );
+        }
+      }
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not apply a negative timeout to data: URLs', async () => {
+    // data: URLs are decoded locally and never apply a timeout, so a negative one is ignored.
+    for (const timeout of [-1, -0.5, '-1']) {
+      const response = await axios.get('data:text/plain;base64,aGk=', {
+        timeout,
+        responseType: 'text',
+      });
+
+      assert.strictEqual(response.data, 'hi');
+    }
+  });
+
+  it('should keep integer truncation for exponent-form string timeouts', async () => {
+    // The sign check uses parseFloat, but the applied timeout is still the base-10 integer
+    // prefix, so these keep timing out after 1ms instead of 1000ms, never, or ~24.8 days.
+    const server = await startHTTPServer((req, res) => {
+      setTimeout(() => res.end('ok'), 150);
+    });
+
+    try {
+      for (const timeout of ['1e3', '1e-7', 1e21]) {
+        for (const maxRedirects of [undefined, 0]) {
+          await assert.rejects(
+            axios.get(`http://localhost:${server.address().port}`, {
+              timeout,
+              maxRedirects,
+            }),
+            (error) => {
+              assert.ok(error instanceof AxiosError);
+              assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+              return true;
+            },
+            `timeout ${String(timeout)} with maxRedirects ${maxRedirects}`
+          );
+        }
+      }
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should sanitize request headers containing CRLF characters', async () => {
     const server = await startHTTPServer(
       (req, res) => {
@@ -7430,6 +7667,268 @@ describe('supports http with nodejs', () => {
         (err) => {
           assert.strictEqual(err.code, AxiosError.ERR_BAD_OPTION_VALUE);
           return true;
+        }
+      );
+    });
+
+    describe('connects to the normalized path that was allow-listed', () => {
+      const isWindows = process.platform === 'win32';
+
+      // Builds two real sockets, allowed/app.sock and other/app.sock, and a
+      // symlink allowed/link -> other/sub. allowed/link/../app.sock collapses
+      // lexically to allowed/app.sock, but the kernel follows the link first and
+      // reaches other/app.sock. Runs `run(tree)`, then restores the working
+      // directory, closes the servers and removes the directory whether or not
+      // `run` succeeded.
+      async function withSocketTree(run) {
+        const initialCwd = process.cwd();
+        const servers = [];
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axios-sock-'));
+        const tree = {
+          root,
+          allowedDir: path.join(root, 'allowed'),
+          allowedSocket: path.join(root, 'allowed', 'app.sock'),
+          otherSocket: path.join(root, 'other', 'app.sock'),
+        };
+
+        const listen = (socketPath, body) =>
+          new Promise((resolve, reject) => {
+            const server = http.createServer((req, res) => {
+              // Closing the connection makes an Agent open a new one for a
+              // queued request instead of reusing this one.
+              res.setHeader('Connection', 'close');
+              res.end(body);
+            });
+            servers.push(server);
+            server.once('error', reject);
+            server.listen(socketPath, resolve);
+          });
+
+        try {
+          fs.mkdirSync(tree.allowedDir);
+          fs.mkdirSync(path.join(root, 'other', 'sub'), { recursive: true });
+          fs.symlinkSync(path.join(root, 'other', 'sub'), path.join(tree.allowedDir, 'link'));
+
+          await Promise.all([
+            listen(tree.allowedSocket, 'allowed'),
+            listen(tree.otherSocket, 'other'),
+          ]);
+
+          return await run(tree);
+        } finally {
+          process.chdir(initialCwd);
+          await Promise.all(
+            servers.map((server) => new Promise((resolve) => server.close(() => resolve())))
+          );
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      }
+
+      it.skipIf(isWindows)('when the path goes through a symlinked directory', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // Built by hand: path.join would normalize the ".." away.
+            socketPath: tree.allowedDir + '/link/../app.sock',
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when a relative path goes through a symlinked directory', async () => {
+        const response = await withSocketTree((tree) => {
+          process.chdir(tree.root);
+
+          return axios({
+            socketPath: 'allowed/link/../app.sock',
+            allowedSocketPaths: ['allowed/app.sock'],
+            url: '/',
+            timeout: 5000,
+          });
+        });
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when the path contains a NUL byte', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // Some Node versions cut the path at the NUL, which would reach
+            // other/app.sock.
+            socketPath: tree.otherSocket + '\0/../../allowed/app.sock',
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when a relative path is longer than the absolute path', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // More ".." than the working directory is deep, so the path
+            // resolves to the allowed socket but is far longer than it. Some
+            // Node versions truncate a socket path that is too long and
+            // connect to a prefix of it.
+            socketPath: '../'.repeat(64) + tree.allowedSocket.slice(1),
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)(
+        'when the working directory changes before a queued request connects',
+        async () => {
+          const agent = new http.Agent({ maxSockets: 1 });
+
+          try {
+            const responses = await withSocketTree(async (tree) => {
+              process.chdir(tree.allowedDir);
+
+              const requests = [1, 2].map(() =>
+                axios({
+                  socketPath: 'app.sock',
+                  allowedSocketPaths: ['app.sock'],
+                  url: '/',
+                  httpAgent: agent,
+                  timeout: 5000,
+                })
+              );
+
+              // Both requests have passed the allowlist by now, but the second
+              // one is queued by the Agent and opens its own connection only
+              // after the server closes the first one.
+              await new Promise((resolve) => setImmediate(resolve));
+              process.chdir(path.join(tree.root, 'other'));
+
+              return Promise.all(requests);
+            });
+
+            assert.deepStrictEqual(
+              responses.map((response) => response.data),
+              ['allowed', 'allowed']
+            );
+          } finally {
+            agent.destroy();
+          }
+        }
+      );
+
+      it.skipIf(isWindows)(
+        'but connects to the path as given when no allowlist is set',
+        async () => {
+          const response = await withSocketTree((tree) =>
+            axios({
+              socketPath: tree.allowedDir + '/link/../app.sock',
+              url: '/',
+              timeout: 5000,
+            })
+          );
+
+          assert.strictEqual(response.data, 'other');
+        }
+      );
+
+      it.skipIf(isWindows)(
+        'and keeps a relative path relative when the absolute path is too long',
+        async () => {
+          const initialCwd = process.cwd();
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axios-sock-'));
+          // Deep enough that the absolute socket path is longer than the Unix
+          // socket path limit (108 bytes on Linux, 104 on macOS), while
+          // "app.sock" is not.
+          const deepDir = path.join(root, 'd'.repeat(120));
+          let server;
+
+          fs.mkdirSync(path.join(deepDir, 'sub'), { recursive: true });
+
+          try {
+            process.chdir(deepDir);
+
+            server = await new Promise((resolve, reject) => {
+              const created = http.createServer((req, res) => res.end('relative'));
+              created.once('error', reject);
+              created.listen('app.sock', () => resolve(created));
+            });
+
+            const response = await axios({
+              socketPath: 'sub/../app.sock',
+              allowedSocketPaths: ['app.sock'],
+              url: '/',
+              timeout: 5000,
+            });
+
+            assert.strictEqual(response.data, 'relative');
+          } finally {
+            process.chdir(initialCwd);
+            if (server) {
+              await new Promise((resolve) => server.close(() => resolve()));
+            }
+            fs.rmSync(root, { recursive: true, force: true });
+          }
+        }
+      );
+
+      it('compares Linux abstract socket names exactly', async () => {
+        // These used to be resolved like file paths, so they matched an
+        // allowlist entry but connected to a different abstract socket.
+        const cases = [
+          { socketPath: '\0x/../app.sock', allowedSocketPaths: [path.resolve('app.sock')] },
+          { socketPath: '\0name/', allowedSocketPaths: ['\0name'] },
+          { socketPath: '\0a/../\0name', allowedSocketPaths: ['\0name'] },
+        ];
+
+        for (const testCase of cases) {
+          await assert.rejects(
+            axios({
+              socketPath: testCase.socketPath,
+              allowedSocketPaths: testCase.allowedSocketPaths,
+              url: '/',
+              timeout: 5000,
+            }),
+            (err) => {
+              assert.strictEqual(
+                err.code,
+                AxiosError.ERR_BAD_OPTION_VALUE,
+                JSON.stringify(testCase.socketPath)
+              );
+              return true;
+            }
+          );
+        }
+      });
+
+      it.skipIf(process.platform !== 'linux')(
+        'connects to an allow-listed Linux abstract socket',
+        async () => {
+          // The "//" would be collapsed if the name were normalized like a file path.
+          const socketName = '\0axios-test-' + process.pid + '-' + Date.now() + '//x';
+          const server = await new Promise((resolve, reject) => {
+            const created = http.createServer((req, res) => res.end('abstract'));
+            created.once('error', reject);
+            created.listen(socketName, () => resolve(created));
+          });
+
+          try {
+            const response = await axios({
+              socketPath: socketName,
+              allowedSocketPaths: [socketName],
+              url: '/',
+            });
+
+            assert.strictEqual(response.data, 'abstract');
+          } finally {
+            await new Promise((resolve) => server.close(() => resolve()));
+          }
         }
       );
     });

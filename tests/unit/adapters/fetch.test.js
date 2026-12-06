@@ -1457,6 +1457,57 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         await stopHTTPServer(server);
       }
     });
+
+    describe('Blob and File bodies', () => {
+      const sendBlob = async (blob, config, method = 'put') => {
+        const server = await startHTTPServer((req, res) =>
+          res.end(String(req.headers['content-type']))
+        );
+
+        try {
+          const { data } = await fetchAxios[method](
+            `http://localhost:${server.address().port}/upload`,
+            blob,
+            config
+          );
+          return data;
+        } finally {
+          await stopHTTPServer(server);
+        }
+      };
+
+      it("should send a File's type as Content-Type", async () => {
+        const file = new File(['{"a":1}'], 'a.json', { type: 'application/json' });
+
+        assert.strictEqual(await sendBlob(file), 'application/json');
+      });
+
+      it('should send application/octet-stream for a Blob without a type', async () => {
+        assert.strictEqual(await sendBlob(new Blob(['raw'])), 'application/octet-stream');
+      });
+
+      it('should keep an explicit Content-Type for a Blob', async () => {
+        const blob = new Blob(['raw'], { type: 'application/json' });
+
+        assert.strictEqual(
+          await sendBlob(blob, { headers: { 'Content-Type': 'image/png' } }),
+          'image/png'
+        );
+      });
+
+      it("should send a Blob's type as Content-Type for a POST", async () => {
+        const blob = new Blob(['raw'], { type: 'image/png' });
+
+        assert.strictEqual(await sendBlob(blob, undefined, 'post'), 'image/png');
+      });
+
+      it('should not set Content-Type when the request sets it to false', async () => {
+        assert.strictEqual(
+          await sendBlob(new Blob(['raw']), { headers: { 'Content-Type': false } }),
+          'undefined'
+        );
+      });
+    });
   });
 
   describe('fetch adapter - User-Agent header', () => {

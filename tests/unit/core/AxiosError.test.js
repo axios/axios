@@ -331,6 +331,89 @@ describe('core::AxiosError', () => {
       });
     });
 
+    it('expands toJSON hooks on plain objects before redacting', () => {
+      const data = {
+        visible: 'not serialized',
+        toJSON() {
+          return { token: 'hook-secret', kind: 'hook' };
+        },
+      };
+      const error = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true, redact: ['token'] },
+        { path: '/' },
+        { status: 500, data }
+      );
+
+      const json = error.toJSON();
+      expect(json.response.data).toEqual({ token: '[REDACTED ****]', kind: 'hook' });
+      expect(JSON.stringify(error)).not.toContain('hook-secret');
+    });
+
+    it('drops function values, including toJSON hooks on toJSON results', () => {
+      class Body {
+        toJSON() {
+          return {
+            token: 'nested-secret',
+            toJSON() {
+              return { token: 'hook-secret' };
+            },
+            callback() {},
+          };
+        }
+      }
+
+      const response = snapshotOf(new Body(), { redact: ['token'] });
+      expect(response.data).toEqual({ token: '[REDACTED ****]' });
+      expect(JSON.stringify(response)).not.toContain('secret');
+    });
+
+    it('serializes bigint values in response.data as strings', () => {
+      const error = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true },
+        { path: '/' },
+        { status: 500, data: { id: 12345678901234567890n, ids: [1n] } }
+      );
+
+      expect(error.toJSON().response.data).toEqual({ id: '12345678901234567890', ids: ['1'] });
+      expect(() => JSON.stringify(error)).not.toThrow();
+    });
+
+    it('serializes the fields of a toJSON hook that returns its own object', () => {
+      class Body {
+        constructor() {
+          this.message = 'upstream failed';
+          this.token = 'self-secret';
+        }
+
+        toJSON() {
+          return this;
+        }
+      }
+
+      expect(snapshotOf(new Body(), { redact: ['token'] }).data).toEqual({
+        message: 'upstream failed',
+        token: '[REDACTED ****]',
+      });
+    });
+
+    it('treats a toJSON result that points back at its source as a cycle', () => {
+      class Body {
+        toJSON() {
+          return { ok: true, self: this };
+        }
+      }
+
+      let response;
+      expect(() => {
+        response = snapshotOf(new Body());
+      }).not.toThrow();
+      expect(response.data).toEqual({ ok: true });
+    });
+
     it('omits response.data when reading it throws', () => {
       const data = { safe: 'ok' };
       Object.defineProperty(data, 'broken', {

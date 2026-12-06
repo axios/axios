@@ -34,4 +34,32 @@ describe('helpers::throttle', () => {
 
     expect(listener.mock.calls).toEqual([['first'], ['replacement']]);
   });
+
+  // https://github.com/axios/axios/issues/11338
+  it('should skip trailing timers whose ids were dropped by a wrapped setTimeout', () => {
+    const listener = vi.fn();
+    const [throttled, flush] = throttle(listener, 1);
+    const originalSetTimeout = globalThis.setTimeout;
+    // Third-party wrapper that schedules the callback but drops the timer id,
+    // so clearTimeout inside invoke()/flush() cannot cancel the trailing timer
+    // and every call inside the window queues another orphan timer.
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, ms, ...rest) => {
+      originalSetTimeout(fn, ms, ...rest);
+      return undefined;
+    });
+
+    try {
+      throttled('first');
+      throttled('second');
+      throttled('pending');
+      flush();
+
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(() => vi.runAllTimers()).not.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(listener.mock.calls).toEqual([['first'], ['pending']]);
+  });
 });

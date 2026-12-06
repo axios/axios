@@ -1459,13 +1459,13 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     });
 
     describe('Blob and File bodies', () => {
-      const sendBlob = async (blob, config) => {
+      const sendBlob = async (blob, config, method = 'put') => {
         const server = await startHTTPServer((req, res) =>
           res.end(String(req.headers['content-type']))
         );
 
         try {
-          const { data } = await fetchAxios.put(
+          const { data } = await fetchAxios[method](
             `http://localhost:${server.address().port}/upload`,
             blob,
             config
@@ -1492,6 +1492,19 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         assert.strictEqual(
           await sendBlob(blob, { headers: { 'Content-Type': 'image/png' } }),
           'image/png'
+        );
+      });
+
+      it("should send a Blob's type as Content-Type for a POST", async () => {
+        const blob = new Blob(['raw'], { type: 'image/png' });
+
+        assert.strictEqual(await sendBlob(blob, undefined, 'post'), 'image/png');
+      });
+
+      it('should not set Content-Type when the request sets it to false', async () => {
+        assert.strictEqual(
+          await sendBlob(new Blob(['raw']), { headers: { 'Content-Type': false } }),
+          'undefined'
         );
       });
     });

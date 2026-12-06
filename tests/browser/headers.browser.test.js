@@ -255,6 +255,17 @@ describe('headers (vitest browser)', () => {
     await finishRequest(request, promise);
   });
 
+  it("should keep an explicit Content-Type over a Blob's type", async () => {
+    const promise = axios.put('/foo/bar', new Blob(['{}'], { type: 'application/json' }), {
+      headers: { 'Content-Type': 'image/png' },
+    });
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', 'image/png');
+
+    await finishRequest(request, promise);
+  });
+
   it('should remove content-type if data is empty', async () => {
     const promise = axios.post('/foo');
     const request = getLastRequest();

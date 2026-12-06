@@ -5120,6 +5120,37 @@ describe('supports http with nodejs', () => {
         await stopHTTPServer(server);
       }
     });
+
+    describe('empty Blob Content-Type', () => {
+      const postEmptyBlob = async (blob) => {
+        const server = await startHTTPServer((req, res) =>
+          res.end(String(req.headers['content-type']))
+        );
+
+        try {
+          const { data } = await axios.post(`http://localhost:${server.address().port}`, blob, {
+            maxRedirects: 0,
+          });
+          return data;
+        } finally {
+          await stopHTTPServer(server);
+        }
+      };
+
+      it("should send an empty Blob's type as Content-Type", async () => {
+        assert.strictEqual(
+          await postEmptyBlob(new BlobSpecCompliant([], { type: 'image/jpeg' })),
+          'image/jpeg'
+        );
+      });
+
+      it('should send application/octet-stream for an empty Blob without a type', async () => {
+        assert.strictEqual(
+          await postEmptyBlob(new BlobSpecCompliant([])),
+          'application/octet-stream'
+        );
+      });
+    });
   });
 
   describe('URLEncoded Form', () => {

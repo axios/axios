@@ -4592,6 +4592,96 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should report a timeout while the response body is downloading with redirects enabled', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('chunk 1');
+
+      setTimeout(() => {
+        if (!res.destroyed) {
+          res.end('chunk 2');
+        }
+      }, 500);
+    });
+
+    const url = `http://localhost:${server.address().port}/slow-body`;
+
+    try {
+      for (const maxRedirects of [undefined, 0]) {
+        await assert.rejects(
+          axios.get(url, {
+            timeout: 100,
+            timeoutErrorMessage: 'custom timeout',
+            maxRedirects,
+          }),
+          (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+            assert.strictEqual(error.message, 'custom timeout');
+
+            return true;
+          },
+          `maxRedirects ${maxRedirects}`
+        );
+      }
+
+      await assert.rejects(
+        axios.get(url, {
+          timeout: 100,
+          transitional: { clarifyTimeoutError: true },
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ETIMEDOUT);
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should report a timeout on a stalled streamed response body', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('chunk 1');
+
+      setTimeout(() => {
+        if (!res.destroyed) {
+          res.end('chunk 2');
+        }
+      }, 500);
+    });
+
+    const url = `http://localhost:${server.address().port}/slow-stream`;
+
+    try {
+      const response = await axios.get(url, {
+        responseType: 'stream',
+        timeout: 100,
+        timeoutErrorMessage: 'custom timeout',
+      });
+
+      await assert.rejects(
+        new Promise((resolve, reject) => {
+          response.data.on('error', reject);
+          response.data.on('end', () => resolve('ended'));
+          response.data.resume();
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+          assert.strictEqual(error.message, 'custom timeout');
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should able to cancel multiple requests with CancelToken', async () => {
     const server = await startHTTPServer(
       (req, res) => {

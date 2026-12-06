@@ -1458,8 +1458,10 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
-    it('should send native FormData as multipart/form-data when no Content-Type is set', async () => {
-      const server = await startHTTPServer(async (req, res) => {
+    // Echoes the received Content-Type and the `foo` field parsed with that header,
+    // so a header whose boundary does not match the body fails the assertion.
+    const startFormDataEchoServer = () =>
+      startHTTPServer(async (req, res) => {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         const contentType = req.headers['content-type'] || '';
@@ -1473,6 +1475,9 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           );
         res.end(JSON.stringify({ contentType, foo }));
       });
+
+    it('should send native FormData as multipart/form-data when no Content-Type is set', async () => {
+      const server = await startFormDataEchoServer();
 
       try {
         for (const method of ['post', 'put', 'patch']) {
@@ -1492,34 +1497,27 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
-    it('should replace a non-multipart Content-Type for native FormData', async () => {
-      const form = new FormData();
-      form.append('foo', 'bar');
-
-      const server = await startHTTPServer(async (req, res) => {
-        const chunks = [];
-        for await (const chunk of req) chunks.push(chunk);
-        const contentType = req.headers['content-type'] || '';
-        const foo = await new Response(Buffer.concat(chunks), {
-          headers: { 'Content-Type': contentType },
-        })
-          .formData()
-          .then(
-            (form) => form.get('foo'),
-            (err) => err.message
-          );
-        res.end(JSON.stringify({ contentType, foo }));
-      });
+    it('should replace a Content-Type without a multipart boundary for native FormData', async () => {
+      const server = await startFormDataEchoServer();
 
       try {
-        const { data } = await fetchAxios.post(
-          `http://localhost:${server.address().port}/form`,
-          form,
-          { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
-        );
+        for (const contentType of [
+          'application/x-www-form-urlencoded',
+          'text/plain',
+          'multipart/form-data; name="boundary=quoted"',
+        ]) {
+          const form = new FormData();
+          form.append('foo', 'bar');
 
-        assert.match(data.contentType, /^multipart\/form-data; boundary=/i);
-        assert.strictEqual(data.foo, 'bar');
+          const { data } = await fetchAxios.post(
+            `http://localhost:${server.address().port}/form`,
+            form,
+            { headers: { 'Content-Type': contentType } }
+          );
+
+          assert.match(data.contentType, /^multipart\/form-data; boundary=/i, contentType);
+          assert.strictEqual(data.foo, 'bar', contentType);
+        }
       } finally {
         await stopHTTPServer(server);
       }

@@ -4592,6 +4592,149 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should report a timeout while the response body is downloading with redirects enabled', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('chunk 1');
+
+      setTimeout(() => {
+        if (!res.destroyed) {
+          res.end('chunk 2');
+        }
+      }, 500);
+    });
+
+    const url = `http://localhost:${server.address().port}/slow-body`;
+
+    try {
+      for (const maxRedirects of [undefined, 0]) {
+        await assert.rejects(
+          axios.get(url, {
+            timeout: 100,
+            timeoutErrorMessage: 'custom timeout',
+            maxRedirects,
+          }),
+          (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+            assert.strictEqual(error.message, 'custom timeout');
+
+            return true;
+          },
+          `maxRedirects ${maxRedirects}`
+        );
+      }
+
+      await assert.rejects(
+        axios.get(url, {
+          timeout: 100,
+          transitional: { clarifyTimeoutError: true },
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ETIMEDOUT);
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should report a timeout on a stalled streamed response body', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('chunk 1');
+
+      setTimeout(() => {
+        if (!res.destroyed) {
+          res.end('chunk 2');
+        }
+      }, 500);
+    });
+
+    const url = `http://localhost:${server.address().port}/slow-stream`;
+
+    try {
+      const response = await axios.get(url, {
+        responseType: 'stream',
+        timeout: 100,
+        timeoutErrorMessage: 'custom timeout',
+      });
+
+      await assert.rejects(
+        new Promise((resolve, reject) => {
+          response.data.on('error', reject);
+          response.data.on('end', () => resolve('ended'));
+          response.data.resume();
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+          assert.strictEqual(error.message, 'custom timeout');
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not leave response timeout listeners on a reused keep-alive socket', async () => {
+    // A short server keep-alive hint makes newer Node.js agents drop pooled
+    // sockets right away, so give the socket long enough to be reused.
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end('ok');
+      },
+      { keepAlive: 10000 }
+    );
+
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const sockets = [];
+    const createConnection = agent.createConnection.bind(agent);
+    agent.createConnection = (...args) => {
+      const socket = createConnection(...args);
+      sockets.push(socket);
+      return socket;
+    };
+    const url = `http://localhost:${server.address().port}/keep-alive`;
+    const warnings = [];
+    const onWarning = (warning) => warnings.push(warning);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    process.on('warning', onWarning);
+
+    try {
+      const first = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+      assert.strictEqual(first.data, 'ok');
+      await settle();
+
+      assert.strictEqual(sockets.length, 1);
+      const [socket] = sockets;
+      const baseline = socket.listenerCount('timeout');
+
+      for (let i = 0; i < 12; i++) {
+        const response = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+        assert.strictEqual(response.data, 'ok');
+      }
+      await settle();
+
+      assert.strictEqual(sockets.length, 1, 'the keep-alive socket should be reused');
+      assert.strictEqual(socket.listenerCount('timeout'), baseline);
+      assert.deepStrictEqual(
+        warnings.filter((warning) => warning.name === 'MaxListenersExceededWarning'),
+        []
+      );
+    } finally {
+      process.off('warning', onWarning);
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should able to cancel multiple requests with CancelToken', async () => {
     const server = await startHTTPServer(
       (req, res) => {

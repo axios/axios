@@ -493,6 +493,12 @@ export interface AxiosRequestConfig<D = any, P = any> {
   };
   formDataHeaderPolicy?: 'legacy' | 'content-only';
   redact?: string[];
+  /**
+   * When true, {@link AxiosError.toJSON} includes a `response` snapshot
+   * (status, statusText, headers, data) without circular `config` / `request`
+   * references. Keys listed in `redact` are redacted inside the snapshot.
+   */
+  serializeErrorResponse?: boolean;
   sensitiveHeaders?: string[];
 }
 

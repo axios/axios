@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { isNativeError } from 'node:util/types';
 import AxiosError from '../../../lib/core/AxiosError.js';
 import AxiosHeaders from '../../../lib/core/AxiosHeaders.js';
+import axios from '../../../index.js';
+import { startHTTPServer, stopHTTPServer } from '../../setup/server.js';
 
 describe('core::AxiosError', () => {
   it('creates an error with message, config, code, request, response, stack and isAxiosError', () => {
@@ -254,6 +256,238 @@ describe('core::AxiosError', () => {
       expect(json.response.status).toBe(502);
       expect(Object.prototype.hasOwnProperty.call(json.response, 'data')).toBe(false);
       expect(() => JSON.stringify(json)).not.toThrow();
+    });
+
+    const snapshotOf = (data, config = {}) =>
+      new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true, ...config },
+        { path: '/' },
+        { status: 500, data }
+      ).toJSON().response;
+
+    const nest = (depth, open, close, leaf = '') =>
+      JSON.parse(open.repeat(depth) + leaf + close.repeat(depth));
+
+    it('does not throw on deeply nested response.data', () => {
+      for (const [open, close, leaf] of [
+        ['[', ']', ''],
+        ['{"a":', '}', '1'],
+      ]) {
+        const data = nest(10000, open, close, leaf);
+        let response;
+        expect(() => {
+          response = snapshotOf(data);
+        }).not.toThrow();
+        expect(response.status).toBe(500);
+        expect(() => JSON.stringify(response)).not.toThrow();
+      }
+    });
+
+    it('keeps moderately nested response.data intact', () => {
+      const data = nest(50, '{"a":', '}', '1');
+
+      expect(snapshotOf(data)).toEqual({ status: 500, data });
+    });
+
+    it('omits response.data nested past the depth limit', () => {
+      let depth = 0;
+      let node = snapshotOf(nest(1000, '[', ']')).data;
+      while (Array.isArray(node) && node.length) {
+        node = node[0];
+        depth++;
+      }
+
+      expect(depth).toBe(100);
+    });
+
+    it('expands a custom toJSON result only once, like JSON.stringify', () => {
+      class Recursive {
+        toJSON() {
+          return new Recursive();
+        }
+      }
+
+      const response = snapshotOf({ value: new Recursive() });
+      expect(response.data).toEqual(JSON.parse(JSON.stringify({ value: new Recursive() })));
+    });
+
+    it('still expands toJSON on values nested inside a toJSON result', () => {
+      class Inner {
+        toJSON() {
+          return { token: 'leak', kind: 'inner' };
+        }
+      }
+
+      class Outer {
+        toJSON() {
+          return { inner: new Inner() };
+        }
+      }
+
+      expect(snapshotOf(new Outer(), { redact: ['token'] }).data).toEqual({
+        inner: { token: '[REDACTED ****]', kind: 'inner' },
+      });
+    });
+
+    it('omits response.data when reading it throws', () => {
+      const data = { safe: 'ok' };
+      Object.defineProperty(data, 'broken', {
+        enumerable: true,
+        get() {
+          throw new Error('getter failed');
+        },
+      });
+
+      let response;
+      expect(() => {
+        response = snapshotOf(data);
+      }).not.toThrow();
+      expect(response).toEqual({ status: 500 });
+    });
+
+    it('omits the response snapshot when reading the response throws', () => {
+      const response = { data: { ok: true } };
+      Object.defineProperty(response, 'statusText', {
+        enumerable: true,
+        get() {
+          throw new Error('getter failed');
+        },
+      });
+      const error = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true },
+        { path: '/' },
+        response
+      );
+
+      let json;
+      expect(() => {
+        json = error.toJSON();
+      }).not.toThrow();
+      expect(Object.prototype.hasOwnProperty.call(json, 'response')).toBe(false);
+    });
+
+    it('omits binary response bodies', () => {
+      const bodies = [
+        Buffer.from('binary'),
+        new ArrayBuffer(8),
+        new Uint8Array(8),
+        new DataView(new ArrayBuffer(8)),
+        new Blob(['binary']),
+      ];
+
+      for (const body of bodies) {
+        const response = snapshotOf(body);
+        expect(response).toEqual({ status: 500 });
+        expect(snapshotOf({ nested: body }).data).toEqual({});
+      }
+    });
+
+    it('omits WHATWG ReadableStream response bodies', () => {
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue('secret-token');
+          controller.close();
+        },
+      });
+
+      expect(snapshotOf(body)).toEqual({ status: 500 });
+    });
+
+    it('snapshots AxiosHeaders response headers and redacts listed headers', () => {
+      const headers = AxiosHeaders.from({
+        'Content-Type': 'application/json',
+        'Set-Cookie': ['sid=secret'],
+      });
+      const error = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true, redact: ['set-cookie'] },
+        { path: '/' },
+        { status: 401, headers }
+      );
+
+      expect(error.toJSON().response).toEqual({
+        status: 401,
+        headers: {
+          'Content-Type': 'application/json',
+          'Set-Cookie': '[REDACTED ****]',
+        },
+      });
+    });
+
+    it('only serializes the response when the flag is exactly true', () => {
+      for (const serializeErrorResponse of ['true', 'false', 1, {}]) {
+        const error = new AxiosError(
+          'Boom!',
+          'ERR_BAD_RESPONSE',
+          { serializeErrorResponse },
+          { path: '/' },
+          { status: 500, data: { ok: false } }
+        );
+
+        expect(error.toJSON().response).toBeUndefined();
+      }
+    });
+  });
+
+  describe('serializeErrorResponse with a real request', () => {
+    it('serializes an http error response inherited from instance defaults', async () => {
+      const server = await startHTTPServer((req, res) => {
+        res.writeHead(401, {
+          'Content-Type': 'application/json',
+          'Set-Cookie': 'sid=session-secret; HttpOnly',
+        });
+        res.end(JSON.stringify({ error: 'nope', token: 'body-secret' }));
+      });
+
+      try {
+        const instance = axios.create({
+          baseURL: `http://127.0.0.1:${server.address().port}`,
+          serializeErrorResponse: true,
+          redact: ['token', 'set-cookie', 'Authorization'],
+          headers: { Authorization: 'Bearer request-secret' },
+        });
+
+        const error = await instance.get('/').catch((err) => err);
+        expect(error).toBeInstanceOf(AxiosError);
+
+        const json = error.toJSON();
+        expect(json.response.status).toBe(401);
+        expect(json.response.headers['set-cookie']).toBe('[REDACTED ****]');
+        expect(json.response.data).toEqual({ error: 'nope', token: '[REDACTED ****]' });
+        expect(json.response.config).toBeUndefined();
+        expect(json.response.request).toBeUndefined();
+
+        const text = JSON.stringify(error);
+        expect(text).not.toContain('session-secret');
+        expect(text).not.toContain('body-secret');
+        expect(text).not.toContain('request-secret');
+
+        const streamError = await instance.get('/', { responseType: 'stream' }).catch((err) => err);
+        const streamJSON = streamError.toJSON();
+        expect(streamJSON.response.status).toBe(401);
+        expect(Object.prototype.hasOwnProperty.call(streamJSON.response, 'data')).toBe(false);
+        expect(JSON.stringify(streamError)).not.toContain('request-secret');
+        streamError.response.data.destroy();
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('rejects a non-boolean serializeErrorResponse option', async () => {
+      const adapter = () => Promise.reject(new Error('adapter should not run'));
+
+      const error = await axios
+        .get('/', { adapter, serializeErrorResponse: 'yes' })
+        .catch((err) => err);
+
+      expect(error).toBeInstanceOf(AxiosError);
+      expect(error.code).toBe(AxiosError.ERR_BAD_OPTION_VALUE);
+      expect(error.message).toBe('option serializeErrorResponse must be a boolean');
     });
   });
 

@@ -495,7 +495,8 @@ export interface AxiosRequestConfig<D = any, P = any> {
   redact?: string[];
   /**
    * When true, {@link AxiosError.toJSON} includes a `response` snapshot
-   * (status, headers, data) without circular `config` / `request` references.
+   * (status, statusText, headers, data) without circular `config` / `request`
+   * references. Keys listed in `redact` are redacted inside the snapshot.
    */
   serializeErrorResponse?: boolean;
   sensitiveHeaders?: string[];

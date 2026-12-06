@@ -4682,6 +4682,59 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should not leave response timeout listeners on a reused keep-alive socket', async () => {
+    // A short server keep-alive hint makes newer Node.js agents drop pooled
+    // sockets right away, so give the socket long enough to be reused.
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end('ok');
+      },
+      { keepAlive: 10000 }
+    );
+
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const sockets = [];
+    const createConnection = agent.createConnection.bind(agent);
+    agent.createConnection = (...args) => {
+      const socket = createConnection(...args);
+      sockets.push(socket);
+      return socket;
+    };
+    const url = `http://localhost:${server.address().port}/keep-alive`;
+    const warnings = [];
+    const onWarning = (warning) => warnings.push(warning);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    process.on('warning', onWarning);
+
+    try {
+      const first = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+      assert.strictEqual(first.data, 'ok');
+      await settle();
+
+      assert.strictEqual(sockets.length, 1);
+      const [socket] = sockets;
+      const baseline = socket.listenerCount('timeout');
+
+      for (let i = 0; i < 12; i++) {
+        const response = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+        assert.strictEqual(response.data, 'ok');
+      }
+      await settle();
+
+      assert.strictEqual(sockets.length, 1, 'the keep-alive socket should be reused');
+      assert.strictEqual(socket.listenerCount('timeout'), baseline);
+      assert.deepStrictEqual(
+        warnings.filter((warning) => warning.name === 'MaxListenersExceededWarning'),
+        []
+      );
+    } finally {
+      process.off('warning', onWarning);
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should able to cancel multiple requests with CancelToken', async () => {
     const server = await startHTTPServer(
       (req, res) => {

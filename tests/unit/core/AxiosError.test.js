@@ -369,6 +369,32 @@ describe('core::AxiosError', () => {
       expect(JSON.stringify(response)).not.toContain('secret');
     });
 
+    it('reads a toJSON getter once and calls the hook it returned', () => {
+      let reads = 0;
+      const data = { kind: 'raw' };
+      Object.defineProperty(data, 'toJSON', {
+        enumerable: false,
+        get() {
+          reads++;
+          return reads === 1 ? () => ({ kind: 'hook' }) : undefined;
+        },
+      });
+
+      expect(snapshotOf(data).data).toEqual({ kind: 'hook' });
+      expect(reads).toBe(1);
+    });
+
+    it('omits only the value whose toJSON getter throws', () => {
+      const broken = {};
+      Object.defineProperty(broken, 'toJSON', {
+        get() {
+          throw new Error('getter failed');
+        },
+      });
+
+      expect(snapshotOf({ ok: true, broken }).data).toEqual({ ok: true });
+    });
+
     it('serializes bigint values in response.data as strings', () => {
       const error = new AxiosError(
         'Boom!',

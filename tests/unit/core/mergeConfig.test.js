@@ -386,7 +386,7 @@ describe('core::mergeConfig', () => {
       expect(merged[symbol]).toEqual({ a: 1, b: 3, c: 4 });
     });
 
-    it('visits enumerable keys of both configs once, in spread order', () => {
+    it('collects the enumerable keys of both configs in spread order', () => {
       const symbol = Symbol('flag');
       const config1 = { a: 1, b: 2, [symbol]: 'default' };
       Object.defineProperty(config1, 'hidden', { value: 'default', enumerable: false });
@@ -422,6 +422,25 @@ describe('core::mergeConfig', () => {
       expect(merged).toEqual({ timeout: 1000, url: '/foo' });
       expect(defaultReads).toBe(1);
       expect(requestReads).toBe(1);
+    });
+
+    it('reads a getter present in both configs once per config', () => {
+      const reads = { config1: 0, config2: 0 };
+      const config1 = {
+        get timeout() {
+          reads.config1++;
+          return 1000;
+        },
+      };
+      const config2 = {
+        get timeout() {
+          reads.config2++;
+          return 2000;
+        },
+      };
+
+      expect(mergeConfig(config1, config2).timeout).toBe(2000);
+      expect(reads).toEqual({ config1: 1, config2: 1 });
     });
 
     it('never reads getters on the skipped __proto__, constructor and prototype keys', () => {

@@ -4610,11 +4610,12 @@ describe('supports http with nodejs', () => {
         res.write('chunk 1');
       }
 
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (!res.destroyed) {
           res.end(req.url === '/slow-gzip' ? gzipped.subarray(gzipped.length >> 1) : 'chunk 2');
         }
       }, 500);
+      res.once('close', () => clearTimeout(timer));
     });
 
     const baseURL = `http://localhost:${server.address().port}`;
@@ -4670,11 +4671,12 @@ describe('supports http with nodejs', () => {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.write('chunk 1');
 
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (!res.destroyed) {
           res.end('chunk 2');
         }
       }, 500);
+      res.once('close', () => clearTimeout(timer));
     });
 
     const url = `http://localhost:${server.address().port}/slow-stream`;

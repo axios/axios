@@ -44,11 +44,12 @@ const stallAfterFirstChunk = (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.write('chunk 1');
 
-  setTimeout(() => {
+  const timer = setTimeout(() => {
     if (!res.destroyed) {
       res.end('chunk 2');
     }
   }, 1000);
+  res.once('close', () => clearTimeout(timer));
 };
 
 describe('response body timeout compat (dist export only)', () => {

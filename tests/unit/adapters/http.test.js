@@ -568,6 +568,39 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should report a timeout during the response body on streamed responses', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('a');
+      setTimeout(() => {
+        res.end('b');
+      }, 1000);
+    });
+
+    try {
+      const response = await axios.get(`http://localhost:${server.address().port}`, {
+        responseType: 'stream',
+        timeout: 200,
+        timeoutErrorMessage: 'custom timeout',
+      });
+
+      const error = await new Promise((resolve, reject) => {
+        response.data.on('error', resolve);
+        response.data.on('end', () => reject(new Error('stream ended without a timeout error')));
+        response.data.on('aborted', () =>
+          reject(new Error('stream aborted without a timeout error'))
+        );
+        response.data.resume();
+      });
+
+      assert.ok(error instanceof AxiosError);
+      assert.strictEqual(error.code, 'ECONNABORTED');
+      assert.strictEqual(error.message, 'custom timeout');
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should respect the timeout property during TCP connect with maxRedirects set to 0', async () => {
     const timeout = 100;
     const guardTimeout = 1000;

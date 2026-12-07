@@ -539,6 +539,35 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should report a timeout during the response body instead of a stream abort', async () => {
+    // follow-redirects stops listening for the request timeout once the response
+    // arrives, so a timeout while the body is still downloading used to surface
+    // as "stream has been aborted" (ERR_BAD_RESPONSE) instead of ECONNABORTED.
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('a');
+      setTimeout(() => {
+        res.end('b');
+      }, 1000);
+    });
+
+    try {
+      await assert.rejects(
+        axios.get(`http://localhost:${server.address().port}`, {
+          timeout: 200,
+          timeoutErrorMessage: 'custom timeout',
+        }),
+        (error) => {
+          assert.strictEqual(error.code, 'ECONNABORTED');
+          assert.strictEqual(error.message, 'custom timeout');
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should respect the timeout property during TCP connect with maxRedirects set to 0', async () => {
     const timeout = 100;
     const guardTimeout = 1000;

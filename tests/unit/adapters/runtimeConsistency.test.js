@@ -8,7 +8,18 @@ import { getFetch } from '../../../lib/adapters/fetch.js';
 import estimateDataURLDecodedBytes from '../../../lib/helpers/estimateDataURLDecodedBytes.js';
 
 describe('runtime option consistency', function () {
-  ['data:', 'DATA:', 'DaTa:', ' \tDATA:', 'd\na\rt\ta:'].forEach(function (scheme) {
+  [
+    'data:',
+    'DATA:',
+    'DaTa:',
+    ' \tDATA:',
+    'd\na\rt\ta:',
+    'data://',
+    'DATA://',
+    'DaTa://',
+    ' \tDATA://',
+    'd\na\rt\ta://',
+  ].forEach(function (scheme) {
     it('checks the size of ' + JSON.stringify(scheme) + ' URLs before fetch', async function () {
       var calls = 0;
       var fetch = function () {

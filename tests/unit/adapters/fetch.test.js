@@ -2126,6 +2126,51 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       assert.strictEqual(data, '\u20ac');
     });
 
+    it('should reject oversized data: URLs with // or embedded :// before calling fetch', async () => {
+      const payload = 'A'.repeat(64);
+      const base64Payload = Buffer.from(payload).toString('base64');
+      const cases = [
+        { url: 'data://,' + payload },
+        { url: 'DATA://,' + payload },
+        { url: ' \tDATA://,' + payload },
+        { url: 'd\na\rt\ta://,' + payload },
+        { url: 'DATA://;base64,' + base64Payload },
+        { url: 'data:text/plain,http://example.com/' + payload },
+        { url: 'DATA://,' + payload, baseURL: 'https://example.com' },
+      ];
+
+      for (const { url, baseURL } of cases) {
+        let fetchCalls = 0;
+        const spyFetch = (...args) => {
+          fetchCalls++;
+          return fetch(...args);
+        };
+
+        const bareAxios = axios.create({ adapter: 'fetch', baseURL });
+        await assert.rejects(
+          bareAxios.get(url, {
+            maxContentLength: 16,
+            env: { fetch: spyFetch },
+          }),
+          (err) => {
+            assert.strictEqual(err.code, AxiosError.ERR_BAD_RESPONSE);
+            assert.match(err.message, /maxContentLength size of 16 exceeded/);
+            return true;
+          }
+        );
+        assert.strictEqual(fetchCalls, 0, `expected fetch not to be called for ${url}`);
+      }
+    });
+
+    it('should allow a data:// URL at or below maxContentLength', async () => {
+      const bareAxios = axios.create({ adapter: 'fetch' });
+      const { data } = await bareAxios.get('DATA://,ok', {
+        maxContentLength: 2,
+      });
+
+      assert.strictEqual(data, 'ok');
+    });
+
     it('should allow a response at or below maxContentLength', async () => {
       const payload = 'ok';
       const server = await startHTTPServer(

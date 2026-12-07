@@ -5121,15 +5121,19 @@ describe('supports http with nodejs', () => {
       }
     });
 
-    describe('empty Blob Content-Type', () => {
-      const postEmptyBlob = async (blob) => {
+    describe('Blob Content-Type', () => {
+      const sendBlob = async (blob, config, method = 'post') => {
         const server = await startHTTPServer((req, res) =>
           res.end(String(req.headers['content-type']))
         );
 
         try {
-          const { data } = await axios.post(`http://localhost:${server.address().port}`, blob, {
+          const { data } = await axios.request({
+            url: `http://localhost:${server.address().port}`,
+            method,
+            data: blob,
             maxRedirects: 0,
+            ...config,
           });
           return data;
         } finally {
@@ -5139,15 +5143,53 @@ describe('supports http with nodejs', () => {
 
       it("should send an empty Blob's type as Content-Type", async () => {
         assert.strictEqual(
-          await postEmptyBlob(new BlobSpecCompliant([], { type: 'image/jpeg' })),
+          await sendBlob(new BlobSpecCompliant([], { type: 'image/jpeg' })),
           'image/jpeg'
         );
       });
 
-      it('should send application/octet-stream for an empty Blob without a type', async () => {
+      it("should send an empty File's type as Content-Type", async () => {
         assert.strictEqual(
-          await postEmptyBlob(new BlobSpecCompliant([])),
-          'application/octet-stream'
+          await sendBlob(new File([], 'a.png', { type: 'image/png' })),
+          'image/png'
+        );
+      });
+
+      it('should send application/octet-stream for an empty Blob without a type', async () => {
+        assert.strictEqual(await sendBlob(new BlobSpecCompliant([])), 'application/octet-stream');
+      });
+
+      it("should send an empty Blob's type when transformRequest replaces the default", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant([], { type: 'image/jpeg' }), {
+            transformRequest: [(data) => data],
+          }),
+          'image/jpeg'
+        );
+      });
+
+      it('should not add a Content-Type for a GET with an empty Blob', async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant([]), undefined, 'get'),
+          'undefined'
+        );
+      });
+
+      it("should replace an explicit Content-Type with a non-empty Blob's type", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant(['raw'], { type: 'image/png' }), {
+            headers: { 'Content-Type': 'text/csv' },
+          }),
+          'image/png'
+        );
+      });
+
+      it("should keep 'Content-Type': false for a non-empty Blob", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant(['raw'], { type: 'image/png' }), {
+            headers: { 'Content-Type': false },
+          }),
+          'undefined'
         );
       });
     });

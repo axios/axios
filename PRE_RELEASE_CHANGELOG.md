@@ -22,7 +22,7 @@
 
 ## Documentation
 
-- **AxiosHeaders docs and URL-encoded example:** Corrected the `get()` parser example in the README and in the English, Spanish, French, and Chinese header-methods guides, whose callback declared a third `headers` argument that the implementation never passes. Corrected the `application/x-www-form-urlencoded` example in the README, whose "server receives" list contained an `arr3[]` field that the data object does not produce and lower-cased the `Griffin` surname. Documentation only; no runtime, public API, or type changes.
+- **AxiosHeaders docs and URL-encoded example:** Corrected the `get()` parser example in the README and in the English, Spanish, French, and Chinese header-methods guides, whose callback declared a third `headers` argument that the implementation never passes. Corrected the `application/x-www-form-urlencoded` example in the README, whose "server receives" list contained an `arr3[]` field that the data object does not produce and spelled the `Griffin` surname in lower case. Documentation only; no runtime, public API, or type changes.
 
 - **MDN CORS link locale:** Corrected the MDN CORS guide link from the Russian locale URL to the canonical English URL (`https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS`) in the README and in the English, Spanish, French, and Chinese error-handling guides. Documentation only; no runtime, public API, or type changes. ([#11478](https://github.com/axios/axios/pull/11478))
 

@@ -147,6 +147,52 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     }
   });
 
+  it('should pass request headers to Request without an inherited Symbol.iterator', async () => {
+    // Runs on every runtime, including those where the end-to-end check above skips.
+    const requestUrl = 'http://example.com/inherited-iterator';
+    const response = new Response('ok');
+    let capturedHeaders;
+    let headersHadIterator;
+
+    class CapturingRequest extends Request {
+      constructor(url, init) {
+        if (url === requestUrl) {
+          capturedHeaders = init && init.headers;
+          // Checked here, while Object.prototype is still polluted.
+          headersHadIterator = capturedHeaders != null && Symbol.iterator in capturedHeaders;
+        }
+
+        super(url, init);
+      }
+    }
+
+    try {
+      Object.prototype[Symbol.iterator] = function* () {
+        yield ['X-Injected', 'yes'];
+        yield ['Authorization', 'Bearer CHANGED'];
+      };
+
+      await fetchAxios.get(requestUrl, {
+        headers: {
+          Authorization: 'Bearer VALID_USER_TOKEN',
+          'X-App': 'safe',
+        },
+        env: {
+          Request: CapturingRequest,
+          fetch: () => Promise.resolve(response),
+        },
+      });
+    } finally {
+      delete Object.prototype[Symbol.iterator];
+    }
+
+    assert.ok(capturedHeaders, 'expected axios to construct a Request with headers');
+    assert.strictEqual(headersHadIterator, false);
+    assert.strictEqual(capturedHeaders.Authorization, 'Bearer VALID_USER_TOKEN');
+    assert.strictEqual(capturedHeaders['X-App'], 'safe');
+    assert.strictEqual(Object.hasOwn(capturedHeaders, 'X-Injected'), false);
+  });
+
   it('should allow request interceptors to encode Unicode header values before fetch sends them', async () => {
     const server = await startHTTPServer(
       (req, res) => {

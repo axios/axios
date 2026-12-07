@@ -40,9 +40,6 @@ jobs:
       - name: Install Playwright with deps
         run: npx playwright install --with-deps
 
-      - name: Run unit tests
-        run: npm run test:vitest:unit
-
       - name: Run browser tests
         run: npm run test:vitest:browser:headless
 
@@ -59,6 +56,34 @@ jobs:
           path: axios-*.tgz
           if-no-files-found: error
           retention-days: 1
+
+  unit-tests:
+    name: Unit tests (Node ${{ matrix.node-version }})
+    runs-on: namespace-profile-axios
+    strategy:
+      fail-fast: false
+      matrix:
+        # Node 20 is not listed: Vitest 5 requires Node 22.12 or later. The ESM smoke and
+        # module test jobs still cover the packed package on Node 20.
+        node-version: [22, 24, 26]
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Run unit tests
+        run: npm run test:vitest:unit
 
   cjs-smoke-tests:
     name: CJS smoke tests (Node ${{ matrix.node-version }})

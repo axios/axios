@@ -99,7 +99,7 @@ console.log({
 // { boundary: 'a,b' }
 
 console.log(
-  headers.get('Content-Type', (value, name, headers) => {
+  headers.get('Content-Type', (value, name) => {
     return String(value).replace(/a/g, 'ZZZ');
   })
 );

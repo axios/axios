@@ -1807,9 +1807,8 @@ The server receives these fields:
     'arr2[0]': '1',
     'arr2[1][0]': '2',
     'arr2[2]': '3',
-    'arr3[]': [ '1', '2', '3' ],
     'users[0][name]': 'Peter',
-    'users[0][surname]': 'griffin',
+    'users[0][surname]': 'Griffin',
     'users[1][name]': 'Thomas',
     'users[1][surname]': 'Anderson'
   }
@@ -2344,7 +2343,7 @@ console.log({
 // { boundary: 'a,b' }
 
 console.log(
-  headers.get('Content-Type', (value, name, headers) => {
+  headers.get('Content-Type', (value, name) => {
     return String(value).replace(/a/g, 'ZZZ');
   })
 );

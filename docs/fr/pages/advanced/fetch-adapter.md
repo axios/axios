@@ -87,6 +87,8 @@ Lorsque vous utilisez une fonction `fetch` personnalisée, vous devrez peut-êtr
 **Remarque :** Définir `Request` et `Response` à `null` rendra impossible pour l'adaptateur fetch de capturer la progression des envois et téléchargements.
 :::
 
+Pour obtenir la fonction d'adaptateur elle-même pour un `fetch` personnalisé, passez le même `env` à [`getAdapter`](/fr/pages/advanced/api-reference#getadapter) : `getAdapter('fetch', { env: { fetch: customFetch } })`.
+
 ### Arguments passés à un fetch personnalisé
 
 Lorsqu'un constructeur `Request` est disponible, axios appelle votre `fetch` avec la `Request` entièrement résolue comme premier argument et une copie filtrée de `fetchOptions` comme second. Le second argument conserve vos propres champs personnalisés, mais omet les champs qu'axios gère via la `Request` : `method`, `headers`, `body`, `signal`, `duplex` et `credentials`. Lisez ces valeurs depuis la `Request` :
@@ -116,6 +118,8 @@ axios encapsule le corps de la réponse dans un `ReadableStream<Uint8Array>` sui
 - `responseType` vaut `'stream'` ou `'response'` et la requête utilise un `signal`, un `cancelToken` ou un `timeout`.
 
 Un constructeur `Response` personnalisé doit accepter ce stream et le transmettre sans modification ; sinon, les limites de taille, la progression et le suivi de l'annulation ne peuvent pas fonctionner. La signature TypeScript d'`env.Response` conserve son type de corps historique pour des raisons de compatibilité : un constructeur qui passe la vérification de types n'est donc pas garanti de prendre en charge les corps de type stream à l'exécution.
+
+Lorsqu'axios construit l'adaptateur, il lit une seule fois `new Response('').body` depuis `env.Response` pour détecter la prise en charge des streams de réponse, puis appelle `cancel()` sur ce corps. Un `Response` personnalisé doit donc retourner un nouveau corps pour chaque instance. Un `cancel()` absent ou qui échoue est ignoré et ne modifie pas la prise en charge détectée.
 
 ```js
 class CustomResponse extends Response {

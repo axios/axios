@@ -208,6 +208,14 @@ Devuelve los encabezados como un bloque HTTP sin CRLF, con un par `nombre: valor
 toString(): string;
 ```
 
+## getSetCookie
+
+Devuelve los valores del encabezado `Set-Cookie` como un arreglo. Un único valor se envuelve en un arreglo, y si el encabezado no existe se devuelve un arreglo vacío.
+
+```js
+getSetCookie(): string[];
+```
+
 ## From (Desde)
 
 Devuelve una nueva instancia de `AxiosHeaders` creada a partir de los encabezados en bruto pasados, o simplemente devuelve el objeto de encabezados dado si ya es una instancia de `AxiosHeaders`.
@@ -225,3 +233,7 @@ Los siguientes atajos están disponibles:
 - `setAccept`, `getAccept`, `hasAccept`
 - `setUserAgent`, `getUserAgent`, `hasUserAgent`
 - `setContentEncoding`, `getContentEncoding`, `hasContentEncoding`
+- `setAcceptEncoding`, `getAcceptEncoding`, `hasAcceptEncoding`
+- `setAuthorization`, `getAuthorization`, `hasAuthorization`
+
+Cada atajo `get` acepta el mismo analizador opcional que [`get`](#get-obtener).

@@ -208,6 +208,14 @@ Returns the headers as a CRLF-free HTTP header block, one `name: value` pair per
 toString(): string;
 ```
 
+## getSetCookie
+
+Returns the `Set-Cookie` header values as an array. A single value is wrapped in an array, and a missing header returns an empty array.
+
+```js
+getSetCookie(): string[];
+```
+
 ## From
 
 Returns a new `AxiosHeaders` instance created from the raw headers passed in, or simply returns the given headers object if it's an `AxiosHeaders` instance.
@@ -225,3 +233,7 @@ The following shortcuts are available:
 - `setAccept`, `getAccept`, `hasAccept`
 - `setUserAgent`, `getUserAgent`, `hasUserAgent`
 - `setContentEncoding`, `getContentEncoding`, `hasContentEncoding`
+- `setAcceptEncoding`, `getAcceptEncoding`, `hasAcceptEncoding`
+- `setAuthorization`, `getAuthorization`, `hasAuthorization`
+
+Each `get` shortcut accepts the same optional parser as [`get`](#get).

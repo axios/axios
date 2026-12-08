@@ -123,7 +123,9 @@ The QUERY method is defined by an IETF [Internet-Draft](https://datatracker.ietf
 
 ### `getUri`
 
-The `getUri` method returns the URL that would be sent for a given config without actually making the request. It applies `baseURL`, `paramsSerializer`, and `params`, so you get back the same string axios would put on the wire. Useful for building links, debugging serialization, or reusing the resolved URL in another request.
+The `getUri` method builds the URL for a given config without making the request. It applies `baseURL`, `params`, and `paramsSerializer`, and the same url check a request makes. Useful for building links, debugging serialization, or reusing the resolved URL in another request.
+
+`getUri` does not run request interceptors, so a url, `params`, or `baseURL` that an interceptor sets is not reflected in the result.
 
 ```ts
 axios.getUri(config?: AxiosRequestConfig): string;
@@ -141,6 +143,16 @@ const url = axios.getUri({
 ::: tip
 Use `getUri` on an instance (`instance.getUri(config)`) to inherit the instance's `baseURL`, `params`, and `paramsSerializer` defaults.
 :::
+
+When the url is `null` or `undefined` and no `baseURL` is set, `getUri` throws an `AxiosError` with code `ERR_INVALID_URL`, just as the request would be rejected. A custom adapter, or a `socketPath` handled by the Node.js HTTP adapter, still supplies the destination, so those configs return a uri. An empty-string url is still accepted. To check those exemptions, axios resolves the adapter first, so an unknown adapter name or one unavailable in the current environment (such as `xhr` in Node.js) throws the same adapter error a request gets, such as `ERR_NOT_SUPPORT`. Because interceptors do not run, a url that only an interceptor supplies also makes `getUri` throw.
+
+```js
+axios.getUri({ params: { q: 1 } });
+// throws AxiosError (ERR_INVALID_URL)
+
+axios.getUri({ url: "", params: { q: 1 } });
+// "?q=1"
+```
 
 ## Form data shorthand methods
 

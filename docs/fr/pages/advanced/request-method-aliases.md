@@ -107,7 +107,9 @@ La méthode QUERY est définie par un [Internet-Draft](https://datatracker.ietf.
 
 ### `getUri`
 
-La méthode `getUri` retourne l'URL qui serait envoyée pour une configuration donnée sans réellement effectuer la requête. Elle applique `baseURL`, `paramsSerializer` et `params`, vous obtenez donc la même chaîne qu'axios mettrait sur le réseau. Utile pour construire des liens, déboguer la sérialisation ou réutiliser l'URL résolue dans une autre requête.
+La méthode `getUri` construit l'URL pour une configuration donnée sans effectuer la requête. Elle applique `baseURL`, `params` et `paramsSerializer`, ainsi que la même vérification de l'url qu'une requête. Utile pour construire des liens, déboguer la sérialisation ou réutiliser l'URL résolue dans une autre requête.
+
+`getUri` n'exécute pas les intercepteurs de requête : une url, des `params` ou une `baseURL` définis par un intercepteur ne sont donc pas pris en compte dans le résultat.
 
 ```ts
 axios.getUri(config?: AxiosRequestConfig): string;
@@ -125,6 +127,16 @@ const url = axios.getUri({
 ::: tip
 Utilisez `getUri` sur une instance (`instance.getUri(config)`) pour hériter des valeurs par défaut de l'instance pour `baseURL`, `params` et `paramsSerializer`.
 :::
+
+Lorsque l'url vaut `null` ou `undefined` et qu'aucune `baseURL` n'est définie, `getUri` lève une `AxiosError` avec le code `ERR_INVALID_URL`, de la même manière que la requête serait rejetée. Un adaptateur personnalisé, ou un `socketPath` géré par l'adaptateur HTTP de Node.js, fournit malgré tout la destination : ces configurations retournent donc une uri. Une url de chaîne vide reste acceptée. Pour vérifier ces exceptions, axios résout d'abord l'adaptateur : un nom d'adaptateur inconnu ou indisponible dans l'environnement actuel (comme `xhr` dans Node.js) lève donc la même erreur d'adaptateur qu'une requête, comme `ERR_NOT_SUPPORT`. Comme les intercepteurs ne s'exécutent pas, une url fournie uniquement par un intercepteur fait également lever une erreur à `getUri`.
+
+```js
+axios.getUri({ params: { q: 1 } });
+// lève une AxiosError (ERR_INVALID_URL)
+
+axios.getUri({ url: "", params: { q: 1 } });
+// "?q=1"
+```
 
 ## Méthodes raccourcies pour les données de formulaire
 

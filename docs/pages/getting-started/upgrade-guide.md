@@ -2,6 +2,16 @@
 
 This guide is intended to help you upgrade your project from one version of the framework to another. It is recommended to read the release notes for each major version you are upgrading from/to, as they may contain important information about breaking changes.
 
+## Upgrading to v1.22.0
+
+### Nullish request url
+
+Requests whose `url` is `null` or `undefined`, with no `baseURL`, now reject with `ERR_INVALID_URL` on the built-in adapters before anything is sent. `axios.getUri()` applies the same check: `getUri({ params })` without a url used to return a query-only string such as `?foo=bar`, and `getUri()` with no url or `baseURL` returned `undefined`. Both now throw. If you relied on either, pass `url: ''` or set `baseURL`. A custom adapter, or a `socketPath` on the Node.js HTTP adapter, still supplies the destination. See [`getUri`](/pages/advanced/request-method-aliases#geturi).
+
+### `Content-Encoding` and `Accept-Encoding` shortcut types
+
+`getContentEncoding()` and `getAcceptEncoding()` are now typed like `AxiosHeaders#get`, and `getContentEncoding()` no longer accepts string matchers, which always threw at runtime. TypeScript code that relied on the old `RegExpExecArray | null` return type may need to narrow the result or pass a supported parser. See [Shortcuts](/pages/advanced/header-methods#shortcuts).
+
 ## Upgrading to v1.21.0
 
 ### Custom class instances as header defaults

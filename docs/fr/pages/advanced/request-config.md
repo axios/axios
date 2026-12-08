@@ -370,6 +370,8 @@ await client.get('http://localhost/pods', { socketPath: '/var/run/kubelet.sock' 
 
 Un tableau vide (`allowedSocketPaths: []`) bloque tous les chemins de socket.
 
+Les chemins sont comparés après résolution des segments `.` et `..`, sans suivre les liens symboliques, et la requête se connecte à ce chemin normalisé. Par exemple, `/run/link/../app.sock` est vérifié et connecté en tant que `/run/app.sock`, même lorsque `link` est un répertoire lié par un lien symbolique. Un `socketPath` absolu se connecte à son chemin absolu normalisé. Un `socketPath` relatif se connecte à son chemin absolu résolu ou, lorsque celui-ci dépasse la limite de 103 octets des chemins de socket Unix, à un chemin plus court relatif au répertoire de travail courant. Les canaux nommés (named pipes) Windows et les noms de socket abstraits Linux (commençant par `\0`) sont comparés et utilisés pour la connexion exactement tels quels. Sans `allowedSocketPaths`, `socketPath` est utilisé tel quel.
+
 ### `transport`
 
 La propriété `transport` définit le transport à utiliser pour la requête. Utile pour effectuer des requêtes via un protocole différent, comme `http2`.

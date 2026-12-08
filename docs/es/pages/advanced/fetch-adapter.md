@@ -87,6 +87,8 @@ Al usar una función `fetch` personalizada, es posible que también necesites pr
 **Nota:** Establecer `Request` y `Response` en `null` hará imposible que el adaptador fetch capture el progreso de carga y descarga.
 :::
 
+Para obtener la propia función del adaptador para un `fetch` personalizado, pasa el mismo `env` a [`getAdapter`](/es/pages/advanced/api-reference#getadapter): `getAdapter('fetch', { env: { fetch: customFetch } })`.
+
 ### Argumentos pasados a un fetch personalizado
 
 Cuando hay un constructor `Request` disponible, axios llama a tu `fetch` con la `Request` completamente resuelta como primer argumento y una copia filtrada de `fetchOptions` como segundo. El segundo argumento conserva tus propios campos personalizados, pero omite los campos que axios gestiona a través de la `Request`: `method`, `headers`, `body`, `signal`, `duplex` y `credentials`. Lee esos valores desde la `Request`:
@@ -116,6 +118,8 @@ axios envuelve el cuerpo de la respuesta en un `ReadableStream<Uint8Array>` rast
 - `responseType` es `'stream'` o `'response'` y la solicitud usa un `signal`, `cancelToken` o `timeout`.
 
 Un constructor `Response` personalizado debe aceptar ese stream y reenviarlo sin cambios; de lo contrario, los límites de tamaño, el progreso y el seguimiento de la cancelación no pueden funcionar. La firma TypeScript de `env.Response` conserva su tipo de cuerpo heredado por compatibilidad, por lo que un constructor que pasa la comprobación de tipos no garantiza que admita cuerpos de tipo stream en tiempo de ejecución.
+
+Cuando axios construye el adaptador, lee `new Response('').body` de `env.Response` una vez para detectar la compatibilidad con streams de respuesta y luego llama a `cancel()` sobre ese cuerpo. Por lo tanto, un `Response` personalizado debe devolver un cuerpo nuevo para cada instancia. Si `cancel()` no existe o falla, se ignora y no cambia la compatibilidad detectada.
 
 ```js
 class CustomResponse extends Response {

@@ -1191,6 +1191,41 @@ describe('core::AxiosError', () => {
       expect(json.config.guarded).toEqual({ region: 'eu' });
     });
 
+    it('does not invoke getters while checking the agent shape', () => {
+      const reads = [];
+      class Pool {
+        addRequest() {}
+      }
+      const pool = new Pool();
+      for (const key of ['sockets', 'freeSockets', 'requests']) {
+        Object.defineProperty(pool, key, {
+          enumerable: true,
+          get() {
+            reads.push(key);
+            return {};
+          },
+        });
+      }
+
+      const redacted = new AxiosError('Boom', 'ECODE', {
+        meta: { pool },
+        redact: ['sockets', 'freeSockets', 'requests'],
+      }).toJSON();
+
+      expect(reads).toEqual([]);
+      expect(redacted.config.meta.pool).toEqual({
+        sockets: '[REDACTED ****]',
+        freeSockets: '[REDACTED ****]',
+        requests: '[REDACTED ****]',
+      });
+
+      // accessor pool maps do not match the agent shape, so the object is
+      // walked as before and only the walk itself reads the getters
+      const walked = new AxiosError('Boom', 'ECODE', { meta: { pool } }).toJSON();
+      expect(walked.config.meta.pool).toEqual({ sockets: {}, freeSockets: {}, requests: {} });
+      expect(reads).toEqual(['sockets', 'freeSockets', 'requests']);
+    });
+
     it('labels the agent of a response stream sent as request data', async () => {
       const agent = new http.Agent({ keepAlive: true });
       const server = await startHTTPServer((req, res) => {

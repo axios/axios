@@ -23,6 +23,7 @@
 
 ## Documentation
 
+- **AngularJS link:** The README's "Credits" sentence now links AngularJS to `https://docs.angularjs.org/` instead of `https://angularjs.org/`, which returns 404. Documentation only; no runtime, public API, or type changes.
 - **MDN CORS link locale:** Corrected the MDN CORS guide link from the Russian locale URL to the canonical English URL (`https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS`) in the README and in the English, Spanish, French, and Chinese error-handling guides. Documentation only; no runtime, public API, or type changes. ([#11478](https://github.com/axios/axios/pull/11478))
 
 - **README sponsor name:** Corrected sponsor name typo `BSAP SE` → `SAP SE` in the README sponsor listing. This updates sponsor recognition only, with no runtime, public API, or type compatibility changes. ([#11373](https://github.com/axios/axios/pull/11373))

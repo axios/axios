@@ -144,7 +144,7 @@ const url = axios.getUri({
 Use `getUri` on an instance (`instance.getUri(config)`) to inherit the instance's `baseURL`, `params`, and `paramsSerializer` defaults.
 :::
 
-When the url is `null` or `undefined` and no `baseURL` is set, `getUri` throws an `AxiosError` with code `ERR_INVALID_URL`, just as the request would be rejected. A custom adapter, or a `socketPath` handled by the Node.js HTTP adapter, still supplies the destination, so those configs return a uri. An empty-string url is still accepted. To check those exemptions, axios resolves the adapter first, so an unknown adapter name or one unavailable in the current environment (such as `xhr` in Node.js) throws the same adapter error a request gets, such as `ERR_NOT_SUPPORT`. Because interceptors do not run, a url that only an interceptor supplies also makes `getUri` throw.
+When the url is `null` or `undefined` and no `baseURL` is set, axios first resolves the adapter, as a request would: an unknown adapter name throws an `AxiosError` without a code (`Unknown adapter`), and an adapter that is unavailable in the current environment (such as `xhr` in Node.js) throws `ERR_NOT_SUPPORT`. With a built-in adapter, `getUri` then throws an `AxiosError` with code `ERR_INVALID_URL`, just as the request would be rejected. A custom adapter, or a `socketPath` handled by the Node.js HTTP adapter, is exempt from this check but does not supply a URL to `getUri`, which still builds from `url` and `params` and so returns `null`, `undefined`, or only a query string such as `?q=1`. An empty-string url is still accepted. Because interceptors do not run, a config whose url only an interceptor would set also makes `getUri` throw.
 
 ```js
 axios.getUri({ params: { q: 1 } });

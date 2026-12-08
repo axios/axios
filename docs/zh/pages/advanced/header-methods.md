@@ -210,7 +210,7 @@ toString(): string;
 
 ## getSetCookie
 
-以数组形式返回 `Set-Cookie` 请求头的值。单个值会被包装成数组，请求头不存在时返回空数组。
+以数组形式返回 `Set-Cookie` 响应头的值。单个值会被包装成数组，响应头不存在时返回空数组。
 
 ```js
 getSetCookie(): string[];
@@ -236,4 +236,4 @@ from(thing?: AxiosHeaders | RawAxiosHeaders | string): AxiosHeaders;
 - `setAcceptEncoding`、`getAcceptEncoding`、`hasAcceptEncoding`
 - `setAuthorization`、`getAuthorization`、`hasAuthorization`
 
-每个 `get` 快捷方法都接受与 [`get`](#get) 相同的可选解析器。
+每个 `get` 快捷方法都会把可选的解析器参数传给 [`get`](#get)。

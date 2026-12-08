@@ -348,7 +348,7 @@ getAdapter(
 ): AxiosAdapter;
 ```
 
-`adapters` can be an adapter name, an adapter function, or an array of either. The optional `config` is passed to the adapter getters. The built-in `fetch` adapter reads `env.fetch`, `env.Request`, and `env.Response` from it, and uses the global implementations when `config` is omitted. Other request fields are not used while resolving the built-in `fetch` adapter; they take effect when the returned adapter is called with a request config. Custom adapter getters may inspect any forwarded field.
+`adapters` can be an adapter name, an adapter function, or an array of either. The optional `config` is passed to the adapter getters. The built-in `fetch` adapter reads `env.fetch`, `env.Request`, `env.Response`, and `env.Blob` from it, and uses the global implementation for each one that `config.env` does not set, or for all of them when `config` is omitted. Other request fields are not used while resolving the built-in `fetch` adapter; they take effect when the returned adapter is called with a request config. Custom adapter getters may inspect any forwarded field. The declaration accepts `undefined`, but at runtime `undefined` and unknown adapter names throw an `AxiosError` (`Unknown adapter`).
 
 ```js
 import { getAdapter } from 'axios';
@@ -364,7 +364,7 @@ const customFetchAdapter = getAdapter('fetch', { env: { fetch: customFetch } });
 ```
 
 ::: tip
-axios creates and caches a fetch adapter for each distinct combination of `env.fetch`, `env.Request`, and `env.Response`, so reuse the same `customFetch` reference instead of passing a new function on every call.
+axios creates and caches a fetch adapter for each distinct combination of `env.fetch`, `env.Request`, `env.Response`, and `env.Blob`, so reuse the same `customFetch` reference instead of passing a new function on every call.
 :::
 
 ### `mergeConfig`

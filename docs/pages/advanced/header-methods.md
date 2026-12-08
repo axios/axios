@@ -236,4 +236,4 @@ The following shortcuts are available:
 - `setAcceptEncoding`, `getAcceptEncoding`, `hasAcceptEncoding`
 - `setAuthorization`, `getAuthorization`, `hasAuthorization`
 
-Each `get` shortcut accepts the same optional parser as [`get`](#get).
+Each `get` shortcut passes its optional parser argument to [`get`](#get).

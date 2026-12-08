@@ -119,7 +119,7 @@ axios wraps the response body in a tracked `ReadableStream<Uint8Array>` and pass
 
 A custom `Response` constructor must accept that stream and forward it unchanged; otherwise size limits, progress, and cancellation tracking cannot work. The TypeScript signature of `env.Response` keeps its legacy body type for compatibility, so a constructor that type-checks is not guaranteed to support stream bodies at runtime.
 
-When axios builds the adapter, it reads `new Response('').body` from `env.Response` once to detect response stream support, then calls `cancel()` on that body. A custom `Response` should therefore return a fresh body for each instance. A missing or failing `cancel()` is ignored and does not change the detected support.
+When axios builds the adapter, and `env.Response` is a function and the runtime provides `fetch` and `ReadableStream`, it reads `new Response('').body` once to detect response stream support, then calls `cancel()` on that body. A custom `Response` should therefore return a fresh body for each instance. A missing or failing `cancel()` is ignored and does not change the detected support.
 
 ```js
 class CustomResponse extends Response {

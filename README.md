@@ -731,7 +731,7 @@ The following instance methods are available. Axios merges the specified config 
 
 ##### axios#getUri([config])
 
-Builds the request URL from `baseURL`, `url`, `params`, and `paramsSerializer` without sending the request. Request interceptors do not run, so values they set are not reflected. When `url` is `null` or `undefined` and no `baseURL` is set, `getUri` throws `AxiosError` with code `ERR_INVALID_URL`, just as the request would be rejected, unless a custom adapter or a Node.js `socketPath` supplies the destination. An empty-string `url` is still accepted, so `axios.getUri({ url: '', params: { q: 1 } })` returns `'?q=1'`.
+Builds the request URL from `baseURL`, `url`, `params`, and `paramsSerializer` without sending the request. Request interceptors do not run, so values they set are not reflected. When `url` is `null` or `undefined` and no `baseURL` is set, axios first resolves the adapter (an unknown adapter name or one unavailable in the environment throws its own error), and a built-in adapter then makes `getUri` throw `AxiosError` with code `ERR_INVALID_URL`, just as the request would be rejected. A custom adapter or a Node.js `socketPath` is exempt from that check, but `getUri` then returns only what `url` and `params` produce, such as `null` or a query string. An empty-string `url` is still accepted, so `axios.getUri({ url: '', params: { q: 1 } })` returns `'?q=1'`.
 
 ## Request config
 
@@ -1030,8 +1030,10 @@ These config options are available for requests. Only `url` is required. Request
   // followed), and the request connects to that normalized path, so
   // `/run/link/../app.sock` connects to `/run/app.sock` even when `link` is a
   // symlinked directory. A relative `socketPath` connects to its resolved
-  // absolute path, or to a shorter path relative to the working directory when
-  // the absolute one exceeds the 103-byte Unix socket path limit. Windows named
+  // absolute path. Only when that exceeds the 103-byte Unix socket path limit
+  // does it use the path relative to the working directory, if shorter; that
+  // path is resolved when the connection opens, so avoid changing the working
+  // directory while such requests are pending. Windows named
   // pipes and Linux abstract socket names (leading `\0`) are compared and used
   // exactly as given. A mismatch throws AxiosError with code
   // `ERR_BAD_OPTION_VALUE`. When null/undefined, no restriction is applied and
@@ -2584,7 +2586,7 @@ The following shortcuts are available:
 
 - `setAuthorization`, `getAuthorization`, `hasAuthorization`
 
-Each `get` shortcut accepts the same optional parser as `AxiosHeaders#get`.
+Each `get` shortcut passes its optional parser argument to `AxiosHeaders#get`.
 
 ### AxiosHeaders#getSetCookie()
 

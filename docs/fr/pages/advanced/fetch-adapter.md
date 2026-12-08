@@ -119,7 +119,7 @@ axios encapsule le corps de la réponse dans un `ReadableStream<Uint8Array>` sui
 
 Un constructeur `Response` personnalisé doit accepter ce stream et le transmettre sans modification ; sinon, les limites de taille, la progression et le suivi de l'annulation ne peuvent pas fonctionner. La signature TypeScript d'`env.Response` conserve son type de corps historique pour des raisons de compatibilité : un constructeur qui passe la vérification de types n'est donc pas garanti de prendre en charge les corps de type stream à l'exécution.
 
-Lorsqu'axios construit l'adaptateur, il lit une seule fois `new Response('').body` depuis `env.Response` pour détecter la prise en charge des streams de réponse, puis appelle `cancel()` sur ce corps. Un `Response` personnalisé doit donc retourner un nouveau corps pour chaque instance. Un `cancel()` absent ou qui échoue est ignoré et ne modifie pas la prise en charge détectée.
+Lorsqu'axios construit l'adaptateur, si `env.Response` est une fonction et que l'environnement fournit `fetch` et `ReadableStream`, il lit une seule fois `new Response('').body` pour détecter la prise en charge des streams de réponse, puis appelle `cancel()` sur ce corps. Un `Response` personnalisé doit donc retourner un nouveau corps pour chaque instance. Un `cancel()` absent ou qui échoue est ignoré et ne modifie pas la prise en charge détectée.
 
 ```js
 class CustomResponse extends Response {

@@ -210,7 +210,7 @@ toString(): string;
 
 ## getSetCookie
 
-Devuelve los valores del encabezado `Set-Cookie` como un arreglo. Un único valor se envuelve en un arreglo, y si el encabezado no existe se devuelve un arreglo vacío.
+Devuelve los valores del encabezado de respuesta `Set-Cookie` como un arreglo. Un único valor se envuelve en un arreglo, y si el encabezado no existe se devuelve un arreglo vacío.
 
 ```js
 getSetCookie(): string[];
@@ -236,4 +236,4 @@ Los siguientes atajos están disponibles:
 - `setAcceptEncoding`, `getAcceptEncoding`, `hasAcceptEncoding`
 - `setAuthorization`, `getAuthorization`, `hasAuthorization`
 
-Cada atajo `get` acepta el mismo analizador opcional que [`get`](#get-obtener).
+Cada atajo `get` pasa su argumento de analizador opcional a [`get`](#get-obtener).

@@ -128,7 +128,7 @@ const url = axios.getUri({
 在实例上调用 `getUri`（`instance.getUri(config)`）会继承该实例的 `baseURL`、`params` 和 `paramsSerializer` 默认值。
 :::
 
-当 url 为 `null` 或 `undefined` 且未设置 `baseURL` 时，`getUri` 会抛出代码为 `ERR_INVALID_URL` 的 `AxiosError`，与请求被拒绝的方式相同。自定义适配器，或由 Node.js HTTP 适配器处理的 `socketPath`，仍会提供请求目标，因此这些配置会返回 uri。空字符串 url 仍然被接受。为了检查这些例外情况，axios 会先解析适配器，因此未知的适配器名称或在当前环境中不可用的适配器（例如 Node.js 中的 `xhr`）会抛出与请求相同的适配器错误，例如 `ERR_NOT_SUPPORT`。由于拦截器不会运行，仅由拦截器提供 url 的配置也会使 `getUri` 抛出错误。
+当 url 为 `null` 或 `undefined` 且未设置 `baseURL` 时，axios 会像处理请求一样先解析适配器：未知的适配器名称会抛出不带 `code` 的 `AxiosError`（`Unknown adapter`），在当前环境中不可用的适配器（例如 Node.js 中的 `xhr`）会抛出 `ERR_NOT_SUPPORT`。对于内置适配器，`getUri` 随后会抛出代码为 `ERR_INVALID_URL` 的 `AxiosError`，与请求被拒绝的方式相同。自定义适配器，或由 Node.js HTTP 适配器处理的 `socketPath`，可以免于这项检查，但不会为 `getUri` 提供 URL：`getUri` 仍然根据 `url` 和 `params` 构建结果，因此会返回 `null`、`undefined` 或仅包含查询字符串的值，例如 `?q=1`。空字符串 url 仍然被接受。由于拦截器不会运行，url 只会由拦截器设置的配置也会使 `getUri` 抛出错误。
 
 ```js
 axios.getUri({ params: { q: 1 } });

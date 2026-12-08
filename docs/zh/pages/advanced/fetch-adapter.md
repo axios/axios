@@ -119,7 +119,7 @@ const instance = axios.create({
 
 自定义 `Response` 构造函数必须接受该流并原样转发；否则大小限制、进度和取消跟踪都无法生效。为保持兼容，`env.Response` 的 TypeScript 签名保留了旧版的响应体类型，因此能通过类型检查的构造函数并不保证在运行时支持流式响应体。
 
-axios 在构建适配器时，会从 `env.Response` 读取一次 `new Response('').body` 来检测是否支持响应流，然后对该响应体调用 `cancel()`。因此，自定义 `Response` 应为每个实例返回新的响应体。缺少 `cancel()` 或调用失败都会被忽略，不会改变检测结果。
+axios 在构建适配器时，如果 `env.Response` 是函数且运行环境提供 `fetch` 和 `ReadableStream`，会读取一次 `new Response('').body` 来检测是否支持响应流，然后对该响应体调用 `cancel()`。因此，自定义 `Response` 应为每个实例返回新的响应体。缺少 `cancel()` 或调用失败都会被忽略，不会改变检测结果。
 
 ```js
 class CustomResponse extends Response {

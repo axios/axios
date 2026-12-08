@@ -348,7 +348,7 @@ getAdapter(
 ): AxiosAdapter;
 ```
 
-`adapters` puede ser un nombre de adaptador, una función de adaptador o un arreglo de cualquiera de ellos. El `config` opcional se pasa a los getters de los adaptadores. El adaptador `fetch` integrado lee `env.fetch`, `env.Request` y `env.Response` de él, y usa las implementaciones globales cuando se omite `config`. Los demás campos de la solicitud no se usan al resolver el adaptador `fetch` integrado; surten efecto cuando el adaptador devuelto se llama con una configuración de solicitud. Los getters de adaptadores personalizados pueden inspeccionar cualquier campo reenviado.
+`adapters` puede ser un nombre de adaptador, una función de adaptador o un arreglo de cualquiera de ellos. El `config` opcional se pasa a los getters de los adaptadores. El adaptador `fetch` integrado lee `env.fetch`, `env.Request`, `env.Response` y `env.Blob` de él, y usa la implementación global para cada uno que `config.env` no establezca, o para todos cuando se omite `config`. Los demás campos de la solicitud no se usan al resolver el adaptador `fetch` integrado; surten efecto cuando el adaptador devuelto se llama con una configuración de solicitud. Los getters de adaptadores personalizados pueden inspeccionar cualquier campo reenviado. La declaración acepta `undefined`, pero en tiempo de ejecución `undefined` y los nombres de adaptador desconocidos lanzan un `AxiosError` (`Unknown adapter`).
 
 ```js
 import { getAdapter } from 'axios';
@@ -364,7 +364,7 @@ const customFetchAdapter = getAdapter('fetch', { env: { fetch: customFetch } });
 ```
 
 ::: tip
-axios crea y almacena en caché un adaptador fetch para cada combinación distinta de `env.fetch`, `env.Request` y `env.Response`, así que reutiliza la misma referencia `customFetch` en lugar de pasar una función nueva en cada llamada.
+axios crea y almacena en caché un adaptador fetch para cada combinación distinta de `env.fetch`, `env.Request`, `env.Response` y `env.Blob`, así que reutiliza la misma referencia `customFetch` en lugar de pasar una función nueva en cada llamada.
 :::
 
 ### `mergeConfig`

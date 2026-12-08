@@ -210,7 +210,7 @@ toString(): string;
 
 ## getSetCookie
 
-Retourne les valeurs de l'en-tête `Set-Cookie` sous forme de tableau. Une valeur unique est encapsulée dans un tableau, et un en-tête absent retourne un tableau vide.
+Retourne les valeurs de l'en-tête de réponse `Set-Cookie` sous forme de tableau. Une valeur unique est encapsulée dans un tableau, et un en-tête absent retourne un tableau vide.
 
 ```js
 getSetCookie(): string[];
@@ -236,4 +236,4 @@ Les raccourcis suivants sont disponibles :
 - `setAcceptEncoding`, `getAcceptEncoding`, `hasAcceptEncoding`
 - `setAuthorization`, `getAuthorization`, `hasAuthorization`
 
-Chaque raccourci `get` accepte le même analyseur facultatif que [`get`](#get).
+Chaque raccourci `get` transmet son argument d'analyseur facultatif à [`get`](#get).

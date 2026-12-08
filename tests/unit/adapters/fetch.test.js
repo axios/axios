@@ -2254,9 +2254,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       });
 
       const results = await Promise.all(
-        ['/oversized', '/exact', '/empty'].map((path) =>
-          client.get(path).catch((error) => error)
-        )
+        ['/oversized', '/exact', '/empty'].map((path) => client.get(path).catch((error) => error))
       );
 
       assert.ok(results[0] instanceof AxiosError);

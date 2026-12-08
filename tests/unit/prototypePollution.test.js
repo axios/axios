@@ -1518,57 +1518,6 @@ describe('Prototype Pollution Protection', () => {
       assert.strictEqual(typeof result.hasOwnProperty, 'function');
     });
 
-    describe('axios(url, config) shorthand', () => {
-      const adapter = async (config) => ({
-        data: { url: config.url, timeout: config.timeout, method: config.method },
-        status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
-        request: {},
-      });
-
-      afterEach(() => {
-        delete Object.prototype.value;
-        delete Object.prototype.writable;
-      });
-
-      it('should send the request when Object.prototype.get is polluted', async () => {
-        const config = { adapter, method: 'put', timeout: 1234 };
-        Object.prototype.get = function () {
-          return 'attacker';
-        };
-
-        const response = await axios('/x', config);
-
-        assert.deepStrictEqual(response.data, { url: '/x', timeout: 1234, method: 'put' });
-        assert.strictEqual(Object.prototype.hasOwnProperty.call(config, 'url'), false);
-      });
-
-      it('should send the request when Object.prototype.set is polluted', async () => {
-        Object.prototype.set = function () {};
-
-        const response = await axios('/x', { adapter, timeout: 1234 });
-
-        assert.deepStrictEqual(response.data, { url: '/x', timeout: 1234, method: 'get' });
-      });
-
-      it('should keep config getters when Object.prototype.value or writable is polluted', async () => {
-        const config = {
-          adapter,
-          get timeout() {
-            return 4321;
-          },
-        };
-        Object.prototype.value = 'attacker';
-        Object.prototype.writable = false;
-
-        const response = await axios('/x', config);
-
-        assert.deepStrictEqual(response.data, { url: '/x', timeout: 4321, method: 'get' });
-      });
-    });
-
     it('should not throw in utils.extend when Object.prototype.get is polluted', () => {
       Object.prototype.get = 'attacker';
 
@@ -1619,6 +1568,73 @@ describe('Prototype Pollution Protection', () => {
   // End-to-end regressions covering published advisory PoCs against full axios
   // request flow. Each test mirrors the exploit scenario from the advisory and
   // asserts the attack does not succeed.
+  describe('axios(url, config) shorthand', () => {
+    const adapter = async (config) => ({
+      data: { url: config.url, timeout: config.timeout, method: config.method },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config,
+      request: {},
+    });
+
+    afterEach(() => {
+      delete Object.prototype.value;
+      delete Object.prototype.writable;
+      delete Object.prototype.url;
+    });
+
+    it('should send the request when Object.prototype.get is polluted', async () => {
+      const config = { adapter, method: 'put', timeout: 1234 };
+      Object.prototype.get = function () {
+        return 'attacker';
+      };
+
+      const response = await axios('/x', config);
+
+      assert.deepStrictEqual(response.data, { url: '/x', timeout: 1234, method: 'put' });
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(config, 'url'), false);
+    });
+
+    it('should send the request when Object.prototype.set is polluted', async () => {
+      Object.prototype.set = function () {};
+
+      const response = await axios('/x', { adapter, timeout: 1234 });
+
+      assert.deepStrictEqual(response.data, { url: '/x', timeout: 1234, method: 'get' });
+    });
+
+    it('should keep config getters when Object.prototype.value or writable is polluted', async () => {
+      const config = {
+        adapter,
+        get timeout() {
+          return 4321;
+        },
+      };
+      Object.prototype.value = 'attacker';
+      Object.prototype.writable = false;
+
+      const response = await axios('/x', config);
+
+      assert.deepStrictEqual(response.data, { url: '/x', timeout: 4321, method: 'get' });
+    });
+
+    it('should not hand the url to an Object.prototype url setter', async () => {
+      const seen = [];
+      Object.defineProperty(Object.prototype, 'url', {
+        set(value) {
+          seen.push(value);
+        },
+        configurable: true,
+      });
+
+      const response = await axios('/x', { adapter, timeout: 1234 });
+
+      assert.deepStrictEqual(response.data, { url: '/x', timeout: 1234, method: 'get' });
+      assert.deepStrictEqual(seen, []);
+    });
+  });
+
   describe('advisory regression — full request flow', () => {
     function startServer(handler) {
       return new Promise((resolve) => {

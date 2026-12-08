@@ -169,6 +169,50 @@ describe('Axios', () => {
       assert.strictEqual(Object.prototype.hasOwnProperty.call(config, 'url'), false);
     });
 
+    it('should keep method and data from the config', async () => {
+      const seen = [];
+      const config = {
+        adapter: async (c) => {
+          seen.push([c.method, c.data]);
+          return adapter(c);
+        },
+        method: 'post',
+        data: 'payload',
+      };
+
+      await axios('/method-and-data', config);
+
+      assert.deepStrictEqual(seen, [['post', 'payload']]);
+    });
+
+    // Reactive stores such as Vue's reactive() return a Proxy whose get trap
+    // unwraps stored refs, so options must be read through the trap.
+    it('should read a Proxy config through its get trap', async () => {
+      const seen = [];
+      const ref = (value) => ({ isRef: true, value });
+      const config = new Proxy(
+        {
+          adapter: async (c) => {
+            seen.push([c.timeout, c.method]);
+            return adapter(c);
+          },
+          timeout: ref(1234),
+          method: ref('put'),
+        },
+        {
+          get(target, key, receiver) {
+            const value = Reflect.get(target, key, receiver);
+            return value && value.isRef === true ? value.value : value;
+          },
+        }
+      );
+
+      const response = await axios('/proxy', config);
+
+      assert.strictEqual(response.data, '/proxy');
+      assert.deepStrictEqual(seen, [[1234, 'put']]);
+    });
+
     it('should still work without a config argument', async () => {
       const instance = axios.create({ adapter });
 

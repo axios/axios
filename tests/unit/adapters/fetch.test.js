@@ -1513,6 +1513,93 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
+    // Echoes the received Content-Type and the `foo` field parsed with that header,
+    // so a header whose boundary does not match the body fails the assertion.
+    const startFormDataEchoServer = () =>
+      startHTTPServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const contentType = req.headers['content-type'] || '';
+        const foo = await new Response(Buffer.concat(chunks), {
+          headers: { 'Content-Type': contentType },
+        })
+          .formData()
+          .then(
+            (form) => form.get('foo'),
+            (err) => err.message
+          );
+        res.end(JSON.stringify({ contentType, foo }));
+      });
+
+    it('should send native FormData as multipart/form-data when no Content-Type is set', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        for (const method of ['post', 'put', 'patch']) {
+          const form = new FormData();
+          form.append('foo', 'bar');
+
+          const { data } = await fetchAxios[method](
+            `http://localhost:${server.address().port}/form`,
+            form
+          );
+
+          assert.match(data.contentType, /^multipart\/form-data; boundary=/i, method);
+          assert.strictEqual(data.foo, 'bar', method);
+        }
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should replace a Content-Type without a multipart boundary for native FormData', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        for (const contentType of [
+          'application/x-www-form-urlencoded',
+          'text/plain',
+          'multipart/form-data; name="boundary=quoted"',
+          'multipart/form-data; boundary=',
+          'multipart/form-data; boundary=""',
+          'text/plain; boundary=notmultipart',
+          'multipart/form-data-x; boundary=notmultipart',
+        ]) {
+          const form = new FormData();
+          form.append('foo', 'bar');
+
+          const { data } = await fetchAxios.post(
+            `http://localhost:${server.address().port}/form`,
+            form,
+            { headers: { 'Content-Type': contentType } }
+          );
+
+          assert.match(data.contentType, /^multipart\/form-data; boundary=/i, contentType);
+          assert.strictEqual(data.foo, 'bar', contentType);
+        }
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should reject a non-empty invalid multipart boundary for native FormData', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        const form = new FormData();
+        form.append('foo', 'bar');
+
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+            headers: { 'Content-Type': `multipart/form-data; boundary=${'a'.repeat(71)}` },
+          }),
+          { code: 'ERR_BAD_OPTION_VALUE', message: 'Invalid multipart boundary' }
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
     describe('Blob and File bodies', () => {
       const sendBlob = async (blob, config, method = 'put') => {
         const server = await startHTTPServer(async (req, res) => {
@@ -2167,9 +2254,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       });
 
       const results = await Promise.all(
-        ['/oversized', '/exact', '/empty'].map((path) =>
-          client.get(path).catch((error) => error)
-        )
+        ['/oversized', '/exact', '/empty'].map((path) => client.get(path).catch((error) => error))
       );
 
       assert.ok(results[0] instanceof AxiosError);

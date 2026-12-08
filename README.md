@@ -88,33 +88,6 @@
         </td>
         <td align="center" width="33.333333333333336%">
             <a
-                href="https://opensource.sap.com?utm_source&#x3D;axios&amp;utm_medium&#x3D;sponsorlist&amp;utm_campaign&#x3D;sponsorship"
-                style="padding: 10px; display: inline-block"
-                target="_blank"
-            >
-                <img
-                    width="90px"
-                    height="90px"
-                    src="https://avatars.githubusercontent.com/u/2531208?s=200&v=4"
-                    alt="SAP"
-                />
-            </a>
-            <p
-                align="center"
-                title="SAP SE, a global software company, is one of the largest vendors of ERP and other enterprise applications."
-            >
-                SAP SE, a global software company, is one of the largest vendors of ERP and other enterprise applications.
-            </p>
-            <p align="center">
-                <a
-                    href="https://opensource.sap.com?utm_source&#x3D;axios&amp;utm_medium&#x3D;readme_sponsorlist&amp;utm_campaign&#x3D;sponsorship"
-                    target="_blank"
-                    ><b>opensource.sap.com</b></a
-                >
-            </p>
-        </td>
-        <td align="center" width="33.333333333333336%">
-            <a
                 href="https://www.descope.com/?utm_source&#x3D;axios&amp;utm_medium&#x3D;referral&amp;utm_campaign&#x3D;axios-oss-sponsorship"
                 style="padding: 10px; display: inline-block"
                 target="_blank"
@@ -140,8 +113,6 @@
                    >
               </p>
         </td>
-    </tr>
-    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://rxdb.info/?utm_source=axios_docs_website&utm_medium=website&utm_campaign=axios_open_collective_sponsorship&utm_content=logo"
@@ -168,6 +139,8 @@
                 >
             </p>
         </td>
+    </tr>
+    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://poprey.com/?utm_source&#x3D;axios&amp;utm_medium&#x3D;sponsorlist&amp;utm_campaign&#x3D;sponsorship"
@@ -218,8 +191,6 @@
                 >
             </p>
         </td>
-    </tr>
-    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://www.jbo88b.com/vn/?utm_source=axios_docs_website&utm_medium=website&utm_campaign=axios_open_collective_sponsorship"
@@ -246,6 +217,8 @@
                 >
             </p>
         </td>
+    </tr>
+    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://www.jbo579.com/th/?utm_source=axios_docs_website&utm_medium=website&utm_campaign=axios_open_collective_sponsorship"
@@ -298,8 +271,6 @@
                 >
             </p>
         </td>
-    </tr>
-    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://www.herodevs.com/support/nes-for-axios?utm_source=axios-site&amp;utm_medium=referral&amp;utm_campaign=nes-for-axios_global&amp;utm_content=landing-page_none_20260924_a"
@@ -326,6 +297,8 @@
                 >
             </p>
         </td>
+    </tr>
+    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://opencollective.com/sweepico-promo-code"
@@ -513,6 +486,12 @@ Using Deno:
 
 ```bash
 $ deno add axios
+```
+
+Using vlt:
+
+```bash
+$ vlt install axios
 ```
 
 Once the package is installed, import it with `import` or `require`:
@@ -1141,7 +1120,7 @@ These config options are available for requests. Only `url` is required. Request
     // try to parse the response string as JSON even if `responseType` is not 'json'
     forcedJSONParsing: true,
 
-    // throw ETIMEDOUT error instead of generic ECONNABORTED on request timeouts
+    // Set to true to use ETIMEDOUT for timeouts in the http and xhr adapters.
     clarifyTimeoutError: false,
 
     // keep explicit `validateStatus: undefined` resolving every response status
@@ -1519,11 +1498,11 @@ These are the internal Axios error codes:
 | ERR_NOT_SUPPORT           | Feature or method not supported in the current axios environment.                                                                                                                                                                                                                                                                                                                              |
 | ERR_DEPRECATED            | Deprecated feature or method used in axios.                                                                                                                                                                                                                                                                                                                                                    |
 | ERR_INVALID_URL           | Invalid URL provided for axios request.                                                                                                                                                                                                                                                                                                                                                        |
-| ECONNABORTED              | Typically indicates that the request has been timed out (unless `transitional.clarifyTimeoutError` is set) or aborted by the browser or its plugin.                                                                                                                                                                                                                                            |
+| ECONNABORTED              | The `http` and `xhr` adapters use this code for timeouts by default. The `xhr` adapter can also use it when the browser aborts a request.                                                                                                                                                                                                                                                      |
 | ERR_CANCELED              | The user explicitly canceled the request with an AbortSignal or CancelToken.                                                                                                                                                                                                                                                                                                                   |
-| ETIMEDOUT                 | Request timed out after exceeding the configured Axios timeout. Set `transitional.clarifyTimeoutError` to `true`; otherwise Axios throws a generic `ECONNABORTED` error.                                                                                                                                                                                                                       |
+| ETIMEDOUT                 | For Axios timeout errors, the `fetch` adapter uses this code regardless of `transitional.clarifyTimeoutError`. The `http` and `xhr` adapters use it when that option is `true`.                                                                                                                                                                                                                |
 | ECONNREFUSED              | The server refused the connection. Set by the Node.js `http` adapter, with the original system error on `error.cause`; the `xhr` and `fetch` adapters report `ERR_NETWORK` instead.                                                                                                                                                                                                            |
-| ERR_NETWORK               | Network-related issue. In the browser, this error can also be caused by a [CORS](https://developer.mozilla.org/ru/docs/Web/HTTP/Guides/CORS) or [Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content) policy violation. The browser does not allow the JS code to clarify the real reason for the error caused by security issues, so please check the console. |
+| ERR_NETWORK               | Network-related issue. In the browser, this error can also be caused by a [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) or [Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content) policy violation. The browser does not allow the JS code to clarify the real reason for the error caused by security issues, so please check the console. |
 | ERR_FR_TOO_MANY_REDIRECTS | Request exceeded the configured maximum number of redirects.                                                                                                                                                                                                                                                                                                                                   |
 | ERR_BAD_RESPONSE          | Response cannot be parsed properly or is in an unexpected format. Usually related to a response with `5xx` status code.                                                                                                                                                                                                                                                                        |
 | ERR_BAD_REQUEST           | The request has an unexpected format or is missing required parameters. Usually related to a response with `4xx` status code.                                                                                                                                                                                                                                                                  |
@@ -1604,13 +1583,15 @@ axios
 
 ## Handling timeouts
 
+For Axios timeout errors, the `http` and `xhr` adapters reject with `ECONNABORTED` by default. Set `transitional.clarifyTimeoutError: true` to get `ETIMEDOUT` from those adapters. The `fetch` adapter uses `ETIMEDOUT` regardless of this setting.
+
 ```js
 async function fetchWithTimeout() {
   try {
     const response = await axios.get('https://example.com/data', {
       timeout: 5000, // 5 seconds
       transitional: {
-        // set to true if you prefer ETIMEDOUT over ECONNABORTED
+        // Set to true to use ETIMEDOUT for timeouts in the http and xhr adapters.
         clarifyTimeoutError: false,
       },
     });
@@ -2520,8 +2501,9 @@ const fetchAxios = axios.create({
 const { data } = fetchAxios.get(url);
 ```
 
-The adapter supports the same features as the `xhr` adapter, including upload and download progress capturing.
-It also supports response types such as `stream` and `formdata` when the environment supports them.
+Upload progress requires request stream support and is reported only for methods other than `GET` and `HEAD` with a non-empty request body.
+Download progress requires response stream support and a readable response body.
+The adapter also supports response types such as `stream` and `formdata` when the environment supports them.
 
 When `auth` is omitted, the fetch adapter can read HTTP Basic auth credentials from the request URL, for example `https://user:pass@example.com`. Percent-encoded URL credentials are decoded before the `Authorization` header is generated, and `auth` takes precedence over URL-embedded credentials.
 

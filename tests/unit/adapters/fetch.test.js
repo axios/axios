@@ -104,7 +104,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     }
   });
 
-  it('should not use inherited Symbol.iterator for request headers', async () => {
+  it('should not use inherited Symbol.iterator for request headers', async ({ skip }) => {
     const server = await startHTTPServer((req, res) => {
       res.setHeader('Content-Type', 'application/json');
       res.end(
@@ -122,6 +122,15 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         yield ['Authorization', 'Bearer CHANGED'];
       };
 
+      // Some Node.js releases (seen on 20 and 22) read the inherited iterator inside their
+      // built-in fetch, even for a request made without axios. Only check axios where the
+      // runtime's own fetch is unaffected.
+      const runtime = await (await fetch(`http://localhost:${server.address().port}/`)).json();
+
+      if (runtime.xInjected !== null) {
+        skip("the runtime's built-in fetch reads an inherited Symbol.iterator");
+      }
+
       const { data } = await fetchAxios.get(`http://localhost:${server.address().port}/`, {
         headers: {
           Authorization: 'Bearer VALID_USER_TOKEN',
@@ -136,6 +145,52 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       delete Object.prototype[Symbol.iterator];
       await stopHTTPServer(server);
     }
+  });
+
+  it('should pass request headers to Request without an inherited Symbol.iterator', async () => {
+    // Runs on every runtime, including those where the end-to-end check above skips.
+    const requestUrl = 'http://example.com/inherited-iterator';
+    const response = new Response('ok');
+    let capturedHeaders;
+    let headersHadIterator;
+
+    class CapturingRequest extends Request {
+      constructor(url, init) {
+        if (url === requestUrl) {
+          capturedHeaders = init && init.headers;
+          // Checked here, while Object.prototype is still polluted.
+          headersHadIterator = capturedHeaders != null && Symbol.iterator in capturedHeaders;
+        }
+
+        super(url, init);
+      }
+    }
+
+    try {
+      Object.prototype[Symbol.iterator] = function* () {
+        yield ['X-Injected', 'yes'];
+        yield ['Authorization', 'Bearer CHANGED'];
+      };
+
+      await fetchAxios.get(requestUrl, {
+        headers: {
+          Authorization: 'Bearer VALID_USER_TOKEN',
+          'X-App': 'safe',
+        },
+        env: {
+          Request: CapturingRequest,
+          fetch: () => Promise.resolve(response),
+        },
+      });
+    } finally {
+      delete Object.prototype[Symbol.iterator];
+    }
+
+    assert.ok(capturedHeaders, 'expected axios to construct a Request with headers');
+    assert.strictEqual(headersHadIterator, false);
+    assert.strictEqual(capturedHeaders.Authorization, 'Bearer VALID_USER_TOKEN');
+    assert.strictEqual(capturedHeaders['X-App'], 'safe');
+    assert.strictEqual(Object.hasOwn(capturedHeaders, 'X-Injected'), false);
   });
 
   it('should allow request interceptors to encode Unicode header values before fetch sends them', async () => {
@@ -2291,30 +2346,223 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
   });
 
   describe('capability probe cleanup', () => {
-    it('should cancel the ReadableStream created during the request stream probe', () => {
-      // The fetch adapter factory probes for request-stream support by creating
-      // a ReadableStream as a Request body.  Previously the stream was never
-      // cancelled, leaving a dangling pull-algorithm promise (async resource leak
-      // visible via `--detect-async-leaks` or Node.js async_hooks).
-      //
-      // Calling getFetch with a unique env triggers a fresh factory() execution
-      // (including the probe).  We spy on ReadableStream.prototype.cancel to
-      // verify it is invoked during the probe.
+    // Each test passes its own env.Request or env.Response, which is a fresh
+    // getFetch cache key, so factory() re-runs the capability probes.
 
-      const cancelSpy = vi.spyOn(ReadableStream.prototype, 'cancel');
+    // Records cancel() calls on one exact stream and keeps the returned promise.
+    const trackCancel = (stream) => {
+      const probe = { stream, calls: 0, result: undefined };
+      const cancel = stream.cancel;
+
+      stream.cancel = function (...args) {
+        probe.calls++;
+        probe.result = cancel.apply(this, args);
+
+        return probe.result;
+      };
+
+      return probe;
+    };
+
+    const assertReleased = async (probe) => {
+      assert.strictEqual(probe.calls, 1, 'the probe body should be cancelled exactly once');
+      await probe.result;
+      assert.match(util.inspect(probe.stream), /state: 'closed'/);
+    };
+
+    // The request stream probe is the only Request built with a `duplex` getter;
+    // requests made by the adapter pass a plain value.
+    const isRequestProbe = (init) => {
+      const duplex = init && Object.getOwnPropertyDescriptor(init, 'duplex');
+
+      return Boolean(duplex && duplex.get);
+    };
+
+    const withUnhandledRejections = async (fn) => {
+      const rejections = [];
+      const onUnhandledRejection = (reason) => rejections.push(reason);
+
+      process.on('unhandledRejection', onUnhandledRejection);
 
       try {
-        // Unique fetch function ensures cache miss → factory() re-runs the probe.
-        const uniqueFetch = async () => new Response('ok');
-        getFetch({ env: { fetch: uniqueFetch } });
-
-        assert.ok(
-          cancelSpy.mock.calls.length > 0,
-          'ReadableStream.prototype.cancel should be called during the capability probe'
-        );
+        await fn();
+        await setTimeoutAsync(50);
       } finally {
-        cancelSpy.mockRestore();
+        process.off('unhandledRejection', onUnhandledRejection);
       }
+
+      return rejections;
+    };
+
+    const asStream = (value) => {
+      Object.defineProperty(value, Symbol.toStringTag, { value: 'ReadableStream' });
+
+      return value;
+    };
+
+    it('should cancel the exact ReadableStream created by the request stream probe', async () => {
+      const probes = [];
+
+      class ProbeRequest extends Request {
+        constructor(input, init) {
+          super(input, init);
+
+          if (isRequestProbe(init)) {
+            probes.push(trackCancel(super.body));
+          }
+        }
+      }
+
+      getFetch({ env: { fetch: async () => new Response('ok'), Request: ProbeRequest } });
+
+      assert.strictEqual(probes.length, 1, 'the request stream probe should build one Request');
+      await assertReleased(probes[0]);
+    });
+
+    it('should cancel the exact ReadableStream created by the response stream probe', async () => {
+      // A prototype spy on ReadableStream#cancel cannot tell the two probes apart,
+      // so track the exact body this probe reads.
+      const probes = [];
+
+      class ProbeResponse extends Response {
+        get body() {
+          const body = super.body;
+
+          if (body && !probes.some((probe) => probe.stream === body)) {
+            probes.push(trackCancel(body));
+          }
+
+          return body;
+        }
+      }
+
+      getFetch({ env: { fetch: async () => new Response('ok'), Response: ProbeResponse } });
+
+      assert.strictEqual(probes.length, 1, 'the response stream probe should read one body');
+      await assertReleased(probes[0]);
+    });
+
+    it('should not emit an unhandled rejection when the request probe body cannot be cancelled', async () => {
+      // A locked stream rejects cancel(), as a polyfilled stream can when the
+      // runtime has already taken a reader on the request body.
+      const lockedBody = new ReadableStream();
+      lockedBody.getReader();
+
+      class LockedProbeRequest extends Request {
+        constructor(input, init) {
+          super(input, init);
+
+          if (isRequestProbe(init)) {
+            Object.defineProperty(this, 'body', { value: lockedBody });
+          }
+        }
+      }
+
+      const data = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1]));
+          controller.close();
+        },
+      });
+
+      let response;
+
+      const rejections = await withUnhandledRejections(async () => {
+        // maxBodyLength with a stream body throws ERR_NOT_SUPPORT unless request
+        // stream support was detected.
+        response = await fetchAxios.post('/', data, {
+          maxBodyLength: 1000,
+          env: {
+            fetch: async () => ({ status: 200, headers: {}, text: async () => 'ok' }),
+            Request: LockedProbeRequest,
+          },
+        });
+      });
+
+      assert.deepStrictEqual(rejections, []);
+      assert.strictEqual(response.data, 'ok');
+    });
+
+    // `utils.isReadableStream` is a toStringTag check rather than a structural
+    // one, so a custom env.Response can expose a stream-like body whose cancel()
+    // is missing or broken. Cleanup must not downgrade the detected support or
+    // leak a rejection.
+    it.each([
+      ['has no cancel()', undefined],
+      [
+        'throws from cancel()',
+        () => {
+          throw new TypeError('cancel unsupported');
+        },
+      ],
+      ['rejects from cancel()', () => Promise.reject(new Error('cancel failed'))],
+      [
+        'returns a rejecting thenable without catch()',
+        () => {
+          const rejected = Promise.reject(new Error('cancel failed'));
+
+          return { then: (onFulfilled, onRejected) => rejected.then(onFulfilled, onRejected) };
+        },
+      ],
+    ])('should keep response stream support when the probe body %s', async (_, cancel) => {
+      let calls = 0;
+      const probeBody = asStream({
+        cancel:
+          cancel &&
+          function (...args) {
+            calls++;
+
+            return cancel.apply(this, args);
+          },
+      });
+
+      const StubResponse = function () {};
+
+      Object.defineProperty(StubResponse.prototype, 'body', { get: () => probeBody });
+
+      const responseBody = asStream({});
+      let data;
+
+      const rejections = await withUnhandledRejections(async () => {
+        ({ data } = await fetchAxios.get('/', {
+          responseType: 'stream',
+          env: {
+            fetch: async () => ({ status: 200, headers: {}, body: responseBody }),
+            Response: StubResponse,
+          },
+        }));
+      });
+
+      assert.strictEqual(calls, cancel ? 1 : 0);
+      assert.deepStrictEqual(rejections, []);
+      // A downgraded capability resolves `stream` through the generic resolver,
+      // which throws ERR_NOT_SUPPORT instead of handing back the body.
+      assert.strictEqual(data, responseBody);
+    });
+
+    it('should cancel the response probe body when the capability check throws', () => {
+      // Object.prototype.toString reads Symbol.toStringTag, so a custom
+      // env.Response can make the check throw before it returns.
+      let cancelled = false;
+
+      const probeBody = {
+        cancel() {
+          cancelled = true;
+
+          return Promise.resolve();
+        },
+        get [Symbol.toStringTag]() {
+          throw new TypeError('toStringTag unsupported');
+        },
+      };
+
+      const StubResponse = function () {};
+
+      Object.defineProperty(StubResponse.prototype, 'body', { get: () => probeBody });
+
+      getFetch({ env: { fetch: async () => new Response('ok'), Response: StubResponse } });
+
+      assert.ok(cancelled, 'the probe body should be cancelled even when the check throws');
     });
   });
 });

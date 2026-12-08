@@ -10,7 +10,7 @@ Requests whose `url` is `null` or `undefined`, with no `baseURL`, now reject wit
 
 ### `Content-Encoding` and `Accept-Encoding` shortcut types
 
-`getContentEncoding()` and `getAcceptEncoding()` are now typed like `AxiosHeaders#get`, and `getContentEncoding()` no longer accepts string matchers, which always threw at runtime. TypeScript code that relied on the old `RegExpExecArray | null` return type may need to narrow the result or pass a supported parser. See [Shortcuts](/pages/advanced/header-methods#shortcuts).
+`getContentEncoding()` and `getAcceptEncoding()` are now typed like `AxiosHeaders#get`, and `getContentEncoding()` no longer accepts string matchers, which throw at runtime when the header is present. TypeScript code that relied on the old `RegExpExecArray | null` return type may need to narrow the result or pass a supported parser. See [Shortcuts](/pages/advanced/header-methods#shortcuts).
 
 ## Upgrading to v1.21.0
 

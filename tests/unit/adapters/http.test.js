@@ -4592,6 +4592,252 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should report a timeout while the response body is downloading', async () => {
+    const gzipped = zlib.gzipSync('x'.repeat(64 * 1024));
+    const server = await startHTTPServer((req, res) => {
+      if (req.url === '/redirect') {
+        res.writeHead(302, { Location: '/slow-body' });
+        res.end();
+        return;
+      }
+
+      if (req.url === '/slow-gzip') {
+        // Send half of a gzipped body, then stall.
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Encoding': 'gzip' });
+        res.write(gzipped.subarray(0, gzipped.length >> 1));
+      } else {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.write('chunk 1');
+      }
+
+      const timer = setTimeout(() => {
+        if (!res.destroyed) {
+          res.end(req.url === '/slow-gzip' ? gzipped.subarray(gzipped.length >> 1) : 'chunk 2');
+        }
+      }, 500);
+      res.once('close', () => clearTimeout(timer));
+    });
+
+    const baseURL = `http://localhost:${server.address().port}`;
+    const cases = [
+      { path: '/slow-body', config: {} },
+      { path: '/slow-body', config: { maxRedirects: 0 } },
+      { path: '/redirect', config: {} },
+      { path: '/slow-gzip', config: {} },
+      { path: '/slow-body', config: { onDownloadProgress: () => {} } },
+    ];
+
+    try {
+      for (const { path, config } of cases) {
+        await assert.rejects(
+          axios.get(path, {
+            baseURL,
+            timeout: 100,
+            timeoutErrorMessage: 'custom timeout',
+            ...config,
+          }),
+          (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+            assert.strictEqual(error.message, 'custom timeout');
+            assert.strictEqual(error.response, undefined);
+
+            return true;
+          },
+          `${path} ${JSON.stringify(config)}`
+        );
+      }
+
+      await assert.rejects(
+        axios.get('/slow-body', {
+          baseURL,
+          timeout: 100,
+          transitional: { clarifyTimeoutError: true },
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ETIMEDOUT);
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should report a timeout on a stalled streamed response body', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('chunk 1');
+
+      const timer = setTimeout(() => {
+        if (!res.destroyed) {
+          res.end('chunk 2');
+        }
+      }, 500);
+      res.once('close', () => clearTimeout(timer));
+    });
+
+    const url = `http://localhost:${server.address().port}/slow-stream`;
+
+    try {
+      const response = await axios.get(url, {
+        responseType: 'stream',
+        timeout: 100,
+        timeoutErrorMessage: 'custom timeout',
+      });
+
+      await assert.rejects(
+        new Promise((resolve, reject) => {
+          response.data.on('error', reject);
+          response.data.on('end', () => resolve('ended'));
+          response.data.resume();
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+          assert.strictEqual(error.message, 'custom timeout');
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not leave response timeout listeners on a reused keep-alive socket', async () => {
+    // A general guard against leaking the response timeout listener onto a
+    // pooled socket. On the Node.js versions this suite runs on, the response
+    // emits 'close' before the socket is reused, so this does not distinguish
+    // removing the listener on 'close' from removing it when the response
+    // finishes; it fails if the listener is not removed at all.
+    //
+    // A short server keep-alive hint makes newer Node.js agents drop pooled
+    // sockets right away, so give the socket long enough to be reused.
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end('ok');
+      },
+      { keepAlive: 10000 }
+    );
+
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const sockets = [];
+    const createConnection = agent.createConnection;
+    agent.createConnection = (...args) => {
+      const socket = createConnection.apply(agent, args);
+      sockets.push(socket);
+      return socket;
+    };
+    const url = `http://localhost:${server.address().port}/keep-alive`;
+    const warnings = [];
+    const onWarning = (warning) => warnings.push(warning);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    process.on('warning', onWarning);
+
+    try {
+      const first = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+      assert.strictEqual(first.data, 'ok');
+      await settle();
+
+      assert.strictEqual(sockets.length, 1);
+      const [socket] = sockets;
+      const baseline = socket.listenerCount('timeout');
+
+      for (let i = 0; i < 12; i++) {
+        const response = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+        assert.strictEqual(response.data, 'ok');
+      }
+      await settle();
+
+      assert.strictEqual(sockets.length, 1, 'the keep-alive socket should be reused');
+      assert.strictEqual(socket.listenerCount('timeout'), baseline);
+      assert.deepStrictEqual(
+        warnings.filter((warning) => warning.name === 'MaxListenersExceededWarning'),
+        []
+      );
+    } finally {
+      process.off('warning', onWarning);
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not time out a streamed response that is read after the body has arrived', async () => {
+    // The body arrives in full right away, but the consumer starts reading it
+    // only after the timeout. The idle keep-alive socket then times out, which
+    // must not destroy a response that has already been received.
+    const body = 'x'.repeat(1000);
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end(body);
+      },
+      { keepAlive: 10000 }
+    );
+    const agent = new http.Agent({ keepAlive: true });
+
+    try {
+      const response = await axios.get(`http://localhost:${server.address().port}/late-read`, {
+        httpAgent: agent,
+        responseType: 'stream',
+        timeout: 100,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      const data = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('stream did not end')), 2000);
+        let received = '';
+        response.data.on('data', (chunk) => {
+          received += chunk;
+        });
+        response.data.on('error', (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        response.data.on('end', () => {
+          clearTimeout(timer);
+          resolve(received);
+        });
+      });
+
+      assert.strictEqual(data, body);
+    } finally {
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not time out a throttled response after the body has arrived', async () => {
+    // maxRate delivers the body to axios more slowly than the server sends
+    // it, so the socket goes idle while the throttled stream is still being
+    // read. That idle time is not a stalled server.
+    const body = 'x'.repeat(64 * 1024);
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end(body);
+      },
+      { keepAlive: 10000 }
+    );
+    const agent = new http.Agent({ keepAlive: true });
+
+    try {
+      const response = await axios.get(`http://localhost:${server.address().port}/throttled`, {
+        httpAgent: agent,
+        timeout: 300,
+        maxRate: [Infinity, 64 * 1024],
+      });
+
+      assert.strictEqual(response.data, body);
+    } finally {
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should able to cancel multiple requests with CancelToken', async () => {
     const server = await startHTTPServer(
       (req, res) => {

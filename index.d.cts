@@ -624,6 +624,8 @@ declare namespace axios {
      * When true, {@link AxiosError.toJSON} includes a `response` snapshot
      * (status, statusText, headers, data) without circular `config` / `request`
      * references. Keys listed in `redact` are redacted inside the snapshot.
+     * Response headers such as `set-cookie` and the full body are included unless
+     * listed in `redact`, so check what the snapshot contains before logging it.
      */
     serializeErrorResponse?: boolean;
     sensitiveHeaders?: string[];

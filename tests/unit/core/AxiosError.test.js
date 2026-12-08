@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { isNativeError } from 'node:util/types';
 import AxiosError from '../../../lib/core/AxiosError.js';
 import AxiosHeaders from '../../../lib/core/AxiosHeaders.js';
+import http from 'node:http';
 import axios from '../../../index.js';
-import { startHTTPServer, stopHTTPServer } from '../../setup/server.js';
 
 describe('core::AxiosError', () => {
   it('creates an error with message, config, code, request, response, stack and isAxiosError', () => {
@@ -53,7 +53,7 @@ describe('core::AxiosError', () => {
         'ERR_BAD_RESPONSE',
         { url: '/foo', serializeErrorResponse: true },
         request,
-        response,
+        response
       );
 
       expect(error.toJSON()).toEqual({
@@ -86,7 +86,7 @@ describe('core::AxiosError', () => {
           redact: ['token'],
         },
         { path: '/' },
-        { status: 401, data: { token: 'abc', message: 'nope' } },
+        { status: 401, data: { token: 'abc', message: 'nope' } }
       );
 
       expect(error.toJSON().response).toEqual({
@@ -111,7 +111,7 @@ describe('core::AxiosError', () => {
         'ERR_BAD_RESPONSE',
         { serializeErrorResponse: true, redact: ['token'] },
         { path: '/' },
-        { status: 401, data: new Body('leaked') },
+        { status: 401, data: new Body('leaked') }
       );
 
       expect(error.toJSON().response.data).toEqual({
@@ -129,7 +129,7 @@ describe('core::AxiosError', () => {
         'ERR_BAD_RESPONSE',
         { serializeErrorResponse: true },
         { path: '/' },
-        { status: 500, data },
+        { status: 500, data }
       );
 
       expect(error.toJSON().response.data).toEqual({ value: 'ok' });
@@ -144,7 +144,7 @@ describe('core::AxiosError', () => {
         'ERR_BAD_RESPONSE',
         { serializeErrorResponse: true, redact: ['token'] },
         { path: '/' },
-        { status: 500, data },
+        { status: 500, data }
       );
 
       expect(error.toJSON().response.data).toEqual({
@@ -159,7 +159,7 @@ describe('core::AxiosError', () => {
         'ERR_BAD_RESPONSE',
         { serializeErrorResponse: true, redact: ['data'] },
         { path: '/' },
-        { status: 400, data: { secret: 'leak' } },
+        { status: 400, data: { secret: 'leak' } }
       );
 
       expect(error.toJSON().response).toEqual({
@@ -174,7 +174,7 @@ describe('core::AxiosError', () => {
         'ERR_BAD_RESPONSE',
         { serializeErrorResponse: true, redact: ['statusText'] },
         { path: '/' },
-        { status: 400, statusText: 'Bad Request' },
+        { status: 400, statusText: 'Bad Request' }
       );
 
       expect(error.toJSON().response.statusText).toBe('[REDACTED ****]');
@@ -187,7 +187,7 @@ describe('core::AxiosError', () => {
         'ERR_BAD_RESPONSE',
         { serializeErrorResponse: true, redact: ['headers'] },
         { path: '/' },
-        { status: 400, headers: { Authorization: 'Bearer x' } },
+        { status: 400, headers: { Authorization: 'Bearer x' } }
       );
 
       expect(error.toJSON().response.headers).toBe('[REDACTED ****]');
@@ -199,7 +199,7 @@ describe('core::AxiosError', () => {
         'ERR_BAD_RESPONSE',
         { serializeErrorResponse: true },
         { path: '/' },
-        { status: 200, data: new Set(['a', 'b']) },
+        { status: 200, data: new Set(['a', 'b']) }
       );
 
       expect(error.toJSON().response.data).toEqual(['a', 'b']);
@@ -219,21 +219,24 @@ describe('core::AxiosError', () => {
         'ERR_BAD_RESPONSE',
         { serializeErrorResponse: true },
         { path: '/' },
-        { status: 400, data },
+        { status: 400, data }
       );
 
       expect(error.toJSON().response.data).toEqual({ safe: 'ok' });
     });
 
     it('does not walk live stream response bodies', () => {
-      const stream = { pipe: () => stream, req: { _header: 'Authorization: Bearer secret-token\r\n' } };
+      const stream = {
+        pipe: () => stream,
+        req: { _header: 'Authorization: Bearer secret-token\r\n' },
+      };
 
       const error = new AxiosError(
         'Boom!',
         'ERR_BAD_RESPONSE',
         { serializeErrorResponse: true, redact: ['Authorization'] },
         { path: '/' },
-        { status: 500, data: stream },
+        { status: 500, data: stream }
       );
 
       const json = error.toJSON();
@@ -249,7 +252,7 @@ describe('core::AxiosError', () => {
         'ERR_OUTER',
         { serializeErrorResponse: true, url: '/outer' },
         { path: '/' },
-        { status: 502, data: inner },
+        { status: 502, data: inner }
       );
 
       const json = outer.toJSON();
@@ -270,18 +273,15 @@ describe('core::AxiosError', () => {
     const nest = (depth, open, close, leaf = '') =>
       JSON.parse(open.repeat(depth) + leaf + close.repeat(depth));
 
-    it('does not throw on deeply nested response.data', () => {
-      for (const [open, close, leaf] of [
-        ['[', ']', ''],
-        ['{"a":', '}', '1'],
+    it('cuts deeply nested response.data off at the depth limit', () => {
+      // Containers at depths 0 to 100 are kept; the value below them is dropped.
+      for (const [open, close, leaf, cutOff] of [
+        ['[', ']', '', '[null]'],
+        ['{"a":', '}', '1', '{}'],
       ]) {
-        const data = nest(10000, open, close, leaf);
-        let response;
-        expect(() => {
-          response = snapshotOf(data);
-        }).not.toThrow();
-        expect(response.status).toBe(500);
-        expect(() => JSON.stringify(response)).not.toThrow();
+        const response = snapshotOf(nest(10000, open, close, leaf));
+        expect(Object.keys(response)).toEqual(['status', 'data']);
+        expect(JSON.stringify(response.data)).toBe(open.repeat(100) + cutOff + close.repeat(100));
       }
     });
 
@@ -294,12 +294,14 @@ describe('core::AxiosError', () => {
     it('omits response.data nested past the depth limit', () => {
       let depth = 0;
       let node = snapshotOf(nest(1000, '[', ']')).data;
-      while (Array.isArray(node) && node.length) {
+      while (Array.isArray(node)) {
         node = node[0];
         depth++;
       }
 
-      expect(depth).toBe(100);
+      // Arrays at depths 0 to 100 are kept; the element past the limit is null.
+      expect(depth).toBe(101);
+      expect(node).toBe(null);
     });
 
     it('expands a custom toJSON result only once, like JSON.stringify', () => {
@@ -453,7 +455,7 @@ describe('core::AxiosError', () => {
       expect(() => {
         response = snapshotOf(data);
       }).not.toThrow();
-      expect(response).toEqual({ status: 500 });
+      expect(Object.keys(response)).toEqual(['status']);
     });
 
     it('omits the response snapshot when reading the response throws', () => {
@@ -489,9 +491,9 @@ describe('core::AxiosError', () => {
       ];
 
       for (const body of bodies) {
-        const response = snapshotOf(body);
-        expect(response).toEqual({ status: 500 });
-        expect(snapshotOf({ nested: body }).data).toEqual({});
+        expect(Object.keys(snapshotOf(body))).toEqual(['status']);
+        expect(Object.keys(snapshotOf({ nested: body }).data)).toEqual([]);
+        expect(snapshotOf([body, 1]).data).toEqual([null, 1]);
       }
     });
 
@@ -503,7 +505,7 @@ describe('core::AxiosError', () => {
         },
       });
 
-      expect(snapshotOf(body)).toEqual({ status: 500 });
+      expect(Object.keys(snapshotOf(body))).toEqual(['status']);
     });
 
     it('snapshots AxiosHeaders response headers and redacts listed headers', () => {
@@ -529,7 +531,7 @@ describe('core::AxiosError', () => {
     });
 
     it('only serializes the response when the flag is exactly true', () => {
-      for (const serializeErrorResponse of ['true', 'false', 1, {}]) {
+      for (const serializeErrorResponse of ['true', 'false', 1, {}, false, null]) {
         const error = new AxiosError(
           'Boom!',
           'ERR_BAD_RESPONSE',
@@ -541,17 +543,270 @@ describe('core::AxiosError', () => {
         expect(error.toJSON().response).toBeUndefined();
       }
     });
+
+    it('ignores an inherited serializeErrorResponse flag', () => {
+      const config = Object.create({ serializeErrorResponse: true });
+      const error = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        config,
+        { path: '/' },
+        { status: 500, data: { ok: false } }
+      );
+
+      expect(Object.prototype.hasOwnProperty.call(error.toJSON(), 'response')).toBe(false);
+    });
+
+    it('returns null-prototype objects with exactly the response fields', () => {
+      const response = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true },
+        { path: '/' },
+        {
+          status: 500,
+          statusText: 'Internal Server Error',
+          headers: { 'content-type': 'application/json' },
+          data: { nested: { ok: false }, list: [{ id: 1 }] },
+          config: { url: '/' },
+          request: { path: '/' },
+          extra: 'not copied',
+        }
+      ).toJSON().response;
+
+      expect(Object.keys(response)).toEqual(['status', 'statusText', 'headers', 'data']);
+      expect(Object.getPrototypeOf(response)).toBe(null);
+      expect(Object.getPrototypeOf(response.headers)).toBe(null);
+      expect(Object.getPrototypeOf(response.data)).toBe(null);
+      expect(Object.getPrototypeOf(response.data.nested)).toBe(null);
+      expect(Object.getPrototypeOf(response.data.list[0])).toBe(null);
+      expect(Array.isArray(response.data.list)).toBe(true);
+    });
+
+    it('does not call a polluted Object.prototype.toJSON', () => {
+      let calls = 0;
+      Object.prototype.toJSON = function () {
+        calls++;
+        return { polluted: true };
+      };
+
+      try {
+        const response = snapshotOf(
+          { token: 'secret', nested: { value: 1 } },
+          { redact: ['token'] }
+        );
+        expect(calls).toBe(0);
+        expect(JSON.parse(JSON.stringify(response.data))).toEqual({
+          token: '[REDACTED ****]',
+          nested: { value: 1 },
+        });
+        expect(calls).toBe(0);
+      } finally {
+        delete Object.prototype.toJSON;
+      }
+    });
+
+    it('keeps values shared by several properties', () => {
+      const shared = { value: 1 };
+
+      expect(snapshotOf({ a: shared, b: shared, list: [shared, shared] }).data).toEqual({
+        a: { value: 1 },
+        b: { value: 1 },
+        list: [{ value: 1 }, { value: 1 }],
+      });
+    });
+
+    it('matches redact keys case-insensitively in both directions', () => {
+      expect(
+        snapshotOf({ token: 'a', Token: 'b', TOKEN: 'c', other: 'd' }, { redact: ['ToKeN'] }).data
+      ).toEqual({
+        token: '[REDACTED ****]',
+        Token: '[REDACTED ****]',
+        TOKEN: '[REDACTED ****]',
+        other: 'd',
+      });
+    });
+
+    it('omits only the value whose toJSON hook throws', () => {
+      const broken = {
+        toJSON() {
+          throw new Error('hook failed');
+        },
+      };
+
+      const data = snapshotOf({ ok: true, broken, list: [broken, 1] }).data;
+      expect(Object.keys(data)).toEqual(['ok', 'list']);
+      expect(data.list).toEqual([null, 1]);
+    });
+
+    it('never redacts response status, which the error already exposes', () => {
+      const error = new AxiosError(
+        'Request failed with status code 401',
+        'ERR_BAD_REQUEST',
+        { serializeErrorResponse: true, redact: ['status'] },
+        { path: '/' },
+        { status: 401, statusText: 'Unauthorized' }
+      );
+
+      const json = error.toJSON();
+      expect(json.status).toBe(401);
+      expect(json.response.status).toBe(401);
+      expect(json.response.statusText).toBe('Unauthorized');
+    });
+
+    it('keeps a response body that only looks like an axios error', () => {
+      const data = { isAxiosError: true, message: 'from the server' };
+
+      expect(snapshotOf(data).data).toEqual(data);
+    });
+
+    it('omits errors from another axios copy embedded in response.data', () => {
+      const foreign = Object.assign(new Error('foreign'), {
+        isAxiosError: true,
+        config: { url: '/foreign' },
+      });
+
+      const data = snapshotOf({ ok: true, foreign, list: [foreign] }).data;
+      expect(Object.keys(data)).toEqual(['ok', 'list']);
+      expect(data.list).toEqual([null]);
+    });
+
+    it('turns dropped array elements into null like JSON.stringify', () => {
+      const cyclic = [];
+      const fn = () => {};
+      const sym = Symbol('s');
+      cyclic.push(1, cyclic, 2);
+
+      const data = [1, undefined, fn, sym, 2];
+      expect(snapshotOf(data).data).toEqual([1, null, null, null, 2]);
+      expect(JSON.stringify(snapshotOf(data).data)).toBe(JSON.stringify(data));
+      expect(snapshotOf([1, undefined]).data).toEqual([1, null]);
+      expect(snapshotOf(cyclic).data).toEqual([1, null, 2]);
+      expect(snapshotOf(new Set([1, fn, 2])).data).toEqual([1, null, 2]);
+    });
+
+    it('keeps array holes as holes and serializes them as null', () => {
+      const data = [1, , 3];
+      const snapshot = snapshotOf(data).data;
+
+      expect(snapshot).toHaveLength(3);
+      expect(1 in snapshot).toBe(false);
+      expect(JSON.stringify(snapshot)).toBe('[1,null,3]');
+    });
+
+    it('drops symbol values and symbol keys', () => {
+      const data = { ok: true, sym: Symbol('value'), [Symbol('key')]: 'hidden' };
+
+      const snapshot = snapshotOf(data).data;
+      expect(Object.keys(snapshot)).toEqual(['ok']);
+      expect(Object.getOwnPropertySymbols(snapshot)).toEqual([]);
+    });
+
+    it('passes the property key to toJSON hooks like JSON.stringify', () => {
+      const keys = [];
+      const hook = {
+        toJSON(key) {
+          keys.push(key);
+          return key;
+        },
+      };
+
+      const response = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true },
+        { path: '/' },
+        { status: 500, headers: hook, data: { field: hook, list: [hook] } }
+      ).toJSON().response;
+
+      expect(keys).toEqual(['headers', 'field', '0']);
+      expect(response.headers).toBe('headers');
+      expect(response.data).toEqual({ field: 'field', list: ['0'] });
+
+      keys.length = 0;
+      snapshotOf(hook);
+      expect(keys).toEqual(['data']);
+    });
+
+    it('serializes AxiosHeaders like JSON.stringify does', () => {
+      const headers = AxiosHeaders.from({
+        'Content-Type': 'application/json',
+        'Set-Cookie': ['a=1', 'b=2'],
+      });
+      const response = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true },
+        { path: '/' },
+        { status: 401, headers }
+      ).toJSON().response;
+
+      expect(JSON.parse(JSON.stringify(response.headers))).toEqual(
+        JSON.parse(JSON.stringify({ headers }).slice('{"headers":'.length, -1))
+      );
+      expect(response.headers['Set-Cookie']).toBe('a=1, b=2');
+    });
+
+    it('unwraps boxed primitives like JSON.stringify', () => {
+      const data = {
+        number: new Number(1),
+        string: new String('text'),
+        boolean: new Boolean(false),
+        bigint: Object(5n),
+      };
+
+      expect(snapshotOf(data).data).toEqual({
+        number: 1,
+        string: 'text',
+        boolean: false,
+        bigint: '5',
+      });
+
+      const spoofed = { [Symbol.toStringTag]: 'Number', value: 1 };
+      expect(snapshotOf(spoofed).data).toEqual({ value: 1 });
+    });
+
+    it('iterates Set subclasses with the built-in Set iterator', () => {
+      class EndlessSet extends Set {
+        *[Symbol.iterator]() {
+          for (;;) yield 'forever';
+        }
+
+        values() {
+          return this[Symbol.iterator]();
+        }
+      }
+
+      expect(snapshotOf(new EndlessSet(['a', 'b'])).data).toEqual(['a', 'b']);
+    });
   });
 
   describe('serializeErrorResponse with a real request', () => {
+    // A plain server on an ephemeral port: this test needs no TLS, so it skips
+    // the certificate generation that tests/setup/server.js does on import.
+    const listen = (handler) =>
+      new Promise((resolve, reject) => {
+        const server = http.createServer(handler);
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => resolve(server));
+      });
+
+    const close = (server) =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      });
+
     it('serializes an http error response inherited from instance defaults', async () => {
-      const server = await startHTTPServer((req, res) => {
+      const server = await listen((req, res) => {
         res.writeHead(401, {
           'Content-Type': 'application/json',
           'Set-Cookie': 'sid=session-secret; HttpOnly',
+          Connection: 'close',
         });
         res.end(JSON.stringify({ error: 'nope', token: 'body-secret' }));
       });
+      let streamError;
 
       try {
         const instance = axios.create({
@@ -563,6 +818,8 @@ describe('core::AxiosError', () => {
 
         const error = await instance.get('/').catch((err) => err);
         expect(error).toBeInstanceOf(AxiosError);
+        expect(error.code).toBe(AxiosError.ERR_BAD_REQUEST);
+        expect(error.response).toBeDefined();
 
         const json = error.toJSON();
         expect(json.response.status).toBe(401);
@@ -576,27 +833,31 @@ describe('core::AxiosError', () => {
         expect(text).not.toContain('body-secret');
         expect(text).not.toContain('request-secret');
 
-        const streamError = await instance.get('/', { responseType: 'stream' }).catch((err) => err);
+        streamError = await instance.get('/', { responseType: 'stream' }).catch((err) => err);
+        expect(streamError.code).toBe(AxiosError.ERR_BAD_REQUEST);
+        expect(streamError.response).toBeDefined();
+
         const streamJSON = streamError.toJSON();
         expect(streamJSON.response.status).toBe(401);
         expect(Object.prototype.hasOwnProperty.call(streamJSON.response, 'data')).toBe(false);
         expect(JSON.stringify(streamError)).not.toContain('request-secret');
-        streamError.response.data.destroy();
       } finally {
-        await stopHTTPServer(server);
+        const body = streamError && streamError.response && streamError.response.data;
+        body && typeof body.destroy === 'function' && body.destroy();
+        await close(server);
       }
     });
 
     it('rejects a non-boolean serializeErrorResponse option', async () => {
       const adapter = () => Promise.reject(new Error('adapter should not run'));
 
-      const error = await axios
-        .get('/', { adapter, serializeErrorResponse: 'yes' })
-        .catch((err) => err);
+      for (const serializeErrorResponse of ['yes', null, 1]) {
+        const error = await axios.get('/', { adapter, serializeErrorResponse }).catch((err) => err);
 
-      expect(error).toBeInstanceOf(AxiosError);
-      expect(error.code).toBe(AxiosError.ERR_BAD_OPTION_VALUE);
-      expect(error.message).toBe('option serializeErrorResponse must be a boolean');
+        expect(error).toBeInstanceOf(AxiosError);
+        expect(error.code).toBe(AxiosError.ERR_BAD_OPTION_VALUE);
+        expect(error.message).toBe('option serializeErrorResponse must be a boolean');
+      }
     });
   });
 

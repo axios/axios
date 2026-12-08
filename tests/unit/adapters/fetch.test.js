@@ -1505,6 +1505,10 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           'application/x-www-form-urlencoded',
           'text/plain',
           'multipart/form-data; name="boundary=quoted"',
+          'multipart/form-data; boundary=',
+          'multipart/form-data; boundary=""',
+          'text/plain; boundary=notmultipart',
+          'multipart/form-data-x; boundary=notmultipart',
         ]) {
           const form = new FormData();
           form.append('foo', 'bar');
@@ -1518,6 +1522,24 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           assert.match(data.contentType, /^multipart\/form-data; boundary=/i, contentType);
           assert.strictEqual(data.foo, 'bar', contentType);
         }
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should reject a non-empty invalid multipart boundary for native FormData', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        const form = new FormData();
+        form.append('foo', 'bar');
+
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+            headers: { 'Content-Type': `multipart/form-data; boundary=${'a'.repeat(71)}` },
+          }),
+          { code: 'ERR_BAD_OPTION_VALUE', message: 'Invalid multipart boundary' }
+        );
       } finally {
         await stopHTTPServer(server);
       }

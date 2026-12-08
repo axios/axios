@@ -4,6 +4,8 @@ import http from 'http';
 import https from 'https';
 import AxiosError from '../../../lib/core/AxiosError.js';
 import AxiosHeaders from '../../../lib/core/AxiosHeaders.js';
+import axios from '../../../index.js';
+import { startHTTPServer, stopHTTPServer } from '../../setup/server.js';
 
 describe('core::AxiosError', () => {
   it('creates an error with message, config, code, request, response, stack and isAxiosError', () => {
@@ -629,14 +631,20 @@ describe('core::AxiosError', () => {
         httpAgent.sockets[`host${i}:80:`] = [socket];
         httpAgent.requests[`host${i}:80:`] = [{ shared }];
       }
+      // a shared node reached through 2^14 paths, like the timer lists that
+      // pooled sockets link together, serializes to hundreds of kilobytes
+      // when the agent is walked
+      let dag = { leaf: true };
+      for (let i = 0; i < 14; i++) {
+        dag = { a: dag, b: dag };
+      }
+      httpAgent.sockets['dag:80:'] = [{ dag }];
 
       const config = { url: '/api', httpAgent, httpsAgent };
       const error = new AxiosError('Boom', 'ECODE', config);
       const json = error.toJSON();
 
-      expect(json.config.httpAgent).toBe('[Agent]');
-      expect(json.config.httpsAgent).toBe('[Agent]');
-      expect(json.config.url).toBe('/api');
+      expect(json.config).toEqual({ url: '/api', httpAgent: '[Agent]', httpsAgent: '[Agent]' });
       expect(JSON.stringify(json.config).length).toBeLessThan(2000);
 
       // the live config is not mutated by serialization
@@ -651,13 +659,19 @@ describe('core::AxiosError', () => {
       expect(error.toJSON().config.httpAgent).toBe('[AgentkeepAlive]');
     });
 
-    it('leaves non-agent agent values untouched', () => {
-      const config = { httpAgent: true, httpsAgent: { keepAlive: true } };
+    it('leaves non-instance values under agent keys untouched', () => {
+      const config = {
+        httpAgent: true,
+        httpsAgent: { keepAlive: true },
+        nested: { httpAgent: ['a'], httpsAgent: null },
+      };
       const error = new AxiosError('Boom', 'ECODE', config);
       const json = error.toJSON();
 
       expect(json.config.httpAgent).toBe(true);
       expect(json.config.httpsAgent).toEqual({ keepAlive: true });
+      expect(json.config.nested.httpAgent).toEqual(['a']);
+      expect(json.config.nested.httpsAgent).toBeNull();
     });
 
     it('does not invoke inherited agent accessors', () => {
@@ -777,7 +791,7 @@ describe('core::AxiosError', () => {
       expect(json.config.auth.password).toBe('[REDACTED ****]');
     });
 
-    it('bounds agent references held through arrays and class instances', () => {
+    it('labels the config agent when the config is referenced back through arrays and class instances', () => {
       const config = { httpAgent: new http.Agent(), items: null, holder: null };
       class Holder {}
       config.items = [config];
@@ -805,7 +819,7 @@ describe('core::AxiosError', () => {
       expect(JSON.parse(JSON.stringify(error)).config).toEqual({ name: agent.getName(), ka: true });
     });
 
-    it('does not evaluate children under redact-matched keys', () => {
+    it('does not read the value of a redact-matched key', () => {
       const config = { redact: ['secret'] };
       Object.defineProperty(config, 'secret', {
         enumerable: true,
@@ -915,6 +929,300 @@ describe('core::AxiosError', () => {
       expect(redactedJson.config.auth.password).toBe('[REDACTED ****]');
       expect(redactedJson.config.params.httpAgent).toBe('2026-01-01T00:00:00.000Z');
       expect(redactedJson.config.params.httpsAgent).toBe('https://example.com/path');
+    });
+
+    const populatedAgent = () => {
+      const agent = new http.Agent({ keepAlive: true });
+      const shared = { remote: {}, queue: [] };
+      for (let i = 0; i < 8; i++) {
+        const socket = { req: { shared, socket: null }, res: { shared } };
+        socket.req.socket = socket;
+        agent.sockets[`host${i}:80:`] = [socket];
+        agent.requests[`host${i}:80:`] = [{ shared }];
+      }
+      return agent;
+    };
+
+    it('labels the config agent when it is also referenced under another key', () => {
+      const httpAgent = populatedAgent();
+      const httpsAgent = new https.Agent();
+      const config = {
+        httpAgent,
+        httpsAgent,
+        meta: { transport: httpAgent },
+        fetchOptions: { agent: httpsAgent },
+      };
+
+      for (const extra of [{}, { redact: ['password'] }]) {
+        const json = new AxiosError('Boom', 'ECODE', { ...config, ...extra }).toJSON();
+
+        expect(json.config.meta.transport).toBe('[Agent]');
+        expect(json.config.fetchOptions.agent).toBe('[Agent]');
+        expect(JSON.stringify(json.config).length).toBeLessThan(2000);
+      }
+    });
+
+    it('labels the config agent inside arrays and Sets', () => {
+      const httpAgent = populatedAgent();
+      const config = { httpAgent, pool: [httpAgent], seen: new Set([httpAgent]) };
+
+      const json = new AxiosError('Boom', 'ECODE', config).toJSON();
+      expect(json.config.pool).toEqual(['[Agent]']);
+      expect(json.config.seen).toEqual(['[Agent]']);
+
+      const redacted = new AxiosError('Boom', 'ECODE', {
+        ...config,
+        redact: ['password'],
+      }).toJSON();
+      expect(redacted.config.pool).toEqual(['[Agent]']);
+    });
+
+    it('still walks class instances under other keys that are not the config agent', () => {
+      class Meta {
+        constructor() {
+          this.region = 'eu';
+        }
+      }
+      const config = { httpAgent: new http.Agent(), meta: new Meta(), list: [new Meta()] };
+      const json = new AxiosError('Boom', 'ECODE', config).toJSON();
+
+      expect(json.config.meta).toEqual({ region: 'eu' });
+      expect(json.config.list).toEqual([{ region: 'eu' }]);
+    });
+
+    it('reads an agent accessor on the config only once', () => {
+      const httpAgent = new http.Agent();
+      let reads = 0;
+      const config = {
+        get httpAgent() {
+          reads++;
+          return httpAgent;
+        },
+      };
+      const json = new AxiosError('Boom', 'ECODE', config).toJSON();
+
+      expect(json.config.httpAgent).toBe('[Agent]');
+      expect(reads).toBe(1);
+    });
+
+    it('falls back to the generic label for unusable class names', () => {
+      const longName = 'A'.repeat(101);
+      const Long = { [longName]: class {} }[longName];
+      class Hostile {
+        static get name() {
+          return {
+            toString() {
+              throw new Error('toString must not be called');
+            },
+          };
+        }
+      }
+      class Empty {
+        static get name() {
+          return '';
+        }
+      }
+      class Sized {
+        static get name() {
+          return { length: 5 };
+        }
+      }
+      const maxName = 'B'.repeat(100);
+      const Max = { [maxName]: class {} }[maxName];
+
+      const json = new AxiosError('Boom', 'ECODE', {
+        httpAgent: new Long(),
+        httpsAgent: new Hostile(),
+        nested: { httpAgent: new Empty(), httpsAgent: new Max() },
+        sized: { httpAgent: new Sized() },
+      }).toJSON();
+
+      expect(json.config.httpAgent).toBe('[Agent]');
+      expect(json.config.httpsAgent).toBe('[Agent]');
+      expect(json.config.nested.httpAgent).toBe('[Agent]');
+      expect(json.config.nested.httpsAgent).toBe(`[${maxName}]`);
+      expect(json.config.sized.httpAgent).toBe('[Agent]');
+    });
+
+    it('reads the constructor of an agent only once when labeling it', () => {
+      class Custom {}
+      const agent = new Custom();
+      let reads = 0;
+      Object.defineProperty(agent, 'constructor', {
+        get() {
+          reads++;
+          return Custom;
+        },
+      });
+
+      const json = new AxiosError('Boom', 'ECODE', { httpAgent: agent }).toJSON();
+      expect(json.config.httpAgent).toBe('[Custom]');
+      expect(reads).toBe(1);
+    });
+
+    it('labels an agent value that cannot be inspected instead of throwing', () => {
+      const hostile = new Proxy(new http.Agent(), {
+        getPrototypeOf() {
+          throw new Error('getPrototypeOf trap');
+        },
+      });
+
+      const json = new AxiosError('Boom', 'ECODE', { httpAgent: hostile }).toJSON();
+      expect(json.config.httpAgent).toBe('[Agent]');
+    });
+
+    it('labels an agent whose constructor cannot be read with the generic label', () => {
+      const agent = new http.Agent();
+      Object.defineProperty(agent, 'constructor', {
+        get() {
+          throw new Error('constructor getter');
+        },
+      });
+
+      const json = new AxiosError('Boom', 'ECODE', { httpAgent: agent }).toJSON();
+      expect(json.config.httpAgent).toBe('[Agent]');
+    });
+
+    it('keeps the toJSON output of a class instance under an agent key', () => {
+      class Described {
+        constructor() {
+          this.toJSON = () => ({ described: true });
+        }
+      }
+      const config = { httpAgent: new Described(), nested: { httpsAgent: new Described() } };
+
+      for (const extra of [{}, { redact: ['password'] }]) {
+        const json = JSON.parse(
+          JSON.stringify(new AxiosError('Boom', 'ECODE', { ...config, ...extra }))
+        );
+
+        expect(json.config.httpAgent).toEqual({ described: true });
+        expect(json.config.nested.httpsAgent).toEqual({ described: true });
+      }
+    });
+
+    it('does not let a config whose own properties cannot be read break serialization', () => {
+      const config = new Proxy(
+        { url: '/api' },
+        {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'httpAgent' || key === 'httpsAgent') {
+              throw new Error('getOwnPropertyDescriptor trap');
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          },
+        }
+      );
+
+      expect(new AxiosError('Boom', 'ECODE', config).toJSON().config).toEqual({ url: '/api' });
+    });
+
+    it('labels an agent reached under any key by its shape', () => {
+      const agent = populatedAgent();
+      // the path a response stream passed as `data` keeps to the agent of the
+      // request that produced it, with no agent on the failing config
+      const socket = { _httpMessage: { method: 'GET', agent } };
+      const config = { url: '/api', data: { socket }, pool: [agent], seen: new Set([agent]) };
+
+      for (const extra of [{}, { redact: ['password'] }]) {
+        const json = new AxiosError('Boom', 'ECODE', { ...config, ...extra }).toJSON();
+
+        expect(json.config.data.socket._httpMessage).toEqual({ method: 'GET', agent: '[Agent]' });
+        expect(json.config.pool).toEqual(['[Agent]']);
+        expect(JSON.stringify(json.config).length).toBeLessThan(2000);
+      }
+
+      const seen = new AxiosError('Boom', 'ECODE', config).toJSON().config.seen;
+      expect(seen).toEqual(['[Agent]']);
+    });
+
+    it('labels a custom agent class by its shape and constructor name', () => {
+      class PooledAgent extends https.Agent {}
+      const json = new AxiosError('Boom', 'ECODE', {
+        transport: { agent: new PooledAgent() },
+      }).toJSON();
+
+      expect(json.config.transport.agent).toBe('[PooledAgent]');
+    });
+
+    it('does not label objects that only partly match the agent shape', () => {
+      class Pool {
+        constructor() {
+          this.sockets = {};
+          this.freeSockets = {};
+          this.requests = {};
+        }
+      }
+      class Inherited {
+        addRequest() {}
+      }
+      Object.assign(Inherited.prototype, { sockets: {}, freeSockets: {}, requests: {} });
+      const plain = { addRequest() {}, sockets: {}, freeSockets: {}, requests: {} };
+      const withHook = Object.assign(new http.Agent(), { toJSON: () => 'hook' });
+      // the shape check reads `sockets`, which this object refuses
+      const guarded = new Proxy(
+        { region: 'eu' },
+        {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'sockets') {
+              throw new Error('getOwnPropertyDescriptor trap');
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          },
+        }
+      );
+
+      const json = JSON.parse(
+        JSON.stringify(
+          new AxiosError('Boom', 'ECODE', {
+            pool: new Pool(),
+            inherited: new Inherited(),
+            plain,
+            withHook,
+            guarded,
+          })
+        )
+      );
+
+      expect(json.config.pool).toEqual({ sockets: {}, freeSockets: {}, requests: {} });
+      expect(json.config.inherited).toEqual({});
+      expect(json.config.plain).toEqual({ sockets: {}, freeSockets: {}, requests: {} });
+      expect(json.config.withHook).toBe('hook');
+      expect(json.config.guarded).toEqual({ region: 'eu' });
+    });
+
+    it('labels the agent of a response stream sent as request data', async () => {
+      const agent = new http.Agent({ keepAlive: true });
+      const server = await startHTTPServer((req, res) => {
+        if (req.url === '/up') {
+          res.write('chunk');
+          setTimeout(() => res.end('done'), 200);
+          return;
+        }
+        req.resume();
+        res.statusCode = 500;
+        res.end('no');
+      });
+
+      try {
+        const { port } = server.address();
+        const upstream = await axios.get(`http://localhost:${port}/up`, {
+          responseType: 'stream',
+          httpAgent: agent,
+          timeout: 5000,
+        });
+        const error = await axios
+          .post(`http://localhost:${port}/fail`, upstream.data, { timeout: 5000 })
+          .catch((err) => err);
+
+        expect(error).toBeInstanceOf(AxiosError);
+        const serialized = JSON.stringify(error.toJSON());
+        expect(serialized).toContain('"[Agent]"');
+        expect(serialized.length).toBeLessThan(200000);
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
     });
   });
 });

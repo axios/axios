@@ -7905,6 +7905,56 @@ describe('supports http with nodejs', () => {
         await stopHTTPServer(server);
       }
     });
+
+    it('should preserve a custom transport timeout listener that is not socket.destroy', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      const customListenerCalls = [];
+      const customListener = () => customListenerCalls.push(Date.now());
+
+      const customTransport = {
+        request(options, callback) {
+          const req = http.request(options, callback);
+          req.on('socket', (socket) => {
+            if (!socket.listeners('timeout').includes(customListener)) {
+              socket.on('timeout', customListener);
+            }
+          });
+          return req;
+        },
+      };
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        const first = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+        assert.ok(
+          pooledSocket.listeners('timeout').includes(customListener),
+          'the custom transport timeout listener must survive cleanup'
+        );
+
+        const second = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+        assert.strictEqual(second.data, 'ok');
+        assert.strictEqual(second.request.reusedSocket, true);
+
+        assert.ok(
+          pooledSocket.listeners('timeout').includes(customListener),
+          'the custom transport timeout listener must survive after socket reuse'
+        );
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
   });
 
   describe('redirect listener accumulation', () => {

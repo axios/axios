@@ -47,7 +47,7 @@ const expectGuardRejection = (promise) =>
   expect(promise).rejects.toMatchObject({
     name: 'AxiosError',
     code: 'ERR_INVALID_URL',
-    message: expect.stringMatching(/for a dispatched request$/),
+    message: expect.stringMatching(/when baseURL is not set$/),
   });
 
 describe('request url validation (vitest browser)', () => {
@@ -142,6 +142,64 @@ describe('request url validation (vitest browser)', () => {
       const expected = new URL('?foo=bar', window.location.href).href;
 
       expect(fetch.mock.calls[0][0].url).toBe(expected);
+    });
+  });
+
+  describe('getUri', () => {
+    const expectGuardThrow = (fn) => {
+      let error;
+
+      try {
+        fn();
+      } catch (e) {
+        error = e;
+      }
+
+      expect(error).toMatchObject({
+        name: 'AxiosError',
+        code: 'ERR_INVALID_URL',
+        message: expect.stringMatching(/when baseURL is not set$/),
+      });
+    };
+
+    it.each([null, undefined])('rejects a %s url that a request would reject', (url) => {
+      expectGuardThrow(() => axios.getUri({ url, params: PARAMS }));
+      expectGuardThrow(() => axios.getUri({ url, socketPath: '/app.sock', params: PARAMS }));
+    });
+
+    it('still builds urls that a request would send', () => {
+      expect(axios.getUri({ url: '', params: PARAMS })).toBe('?foo=bar');
+      expect(axios.getUri({ baseURL: '/api', params: PARAMS })).toBe('/api?foo=bar');
+    });
+  });
+
+  describe('slash-only baseURL', () => {
+    const URLS = [
+      '\\\\other.example/users',
+      '/\\other.example/users',
+      '\t/other.example/users',
+      '//other.example/users',
+    ];
+
+    it.each(URLS)('keeps the xhr request for %j on the current origin', async (url) => {
+      await axios.get(url, { baseURL: '/', allowAbsoluteUrls: false });
+
+      expect(opened).toHaveLength(1);
+      expect(new URL(opened[0], window.location.href).origin).toBe(window.location.origin);
+    });
+
+    it.each(URLS)('keeps the fetch request for %j on the current origin', async (url) => {
+      const fetch = vi.fn(async () => new Response('ok'));
+
+      await axios.get(url, {
+        adapter: 'fetch',
+        env: { fetch },
+        baseURL: '/',
+        allowAbsoluteUrls: false,
+      });
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(new URL(fetch.mock.calls[0][0].url).origin).toBe(window.location.origin);
     });
   });
 });

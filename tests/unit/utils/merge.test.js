@@ -113,6 +113,33 @@ describe('utils::merge', () => {
     expect(merged.nested).not.toBe(second.nested);
   });
 
+  it('should skip non-enumerable string keys', () => {
+    const source = { a: 1 };
+
+    Object.defineProperty(source, 'hidden', {
+      value: 2,
+      enumerable: false,
+    });
+
+    const merged = merge({}, source);
+
+    expect(merged).toEqual({ a: 1 });
+    expect(Object.getOwnPropertyNames(merged)).toEqual(['a']);
+  });
+
+  it('should read each source getter once', () => {
+    let reads = 0;
+    const source = {
+      get a() {
+        reads++;
+        return 1;
+      },
+    };
+
+    expect(merge({}, source)).toEqual({ a: 1 });
+    expect(reads).toBe(1);
+  });
+
   it('should skip non-enumerable symbol keys', () => {
     const key = Symbol('key');
     const source = {};

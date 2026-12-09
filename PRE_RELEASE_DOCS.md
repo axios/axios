@@ -19,3 +19,37 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Notes:** Constraints, release-only wording, translation follow-up, etc.
 
 ## Unreleased
+
+### `serializeErrorResponse` error JSON snapshot
+
+- **Change:** Opt-in `serializeErrorResponse` on `AxiosRequestConfig` includes a cycle-safe `response` snapshot in `AxiosError#toJSON()`.
+- **Source:** [Issue #4836](https://github.com/axios/axios/issues/4836), [PR #11445](https://github.com/axios/axios/pull/11445).
+- **Status:** Pending.
+- **Docs targets:** README error-handling section and the request config block (next to `redact`); `docs/pages/advanced/error-handling.md` (`toJSON` and `redact` sections); a new `serializeErrorResponse` entry in `docs/pages/advanced/request-config.md`; the `redact` row in the hardening table of `docs/pages/misc/security.md`; the Spanish, French, and Chinese translations of each of those pages.
+- **Required content:**
+  - **Default and opt-in:** Document that `response` is omitted by default to avoid circular JSON. When `serializeErrorResponse: true` (request config or instance defaults; any other non-boolean value is rejected), the snapshot includes `status`, `statusText`, `headers`, and `data` but not `response.config` or `response.request`.
+  - **`redact` rules:**
+    - `redact` matches keys case-insensitively at any depth of `headers` and `data` (an array or `Set` index such as `'0'` counts as a key), and listing `data`, `headers`, or `statusText` replaces that whole field.
+    - `status` is never redacted, because the error's top-level `status` and usually its message already show it.
+    - Because one `redact` list covers both config and response, a list containing `data` or `headers` (for example, to hide a request body) also hides the response body or headers.
+    - String bodies (text responses, or JSON that failed to parse) are copied as is and never scanned, so `redact` cannot mask values inside them.
+  - **`JSON.stringify` rules the snapshot follows:**
+    - `toJSON` hooks in response bodies (including on plain objects) are called with their key and expanded before redaction.
+    - Boxed primitives are unwrapped, functions and symbols are dropped (a dropped array element becomes `null`), and bigints become strings.
+    - Cyclic response data drops back-edges.
+    - Arrays are read index by index, not through their own `forEach`, and a hole becomes `null` in the snapshot, as `JSON.stringify` writes it.
+  - **Deviations from `JSON.stringify`:**
+    - A `Set` becomes an array of its values (`JSON.stringify` writes `{}`), and `__proto__`, `constructor`, and `prototype` keys are dropped.
+    - Snapshot objects have a null prototype, so `console.log` prints them as `[Object: null prototype]`.
+    - Snapshot arrays keep the normal array prototype but carry a non-enumerable own `toJSON` set to `undefined`, so a polluted `Array.prototype.toJSON` or `Object.prototype.toJSON` never runs when a logger stringifies them; `toJSON` hooks on those shared built-in prototypes are also ignored while the snapshot is built.
+  - **Omitted values:**
+    - Nested axios errors in `response.data` are omitted, including errors created in another realm such as an iframe or a `vm` context.
+    - Values nested more than 100 levels deep, stream bodies, and binary bodies (`Buffer`, `ArrayBuffer`, typed arrays, `DataView`, `Blob`, `File`) are omitted.
+    - A body that cannot be read leaves `data` (or the whole `response`) out instead of making `toJSON()` throw.
+  - **Sensitive data and size limits:**
+    - Warn that response headers such as `set-cookie` and the full response body are included, with no size limit of their own, so users shipping logs should add `set-cookie` and any sensitive body keys to `redact` and set `maxContentLength` to bound the body.
+    - Qualify that advice by adapter: the Node HTTP adapter enforces `maxContentLength`, the fetch adapter enforces it only when it can read a declared `Content-Length` or measure the body as it reads it, and the XHR adapter does not enforce it, so in browsers using XHR the snapshot body has no size bound.
+    - A value reached through several properties is copied once per property, as `JSON.stringify` does, so data built by a custom `transformResponse` that reuses objects heavily can produce a large snapshot.
+  - **pino:** pino's default `err` serializer copies the error's enumerable properties and never calls `toJSON()`, so `serializeErrorResponse` and `redact` do not apply there and pino logs the raw `response`; pass a custom `err` serializer that calls `error.toJSON()` to use them.
+- **Examples:** `catch (error) { console.log(error.toJSON()); }` with `serializeErrorResponse: true` and optional `redact: ['Authorization', 'set-cookie']`. For pino: `pino({ serializers: { err: (err) => (axios.isAxiosError(err) ? err.toJSON() : pino.stdSerializers.err(err)) } })`.
+- **Notes:** The security page `redact` row currently describes config redaction only; extend it to cover the response snapshot and the string-body limitation.

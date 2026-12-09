@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { isNativeError } from 'node:util/types';
+import vm from 'node:vm';
 import AxiosError from '../../../lib/core/AxiosError.js';
 import AxiosHeaders from '../../../lib/core/AxiosHeaders.js';
-import http from 'node:http';
 import axios from '../../../index.js';
+import { startHTTPServer, stopHTTPServer } from '../../setup/server.js';
 
 describe('core::AxiosError', () => {
   it('creates an error with message, config, code, request, response, stack and isAxiosError', () => {
@@ -671,6 +672,70 @@ describe('core::AxiosError', () => {
       expect(data.list).toEqual([null]);
     });
 
+    it('omits axios errors from another realm embedded in response.data', () => {
+      const foreign = vm.runInNewContext(`
+        const error = new Error('foreign');
+        error.isAxiosError = true;
+        error.config = { headers: { Authorization: 'Bearer realm-secret' } };
+        error.toJSON = function () {
+          return { config: this.config };
+        };
+        error;
+      `);
+      expect(foreign instanceof Error).toBe(false);
+
+      const data = snapshotOf({ ok: true, foreign, list: [foreign] }).data;
+      expect(Object.keys(data)).toEqual(['ok', 'list']);
+      expect(data.list).toEqual([null]);
+      expect(JSON.stringify(data)).not.toContain('realm-secret');
+
+      const lookalike = vm.runInNewContext(`({ isAxiosError: true, message: 'from the server' })`);
+      expect(snapshotOf({ lookalike }).data).toEqual({
+        lookalike: { isAxiosError: true, message: 'from the server' },
+      });
+    });
+
+    it('walks array indices without calling an overridden forEach', () => {
+      const silent = [1, 2, 3];
+      silent.forEach = () => {};
+      const throwing = [4, , 6];
+      throwing.forEach = () => {
+        throw new Error('forEach failed');
+      };
+
+      const data = snapshotOf({ silent, throwing }).data;
+      expect(data.silent).toEqual([1, 2, 3]);
+      expect(data.throwing).toHaveLength(3);
+      expect(1 in data.throwing).toBe(false);
+      expect(JSON.stringify(data)).toBe('{"silent":[1,2,3],"throwing":[4,null,6]}');
+    });
+
+    it('does not call a polluted Array.prototype.toJSON on response or snapshot arrays', () => {
+      let calls = 0;
+      Array.prototype.toJSON = function () {
+        calls++;
+        return 'polluted';
+      };
+
+      try {
+        const response = snapshotOf(
+          { list: [1, { token: 'secret' }], set: new Set([2]) },
+          {
+            redact: ['token'],
+          }
+        );
+        expect(calls).toBe(0);
+        expect(Array.isArray(response.data.list)).toBe(true);
+        expect(Object.keys(response.data.list)).toEqual(['0', '1']);
+        expect(JSON.stringify(response.data)).toBe(
+          '{"list":[1,{"token":"[REDACTED ****]"}],"set":[2]}'
+        );
+        expect(calls).toBe(0);
+      } finally {
+        delete Array.prototype.toJSON;
+      }
+    });
+
     it('turns dropped array elements into null like JSON.stringify', () => {
       const cyclic = [];
       const fn = () => {};
@@ -782,23 +847,8 @@ describe('core::AxiosError', () => {
   });
 
   describe('serializeErrorResponse with a real request', () => {
-    // A plain server on an ephemeral port: this test needs no TLS, so it skips
-    // the certificate generation that tests/setup/server.js does on import.
-    const listen = (handler) =>
-      new Promise((resolve, reject) => {
-        const server = http.createServer(handler);
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', () => resolve(server));
-      });
-
-    const close = (server) =>
-      new Promise((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      });
-
     it('serializes an http error response inherited from instance defaults', async () => {
-      const server = await listen((req, res) => {
+      const server = await startHTTPServer((req, res) => {
         res.writeHead(401, {
           'Content-Type': 'application/json',
           'Set-Cookie': 'sid=session-secret; HttpOnly',
@@ -810,7 +860,7 @@ describe('core::AxiosError', () => {
 
       try {
         const instance = axios.create({
-          baseURL: `http://127.0.0.1:${server.address().port}`,
+          baseURL: `http://localhost:${server.address().port}`,
           serializeErrorResponse: true,
           redact: ['token', 'set-cookie', 'Authorization'],
           headers: { Authorization: 'Bearer request-secret' },
@@ -844,7 +894,7 @@ describe('core::AxiosError', () => {
       } finally {
         const body = streamError && streamError.response && streamError.response.data;
         body && typeof body.destroy === 'function' && body.destroy();
-        await close(server);
+        await stopHTTPServer(server);
       }
     });
 
@@ -1138,8 +1188,7 @@ describe('core::AxiosError', () => {
       const axiosError = AxiosError.from(makeCircularCause(), 'ERR_NETWORK', { url: '/x' });
 
       // pino/winston-style: enumerate own enumerable props and serialize.
-      const loggerWalk = () =>
-        JSON.stringify(Object.fromEntries(Object.entries(axiosError)));
+      const loggerWalk = () => JSON.stringify(Object.fromEntries(Object.entries(axiosError)));
 
       expect(loggerWalk).not.toThrow();
       expect(() => JSON.stringify(axiosError)).not.toThrow();
@@ -1217,7 +1266,9 @@ describe('core::AxiosError', () => {
     const error = new AxiosError('Test error message', 'ERR_TEST', { foo: 'bar' });
 
     expect(Object.keys(error)).toContain('message');
-    expect(Object.entries(error).find(([key]) => key === 'message')?.[1]).toBe('Test error message');
+    expect(Object.entries(error).find(([key]) => key === 'message')?.[1]).toBe(
+      'Test error message'
+    );
     expect({ ...error }.message).toBe('Test error message');
     expect(Object.getOwnPropertyDescriptor(error, 'message')?.enumerable).toBe(true);
   });

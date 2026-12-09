@@ -72,6 +72,189 @@ describe('Axios', () => {
     assert.deepStrictEqual(client.defaults, {});
   });
 
+  describe('axios(url, config) shorthand', () => {
+    const adapter = async (config) => ({
+      data: config.url,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config,
+      request: {},
+    });
+
+    it('should not write the url into the caller config object', async () => {
+      const config = { adapter, headers: { 'X-Test': '1' } };
+
+      const response = await axios('/first', config);
+
+      assert.strictEqual(response.data, '/first');
+      assert.deepStrictEqual(Object.keys(config), ['adapter', 'headers']);
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(config, 'url'), false);
+    });
+
+    it('should not write the url into the config passed to request() or an instance', async () => {
+      const instance = axios.create();
+      const requestConfig = { adapter };
+      const instanceConfig = { adapter };
+
+      assert.strictEqual((await axios.request('/request', requestConfig)).data, '/request');
+      assert.strictEqual((await instance('/instance', instanceConfig)).data, '/instance');
+
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(requestConfig, 'url'), false);
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(instanceConfig, 'url'), false);
+    });
+
+    it('should accept a frozen config object', async () => {
+      const config = Object.freeze({ adapter });
+
+      const response = await axios('/frozen', config);
+
+      assert.strictEqual(response.data, '/frozen');
+    });
+
+    it('should keep the url argument ahead of a url in the config', async () => {
+      const config = { adapter, url: '/from-config' };
+
+      const response = await axios('/from-argument', config);
+
+      assert.strictEqual(response.data, '/from-argument');
+      assert.strictEqual(config.url, '/from-config');
+    });
+
+    it('should not read a url getter on the config, since the url argument replaces it', async () => {
+      let reads = 0;
+      const config = {
+        adapter,
+        get url() {
+          reads++;
+          throw new Error('url getter should not run');
+        },
+      };
+
+      const response = await axios('/from-argument', config);
+
+      assert.strictEqual(response.data, '/from-argument');
+      assert.strictEqual(reads, 0);
+    });
+
+    it('should not ask a Proxy config for its url', async () => {
+      const keysRead = [];
+      const config = new Proxy(
+        { adapter, url: '/from-config' },
+        {
+          get(target, key, receiver) {
+            keysRead.push(key);
+            return Reflect.get(target, key, receiver);
+          },
+        }
+      );
+
+      const response = await axios('/from-argument', config);
+
+      assert.strictEqual(response.data, '/from-argument');
+      assert.strictEqual(keysRead.includes('url'), false);
+      assert.strictEqual(keysRead.includes('adapter'), true);
+    });
+
+    it('should keep own non-enumerable options of the caller config', async () => {
+      const seen = [];
+      const config = Object.defineProperty(
+        {
+          adapter: async (c) => {
+            seen.push(c.timeout);
+            return adapter(c);
+          },
+        },
+        'timeout',
+        { value: 1234 }
+      );
+
+      await axios('/non-enumerable', config);
+
+      assert.deepStrictEqual(seen, [1234]);
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(config, 'url'), false);
+    });
+
+    it('should read own getters on the caller config, not on a copy', async () => {
+      const timeouts = new WeakMap();
+      const seen = [];
+      const config = {
+        adapter: async (c) => {
+          seen.push(c.timeout);
+          return adapter(c);
+        },
+        get timeout() {
+          return timeouts.get(this);
+        },
+      };
+      timeouts.set(config, 4321);
+
+      await axios('/getter', config);
+
+      assert.deepStrictEqual(seen, [4321]);
+    });
+
+    it('should keep own options of a function used as the config', async () => {
+      const config = function config() {};
+      config.adapter = adapter;
+
+      const response = await axios('/function-config', config);
+
+      assert.strictEqual(response.data, '/function-config');
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(config, 'url'), false);
+    });
+
+    it('should keep method and data from the config', async () => {
+      const seen = [];
+      const config = {
+        adapter: async (c) => {
+          seen.push([c.method, c.data]);
+          return adapter(c);
+        },
+        method: 'post',
+        data: 'payload',
+      };
+
+      await axios('/method-and-data', config);
+
+      assert.deepStrictEqual(seen, [['post', 'payload']]);
+    });
+
+    // Reactive stores such as Vue's reactive() return a Proxy whose get trap
+    // unwraps stored refs, so options must be read through the trap.
+    it('should read a Proxy config through its get trap', async () => {
+      const seen = [];
+      const ref = (value) => ({ isRef: true, value });
+      const config = new Proxy(
+        {
+          adapter: async (c) => {
+            seen.push([c.timeout, c.method]);
+            return adapter(c);
+          },
+          timeout: ref(1234),
+          method: ref('put'),
+        },
+        {
+          get(target, key, receiver) {
+            const value = Reflect.get(target, key, receiver);
+            return value && value.isRef === true ? value.value : value;
+          },
+        }
+      );
+
+      const response = await axios('/proxy', config);
+
+      assert.strictEqual(response.data, '/proxy');
+      assert.deepStrictEqual(seen, [[1234, 'put']]);
+    });
+
+    it('should still work without a config argument', async () => {
+      const instance = axios.create({ adapter });
+
+      assert.strictEqual((await instance('/no-config')).data, '/no-config');
+    });
+  });
+
   it('should define default headers for every supported method', () => {
     assert.deepStrictEqual(methodList, expectedMethodList);
     assert.strictEqual(Object.isFrozen(methodList), true);

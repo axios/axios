@@ -1226,6 +1226,42 @@ describe('core::AxiosError', () => {
       expect(reads).toEqual(['sockets', 'freeSockets', 'requests']);
     });
 
+    it('stops at a prototype chain that loops back on itself', () => {
+      // an extensible Proxy may return itself from getPrototypeOf, so a walk
+      // that does not track visited objects never ends
+      class Looping {
+        constructor(fields) {
+          Object.assign(this, fields);
+        }
+      }
+      const looping = (fields) => {
+        const proxy = new Proxy(new Looping(fields), {
+          getPrototypeOf() {
+            return proxy;
+          },
+        });
+        return proxy;
+      };
+      const pool = () => ({ sockets: {}, freeSockets: {}, requests: {} });
+      const config = {
+        httpAgent: looping({ keepAlive: true }),
+        agent: looping({ ...pool(), addRequest() {} }),
+      };
+
+      for (const extra of [{}, { redact: ['password'] }]) {
+        const json = new AxiosError('Boom', 'ECODE', { ...config, ...extra }).toJSON();
+
+        expect(json.config.httpAgent).toBe('[Looping]');
+        expect(json.config.agent).toBe('[Looping]');
+      }
+
+      // no addRequest() anywhere on the chain, so it is walked as before
+      // (only the default path: the redact walk's instanceof check already
+      // throws a RangeError on such a value, unchanged by the agent labels)
+      const shaped = new AxiosError('Boom', 'ECODE', { shaped: looping(pool()) }).toJSON();
+      expect(shaped.config.shaped).toEqual(pool());
+    });
+
     it('labels the agent of a response stream sent as request data', async () => {
       const agent = new http.Agent({ keepAlive: true });
       const server = await startHTTPServer((req, res) => {

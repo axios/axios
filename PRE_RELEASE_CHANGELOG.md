@@ -12,6 +12,8 @@
 
 ## Documentation
 
+- **README HTTP/2 example:** Consolidated the HTTP/2 guidance and showed how to opt in with the Node HTTP adapter. Documentation only; no API or behavior changes.
+
 - **v1.21.1 and v1.22.0 release notes and docs:** Added the published v1.22.0 and v1.21.1 release notes to `CHANGELOG.md`, along with the v1.20.0 and v1.18.1 notes that were missing from it. Cleared the entries those releases shipped from `PRE_RELEASE_CHANGELOG.md`, leaving only changes merged after v1.22.0. Applied every pending `PRE_RELEASE_DOCS.md` entry and emptied its Unreleased section. In the English, Spanish, French, and Chinese docs site: `getUri` now documents the nullish url check and that request interceptors do not run, `getAdapter` shows its full signature and the optional `config` argument, `response.duration` is described as measured with `performance.now()`, `allowedSocketPaths` explains path normalization, the fetch adapter page covers the capability probe's `cancel()` call, the `AxiosHeaders` shortcut list adds the `Accept-Encoding` and `Authorization` shortcuts and a `getSetCookie()` section, the security page no longer lists `proxy-from-env`, and the upgrade guide has a v1.22.0 section. The README gets the same `getUri`, `allowedSocketPaths`, and shortcut updates, plus the README-only updates left over from v1.20.0 and v1.21.0: response duration, XHR `cookieStore` reads for the XSRF cookie, `transitional.encodeBasicAuthUsername`, `https.globalAgent` TLS options for CONNECT-tunneled origins, method-named header defaults, opaque interceptor IDs, RFC 9110 `HttpStatusCode` names, incremental reads from download progress events, and wrapped error stacks. Documentation only; no runtime, public API, or type changes.
 
 ## Maintenance

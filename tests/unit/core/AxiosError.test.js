@@ -706,7 +706,7 @@ describe('core::AxiosError', () => {
       const data = snapshotOf({ silent, throwing }).data;
       expect(data.silent).toEqual([1, 2, 3]);
       expect(data.throwing).toHaveLength(3);
-      expect(1 in data.throwing).toBe(false);
+      expect(data.throwing[1]).toBe(null);
       expect(JSON.stringify(data)).toBe('{"silent":[1,2,3],"throwing":[4,null,6]}');
     });
 
@@ -750,13 +750,65 @@ describe('core::AxiosError', () => {
       expect(snapshotOf(new Set([1, fn, 2])).data).toEqual([1, null, 2]);
     });
 
-    it('keeps array holes as holes and serializes them as null', () => {
+    it('turns array holes into null like JSON.stringify', () => {
       const data = [1, , 3];
       const snapshot = snapshotOf(data).data;
 
       expect(snapshot).toHaveLength(3);
-      expect(1 in snapshot).toBe(false);
+      expect(Object.prototype.hasOwnProperty.call(snapshot, 1)).toBe(true);
+      expect(snapshot[1]).toBe(null);
       expect(JSON.stringify(snapshot)).toBe('[1,null,3]');
+    });
+
+    it('ignores values and setters a polluted Array.prototype adds at an index', () => {
+      Object.defineProperty(Array.prototype, 1, {
+        configurable: true,
+        get() {
+          return 'polluted';
+        },
+        set() {},
+      });
+
+      try {
+        const child = {};
+        child.grandchild = { back: child };
+
+        const data = snapshotOf({ holes: [1, , 3], set: new Set(['a', 'b']), child }).data;
+        expect(JSON.stringify(data)).toBe(
+          '{"holes":[1,null,3],"set":["a","b"],"child":{"grandchild":{}}}'
+        );
+      } finally {
+        delete Array.prototype[1];
+      }
+    });
+
+    it('redacts array and Set entries whose index is listed in redact', () => {
+      const data = snapshotOf(
+        { list: ['secret', 'public'], set: new Set(['secret', 'public']), obj: { 0: 'secret' } },
+        { redact: ['0'] }
+      ).data;
+
+      expect(data).toEqual({
+        list: ['[REDACTED ****]', 'public'],
+        set: ['[REDACTED ****]', 'public'],
+        obj: { 0: '[REDACTED ****]' },
+      });
+    });
+
+    it('leaves out a response that cannot be read instead of throwing', () => {
+      const error = new AxiosError('Boom!', 'ERR_BAD_RESPONSE', { serializeErrorResponse: true });
+      Object.defineProperty(error, 'response', {
+        get() {
+          throw new Error('response getter failed');
+        },
+      });
+
+      let json;
+      expect(() => {
+        json = error.toJSON();
+      }).not.toThrow();
+      expect(json.message).toBe('Boom!');
+      expect(Object.prototype.hasOwnProperty.call(json, 'response')).toBe(false);
     });
 
     it('drops symbol values and symbol keys', () => {

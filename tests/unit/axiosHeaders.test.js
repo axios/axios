@@ -114,6 +114,18 @@ describe('AxiosHeaders', () => {
       assert.strictEqual(headers.getContentType(), 'application/json');
     });
 
+    it('should preserve existing values when a bulk rewrite is not boolean', () => {
+      const headers = new AxiosHeaders({ 'X-First': 'old', 'X-Second': 'old' });
+      const matcher = /old/g;
+
+      headers.set({ 'X-First': 'new', 'X-Second': 'new', 'X-Third': 'new' }, matcher);
+
+      assert.strictEqual(headers.get('X-First'), 'old');
+      assert.strictEqual(headers.get('X-Second'), 'old');
+      assert.strictEqual(headers.get('X-Third'), 'new');
+      assert.strictEqual(matcher.lastIndex, 0);
+    });
+
     it('should only run rewrite matchers for existing string values', () => {
       const headers = new AxiosHeaders({
         'X-Unset': undefined,

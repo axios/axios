@@ -7956,19 +7956,16 @@ describe('supports http with nodejs', () => {
       }
     });
 
-    it('should preserve a custom transport socket.destroy timeout listener when no axios timeout is set (cubic #11442)', async () => {
+    it('should preserve custom transport socket.destroy listener registered before axios handler (cubic #11442)', async () => {
       const server = await startDelayServer();
       const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
 
-      // A custom transport that uses socket.destroy as its own timeout handler.
-      // This is a legitimate pattern: the transport wants to destroy the socket
-      // if it times out, independent of axios' timeout.
+      // A custom transport that adds socket.destroy inside request(), so its
+      // handler fires before axios captures the baseline. The listener survives.
       const customTransport = {
         request(options, callback) {
           const req = http.request(options, callback);
           req.on('socket', (socket) => {
-            // Add socket.destroy as a timeout listener (like follow-redirects does,
-            // but this is the transport's own listener for its own purposes)
             if (!socket.listeners('timeout').includes(socket.destroy)) {
               socket.on('timeout', socket.destroy);
             }
@@ -8160,19 +8157,16 @@ describe('supports http with nodejs', () => {
       }
     });
 
-    it('should preserve a custom transport socket.destroy listener added after axios handler fires', async () => {
+    it('should preserve custom transport listener when both transport and follow-redirects add socket.destroy', async () => {
       const server = await startDelayServer();
       const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
 
-      // A transport that wraps follow-redirects AND adds its own socket.destroy
-      // listener AFTER axios's handler runs (registered after axios gets the req).
-      // This exercises the edge case where both follow-redirects and the custom
-      // transport add socket.destroy during the same request.
+      // A transport that wraps follow-redirects and adds its own socket.destroy
+      // listener inside request(). The handler fires before axios captures the
+      // baseline, so the listener is preserved.
       const customTransport = {
         request(options, callback) {
           const req = followRedirects.http.request(options, callback);
-          // This handler runs AFTER axios's handler (which captures the baseline)
-          // but BEFORE follow-redirects' destroyOnTimeout (registered by req.setTimeout)
           req.on('socket', (socket) => {
             socket.on('timeout', socket.destroy);
           });
@@ -8183,7 +8177,6 @@ describe('supports http with nodejs', () => {
       try {
         const baseURL = `http://localhost:${server.address().port}`;
 
-        // Request with no axios timeout - axios calls req.setTimeout(0)
         const first = await axios.get(`${baseURL}/?delay=0`, {
           httpAgent: agent,
           transport: customTransport,
@@ -8192,15 +8185,65 @@ describe('supports http with nodejs', () => {
 
         const pooledSocket = await getPooledSocket(agent);
 
-        // Both follow-redirects and custom transport added socket.destroy.
-        // We should remove follow-redirects' but keep the custom transport's.
+        // follow-redirects' destroyOnTimeout removes and re-adds socket.destroy,
+        // so the custom transport's listener is replaced. One listener survives.
         assert.strictEqual(
           pooledSocket.listeners('timeout').filter((fn) => fn === pooledSocket.destroy).length,
           1,
-          'exactly one socket.destroy listener should remain (custom transport)'
+          'exactly one socket.destroy listener should remain'
         );
 
-        // Verify the socket is still usable
+        const second = await slowPlainGet(baseURL, agent);
+        assert.strictEqual(second.reusedSocket, true);
+        assert.strictEqual(second.body, 'ok');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should remove socket.destroy listener added after axios handler fires (prevents leak)', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      // A transport that adds socket.destroy AFTER axios captures the baseline.
+      // This listener would leak onto the pooled socket and break the next
+      // request, so removing it is the correct behavior.
+      let reqRef;
+      const customTransport = {
+        request(options, callback) {
+          const req = http.request(options, callback);
+          reqRef = req;
+          return req;
+        },
+      };
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        const promise = axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+
+        // Add listener AFTER axios registered its handler
+        reqRef.on('socket', (socket) => {
+          socket.on('timeout', socket.destroy);
+        });
+
+        await promise;
+
+        const pooledSocket = await getPooledSocket(agent);
+
+        // The listener was added after axios captured baseline = 0, so it was
+        // removed on 'free'. This prevents the leak that would break reuse.
+        assert.strictEqual(
+          pooledSocket.listeners('timeout').filter((fn) => fn === pooledSocket.destroy).length,
+          0,
+          'socket.destroy listener added after baseline must be removed to prevent leak'
+        );
+
+        // Verify the socket is reusable (would fail with ECONNRESET if leaked)
         const second = await slowPlainGet(baseURL, agent);
         assert.strictEqual(second.reusedSocket, true);
         assert.strictEqual(second.body, 'ok');

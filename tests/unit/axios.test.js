@@ -121,6 +121,41 @@ describe('Axios', () => {
       assert.strictEqual(config.url, '/from-config');
     });
 
+    it('should not read a url getter on the config, since the url argument replaces it', async () => {
+      let reads = 0;
+      const config = {
+        adapter,
+        get url() {
+          reads++;
+          throw new Error('url getter should not run');
+        },
+      };
+
+      const response = await axios('/from-argument', config);
+
+      assert.strictEqual(response.data, '/from-argument');
+      assert.strictEqual(reads, 0);
+    });
+
+    it('should not ask a Proxy config for its url', async () => {
+      const keysRead = [];
+      const config = new Proxy(
+        { adapter, url: '/from-config' },
+        {
+          get(target, key, receiver) {
+            keysRead.push(key);
+            return Reflect.get(target, key, receiver);
+          },
+        }
+      );
+
+      const response = await axios('/from-argument', config);
+
+      assert.strictEqual(response.data, '/from-argument');
+      assert.strictEqual(keysRead.includes('url'), false);
+      assert.strictEqual(keysRead.includes('adapter'), true);
+    });
+
     it('should keep own non-enumerable options of the caller config', async () => {
       const seen = [];
       const config = Object.defineProperty(

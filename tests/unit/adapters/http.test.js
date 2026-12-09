@@ -8159,6 +8159,56 @@ describe('supports http with nodejs', () => {
         await stopHTTPServer(server);
       }
     });
+
+    it('should preserve a custom transport socket.destroy listener added after axios handler fires', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      // A transport that wraps follow-redirects AND adds its own socket.destroy
+      // listener AFTER axios's handler runs (registered after axios gets the req).
+      // This exercises the edge case where both follow-redirects and the custom
+      // transport add socket.destroy during the same request.
+      const customTransport = {
+        request(options, callback) {
+          const req = followRedirects.http.request(options, callback);
+          // This handler runs AFTER axios's handler (which captures the baseline)
+          // but BEFORE follow-redirects' destroyOnTimeout (registered by req.setTimeout)
+          req.on('socket', (socket) => {
+            socket.on('timeout', socket.destroy);
+          });
+          return req;
+        },
+      };
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // Request with no axios timeout - axios calls req.setTimeout(0)
+        const first = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+
+        // Both follow-redirects and custom transport added socket.destroy.
+        // We should remove follow-redirects' but keep the custom transport's.
+        assert.strictEqual(
+          pooledSocket.listeners('timeout').filter((fn) => fn === pooledSocket.destroy).length,
+          1,
+          'exactly one socket.destroy listener should remain (custom transport)'
+        );
+
+        // Verify the socket is still usable
+        const second = await slowPlainGet(baseURL, agent);
+        assert.strictEqual(second.reusedSocket, true);
+        assert.strictEqual(second.body, 'ok');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
   });
 
   describe('redirect listener accumulation', () => {

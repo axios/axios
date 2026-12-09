@@ -65,7 +65,7 @@ Invalid URL "https:example.com": missing "//" after protocol
 
 此行为可防止格式错误的 URL 绕过 `baseURL` 或 URL 允许列表。报告的 URL 会先规范化控制字符，并隐藏凭据、查询参数值和片段内容；协议、主机、路径和查询参数名称会保留，以便识别请求。消息级脱敏始终生效，因为 `AxiosError.message` 一定会包含在 `toJSON()` 中；请求配置的 `redact` 选项无法清理已创建的消息。
 
-使用 `validateStatus` 配置选项，可以覆盖默认条件（`status >= 200 && status < 300`），自定义应当抛出错误的 HTTP 状态码。
+使用 `validateStatus` 配置选项，可以覆盖默认条件（`status >= 200 && status < 300`）。函数返回 `true` 时，响应 Promise 会兑现；返回 `false` 时，Promise 会被拒绝。
 
 ```js
 axios.get("/user/12345", {
@@ -74,6 +74,8 @@ axios.get("/user/12345", {
   },
 });
 ```
+
+在此示例中，`404` 响应会使 Promise 兑现，`500` 响应会使 Promise 被拒绝。
 
 使用 `toJSON` 方法，可以获取包含更多错误信息的对象。
 

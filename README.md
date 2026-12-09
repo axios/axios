@@ -1588,7 +1588,7 @@ Axios rejects an `http:` or `https:` request `url` or `baseURL` that omits `//` 
 
 The error identifies the malformed URL, for example `Invalid URL "https:example.com": missing "//" after protocol`. To keep logs useful without leaking secrets, Axios reports the control-character-normalized URL with credentials, query parameter values, and fragment contents redacted; the scheme, host, path, and query parameter names remain visible.
 
-Use `validateStatus` to override the default condition (`status >= 200 && status < 300`). Return `true` to resolve the response promise, or `false` to reject it.
+Use `validateStatus` to override the default condition (`status >= 200 && status < 300`). For responses with an HTTP status code, return `true` to resolve the response promise, or `false` to reject it.
 
 ```js
 axios.get('/user/12345', {

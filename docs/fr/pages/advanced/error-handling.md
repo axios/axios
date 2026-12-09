@@ -67,7 +67,7 @@ Invalid URL "https:example.com": missing "//" after protocol
 
 Ce comportement empêche les URL mal formées de contourner `baseURL` ou les listes d'URL autorisées. L'URL affichée est normalisée pour les caractères de contrôle et masque les identifiants, les valeurs des paramètres de requête et le contenu du fragment. Elle conserve le schéma, l'hôte, le chemin et les noms des paramètres afin que la requête reste identifiable. Ce masquage du message est systématique car `AxiosError.message` est toujours inclus par `toJSON()` ; l'option `redact` de la configuration ne peut pas nettoyer un message déjà créé.
 
-Utilisez l'option de configuration `validateStatus` pour remplacer la condition par défaut (`status >= 200 && status < 300`). La fonction doit renvoyer `true` pour que la promesse de la réponse soit résolue, ou `false` pour qu'elle soit rejetée.
+Utilisez l'option de configuration `validateStatus` pour remplacer la condition par défaut (`status >= 200 && status < 300`). Pour une réponse ayant un code d'état HTTP, la fonction doit renvoyer `true` pour que la promesse de la réponse soit résolue, ou `false` pour qu'elle soit rejetée.
 
 ```js
 axios.get("/user/12345", {

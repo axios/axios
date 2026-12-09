@@ -67,7 +67,7 @@ Invalid URL "https:example.com": missing "//" after protocol
 
 This behavior prevents malformed URLs from bypassing `baseURL` or URL allowlists. The reported URL is control-character-normalized and redacts credentials, query parameter values, and fragment contents. It retains the scheme, host, path, and query parameter names so the request remains identifiable. Message-level redaction is unconditional because `AxiosError.message` is always included by `toJSON()`; the request config's `redact` option cannot clean an already-created message.
 
-Use the `validateStatus` config option to override the default condition (`status >= 200 && status < 300`). Return `true` to resolve the response promise, or `false` to reject it.
+Use the `validateStatus` config option to override the default condition (`status >= 200 && status < 300`). For responses with an HTTP status code, return `true` to resolve the response promise, or `false` to reject it.
 
 ```js
 axios.get("/user/12345", {

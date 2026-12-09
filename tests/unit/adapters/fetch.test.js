@@ -1512,6 +1512,164 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         await stopHTTPServer(server);
       }
     });
+
+    // Echoes the received Content-Type and the `foo` field parsed with that header,
+    // so a header whose boundary does not match the body fails the assertion.
+    const startFormDataEchoServer = () =>
+      startHTTPServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const contentType = req.headers['content-type'] || '';
+        const foo = await new Response(Buffer.concat(chunks), {
+          headers: { 'Content-Type': contentType },
+        })
+          .formData()
+          .then(
+            (form) => form.get('foo'),
+            (err) => err.message
+          );
+        res.end(JSON.stringify({ contentType, foo }));
+      });
+
+    it('should send native FormData as multipart/form-data when no Content-Type is set', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        for (const method of ['post', 'put', 'patch']) {
+          const form = new FormData();
+          form.append('foo', 'bar');
+
+          const { data } = await fetchAxios[method](
+            `http://localhost:${server.address().port}/form`,
+            form
+          );
+
+          assert.match(data.contentType, /^multipart\/form-data; boundary=/i, method);
+          assert.strictEqual(data.foo, 'bar', method);
+        }
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should replace a Content-Type without a multipart boundary for native FormData', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        for (const contentType of [
+          'application/x-www-form-urlencoded',
+          'text/plain',
+          'multipart/form-data; name="boundary=quoted"',
+          'multipart/form-data; boundary=',
+          'multipart/form-data; boundary=""',
+          'text/plain; boundary=notmultipart',
+          'multipart/form-data-x; boundary=notmultipart',
+        ]) {
+          const form = new FormData();
+          form.append('foo', 'bar');
+
+          const { data } = await fetchAxios.post(
+            `http://localhost:${server.address().port}/form`,
+            form,
+            { headers: { 'Content-Type': contentType } }
+          );
+
+          assert.match(data.contentType, /^multipart\/form-data; boundary=/i, contentType);
+          assert.strictEqual(data.foo, 'bar', contentType);
+        }
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should reject a non-empty invalid multipart boundary for native FormData', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        const form = new FormData();
+        form.append('foo', 'bar');
+
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+            headers: { 'Content-Type': `multipart/form-data; boundary=${'a'.repeat(71)}` },
+          }),
+          { code: 'ERR_BAD_OPTION_VALUE', message: 'Invalid multipart boundary' }
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    describe('Blob and File bodies', () => {
+      const sendBlob = async (blob, config, method = 'put') => {
+        const server = await startHTTPServer(async (req, res) => {
+          let body = '';
+          for await (const chunk of req) body += chunk;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ type: req.headers['content-type'] ?? null, body }));
+        });
+
+        try {
+          const { data } = await fetchAxios.request({
+            url: `http://localhost:${server.address().port}/upload`,
+            method,
+            data: blob,
+            ...config,
+          });
+          return data;
+        } finally {
+          await stopHTTPServer(server);
+        }
+      };
+
+      it("should send a File's type as Content-Type with the File as the body", async () => {
+        const file = new File(['png-bytes'], 'a.png', { type: 'image/png' });
+
+        assert.deepStrictEqual(await sendBlob(file), { type: 'image/png', body: 'png-bytes' });
+      });
+
+      it("should send a Blob's type as Content-Type for a POST", async () => {
+        const blob = new Blob(['raw'], { type: 'image/png' });
+
+        assert.deepStrictEqual(await sendBlob(blob, undefined, 'post'), {
+          type: 'image/png',
+          body: 'raw',
+        });
+      });
+
+      it('should send application/octet-stream for a Blob without a type', async () => {
+        assert.strictEqual((await sendBlob(new Blob(['raw']))).type, 'application/octet-stream');
+      });
+
+      it('should keep an explicit Content-Type for a Blob', async () => {
+        const blob = new Blob(['raw'], { type: 'application/json' });
+
+        assert.strictEqual(
+          (await sendBlob(blob, { headers: { 'Content-Type': 'image/png' } })).type,
+          'image/png'
+        );
+      });
+
+      it('should not set Content-Type when the request sets it to false', async () => {
+        assert.strictEqual(
+          (await sendBlob(new Blob(['raw']), { headers: { 'Content-Type': false } })).type,
+          null
+        );
+      });
+
+      it("should send a Blob's type when transformRequest replaces the default", async () => {
+        const blob = new Blob(['raw'], { type: 'image/png' });
+
+        assert.strictEqual(
+          (await sendBlob(blob, { transformRequest: [(data) => data] }, 'post')).type,
+          'image/png'
+        );
+      });
+
+      it('should not add a Content-Type for a DELETE with a Blob without a type', async () => {
+        assert.strictEqual((await sendBlob(new Blob(['raw']), undefined, 'delete')).type, null);
+      });
+    });
   });
 
   describe('fetch adapter - User-Agent header', () => {
@@ -2096,9 +2254,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       });
 
       const results = await Promise.all(
-        ['/oversized', '/exact', '/empty'].map((path) =>
-          client.get(path).catch((error) => error)
-        )
+        ['/oversized', '/exact', '/empty'].map((path) => client.get(path).catch((error) => error))
       );
 
       assert.ok(results[0] instanceof AxiosError);

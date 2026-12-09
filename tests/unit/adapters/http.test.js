@@ -8117,6 +8117,48 @@ describe('supports http with nodejs', () => {
         await stopHTTPServer(server);
       }
     });
+
+    it('should clean up the destroy listener when a custom transport wraps follow-redirects (regression greptile #11442)', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      // A wrapper transport that delegates to follow-redirects. The identity
+      // check `transport === followRedirects.http` would miss this, but the
+      // listener-detection approach handles it.
+      const wrappedTransport = {
+        request(options, callback) {
+          return followRedirects.http.request(options, callback);
+        },
+      };
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // Request with no axios timeout - axios calls req.setTimeout(0) which
+        // triggers follow-redirects' setTimeout and adds socket.destroy
+        const first = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: wrappedTransport,
+        });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+
+        // The cleanup must have removed follow-redirects' socket.destroy listener
+        assert.ok(
+          !pooledSocket.listeners('timeout').includes(pooledSocket.destroy),
+          'wrapped follow-redirects socket.destroy listener must be removed'
+        );
+
+        // A plain http request reusing the socket should not fail with ECONNRESET
+        const second = await slowPlainGet(baseURL, agent);
+        assert.strictEqual(second.reusedSocket, true);
+        assert.strictEqual(second.body, 'ok');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
   });
 
   describe('redirect listener accumulation', () => {

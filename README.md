@@ -82,7 +82,7 @@
 - [🔥 Fetch adapter](#-fetch-adapter)
   - [🔥 Custom fetch](#-custom-fetch)
     - [🔥 Using with Tauri](#-using-with-tauri)
-    - [🔥 Using with SvelteKit](#-using-with-sveltekit-)
+    - [🔥 Using with SvelteKit](#-using-with-sveltekit)
 - [🔥 HTTP2](#-http2)
 - [Semver](#semver)
 - [Promises](#promises)

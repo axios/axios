@@ -4592,6 +4592,252 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should report a timeout while the response body is downloading', async () => {
+    const gzipped = zlib.gzipSync('x'.repeat(64 * 1024));
+    const server = await startHTTPServer((req, res) => {
+      if (req.url === '/redirect') {
+        res.writeHead(302, { Location: '/slow-body' });
+        res.end();
+        return;
+      }
+
+      if (req.url === '/slow-gzip') {
+        // Send half of a gzipped body, then stall.
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Encoding': 'gzip' });
+        res.write(gzipped.subarray(0, gzipped.length >> 1));
+      } else {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.write('chunk 1');
+      }
+
+      const timer = setTimeout(() => {
+        if (!res.destroyed) {
+          res.end(req.url === '/slow-gzip' ? gzipped.subarray(gzipped.length >> 1) : 'chunk 2');
+        }
+      }, 500);
+      res.once('close', () => clearTimeout(timer));
+    });
+
+    const baseURL = `http://localhost:${server.address().port}`;
+    const cases = [
+      { path: '/slow-body', config: {} },
+      { path: '/slow-body', config: { maxRedirects: 0 } },
+      { path: '/redirect', config: {} },
+      { path: '/slow-gzip', config: {} },
+      { path: '/slow-body', config: { onDownloadProgress: () => {} } },
+    ];
+
+    try {
+      for (const { path, config } of cases) {
+        await assert.rejects(
+          axios.get(path, {
+            baseURL,
+            timeout: 100,
+            timeoutErrorMessage: 'custom timeout',
+            ...config,
+          }),
+          (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+            assert.strictEqual(error.message, 'custom timeout');
+            assert.strictEqual(error.response, undefined);
+
+            return true;
+          },
+          `${path} ${JSON.stringify(config)}`
+        );
+      }
+
+      await assert.rejects(
+        axios.get('/slow-body', {
+          baseURL,
+          timeout: 100,
+          transitional: { clarifyTimeoutError: true },
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ETIMEDOUT);
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should report a timeout on a stalled streamed response body', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('chunk 1');
+
+      const timer = setTimeout(() => {
+        if (!res.destroyed) {
+          res.end('chunk 2');
+        }
+      }, 500);
+      res.once('close', () => clearTimeout(timer));
+    });
+
+    const url = `http://localhost:${server.address().port}/slow-stream`;
+
+    try {
+      const response = await axios.get(url, {
+        responseType: 'stream',
+        timeout: 100,
+        timeoutErrorMessage: 'custom timeout',
+      });
+
+      await assert.rejects(
+        new Promise((resolve, reject) => {
+          response.data.on('error', reject);
+          response.data.on('end', () => resolve('ended'));
+          response.data.resume();
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+          assert.strictEqual(error.message, 'custom timeout');
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not leave response timeout listeners on a reused keep-alive socket', async () => {
+    // A general guard against leaking the response timeout listener onto a
+    // pooled socket. On the Node.js versions this suite runs on, the response
+    // emits 'close' before the socket is reused, so this does not distinguish
+    // removing the listener on 'close' from removing it when the response
+    // finishes; it fails if the listener is not removed at all.
+    //
+    // A short server keep-alive hint makes newer Node.js agents drop pooled
+    // sockets right away, so give the socket long enough to be reused.
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end('ok');
+      },
+      { keepAlive: 10000 }
+    );
+
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const sockets = [];
+    const createConnection = agent.createConnection;
+    agent.createConnection = (...args) => {
+      const socket = createConnection.apply(agent, args);
+      sockets.push(socket);
+      return socket;
+    };
+    const url = `http://localhost:${server.address().port}/keep-alive`;
+    const warnings = [];
+    const onWarning = (warning) => warnings.push(warning);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    process.on('warning', onWarning);
+
+    try {
+      const first = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+      assert.strictEqual(first.data, 'ok');
+      await settle();
+
+      assert.strictEqual(sockets.length, 1);
+      const [socket] = sockets;
+      const baseline = socket.listenerCount('timeout');
+
+      for (let i = 0; i < 12; i++) {
+        const response = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+        assert.strictEqual(response.data, 'ok');
+      }
+      await settle();
+
+      assert.strictEqual(sockets.length, 1, 'the keep-alive socket should be reused');
+      assert.strictEqual(socket.listenerCount('timeout'), baseline);
+      assert.deepStrictEqual(
+        warnings.filter((warning) => warning.name === 'MaxListenersExceededWarning'),
+        []
+      );
+    } finally {
+      process.off('warning', onWarning);
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not time out a streamed response that is read after the body has arrived', async () => {
+    // The body arrives in full right away, but the consumer starts reading it
+    // only after the timeout. The idle keep-alive socket then times out, which
+    // must not destroy a response that has already been received.
+    const body = 'x'.repeat(1000);
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end(body);
+      },
+      { keepAlive: 10000 }
+    );
+    const agent = new http.Agent({ keepAlive: true });
+
+    try {
+      const response = await axios.get(`http://localhost:${server.address().port}/late-read`, {
+        httpAgent: agent,
+        responseType: 'stream',
+        timeout: 100,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      const data = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('stream did not end')), 2000);
+        let received = '';
+        response.data.on('data', (chunk) => {
+          received += chunk;
+        });
+        response.data.on('error', (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        response.data.on('end', () => {
+          clearTimeout(timer);
+          resolve(received);
+        });
+      });
+
+      assert.strictEqual(data, body);
+    } finally {
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not time out a throttled response after the body has arrived', async () => {
+    // maxRate delivers the body to axios more slowly than the server sends
+    // it, so the socket goes idle while the throttled stream is still being
+    // read. That idle time is not a stalled server.
+    const body = 'x'.repeat(64 * 1024);
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end(body);
+      },
+      { keepAlive: 10000 }
+    );
+    const agent = new http.Agent({ keepAlive: true });
+
+    try {
+      const response = await axios.get(`http://localhost:${server.address().port}/throttled`, {
+        httpAgent: agent,
+        timeout: 300,
+        maxRate: [Infinity, 64 * 1024],
+      });
+
+      assert.strictEqual(response.data, body);
+    } finally {
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should able to cancel multiple requests with CancelToken', async () => {
     const server = await startHTTPServer(
       (req, res) => {
@@ -5119,6 +5365,79 @@ describe('supports http with nodejs', () => {
       } finally {
         await stopHTTPServer(server);
       }
+    });
+
+    describe('Blob Content-Type', () => {
+      const sendBlob = async (blob, config, method = 'post') => {
+        const server = await startHTTPServer((req, res) =>
+          res.end(String(req.headers['content-type']))
+        );
+
+        try {
+          const { data } = await axios.request({
+            url: `http://localhost:${server.address().port}`,
+            method,
+            data: blob,
+            maxRedirects: 0,
+            ...config,
+          });
+          return data;
+        } finally {
+          await stopHTTPServer(server);
+        }
+      };
+
+      it("should send an empty Blob's type as Content-Type", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant([], { type: 'image/jpeg' })),
+          'image/jpeg'
+        );
+      });
+
+      it("should send an empty File's type as Content-Type", async () => {
+        assert.strictEqual(
+          await sendBlob(new File([], 'a.png', { type: 'image/png' })),
+          'image/png'
+        );
+      });
+
+      it('should send application/octet-stream for an empty Blob without a type', async () => {
+        assert.strictEqual(await sendBlob(new BlobSpecCompliant([])), 'application/octet-stream');
+      });
+
+      it("should send an empty Blob's type when transformRequest replaces the default", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant([], { type: 'image/jpeg' }), {
+            transformRequest: [(data) => data],
+          }),
+          'image/jpeg'
+        );
+      });
+
+      it('should not add a Content-Type for a GET with an empty Blob', async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant([]), undefined, 'get'),
+          'undefined'
+        );
+      });
+
+      it("should replace an explicit Content-Type with a non-empty Blob's type", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant(['raw'], { type: 'image/png' }), {
+            headers: { 'Content-Type': 'text/csv' },
+          }),
+          'image/png'
+        );
+      });
+
+      it("should keep 'Content-Type': false for a non-empty Blob", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant(['raw'], { type: 'image/png' }), {
+            headers: { 'Content-Type': false },
+          }),
+          'undefined'
+        );
+      });
     });
   });
 
@@ -7667,6 +7986,268 @@ describe('supports http with nodejs', () => {
         (err) => {
           assert.strictEqual(err.code, AxiosError.ERR_BAD_OPTION_VALUE);
           return true;
+        }
+      );
+    });
+
+    describe('connects to the normalized path that was allow-listed', () => {
+      const isWindows = process.platform === 'win32';
+
+      // Builds two real sockets, allowed/app.sock and other/app.sock, and a
+      // symlink allowed/link -> other/sub. allowed/link/../app.sock collapses
+      // lexically to allowed/app.sock, but the kernel follows the link first and
+      // reaches other/app.sock. Runs `run(tree)`, then restores the working
+      // directory, closes the servers and removes the directory whether or not
+      // `run` succeeded.
+      async function withSocketTree(run) {
+        const initialCwd = process.cwd();
+        const servers = [];
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axios-sock-'));
+        const tree = {
+          root,
+          allowedDir: path.join(root, 'allowed'),
+          allowedSocket: path.join(root, 'allowed', 'app.sock'),
+          otherSocket: path.join(root, 'other', 'app.sock'),
+        };
+
+        const listen = (socketPath, body) =>
+          new Promise((resolve, reject) => {
+            const server = http.createServer((req, res) => {
+              // Closing the connection makes an Agent open a new one for a
+              // queued request instead of reusing this one.
+              res.setHeader('Connection', 'close');
+              res.end(body);
+            });
+            servers.push(server);
+            server.once('error', reject);
+            server.listen(socketPath, resolve);
+          });
+
+        try {
+          fs.mkdirSync(tree.allowedDir);
+          fs.mkdirSync(path.join(root, 'other', 'sub'), { recursive: true });
+          fs.symlinkSync(path.join(root, 'other', 'sub'), path.join(tree.allowedDir, 'link'));
+
+          await Promise.all([
+            listen(tree.allowedSocket, 'allowed'),
+            listen(tree.otherSocket, 'other'),
+          ]);
+
+          return await run(tree);
+        } finally {
+          process.chdir(initialCwd);
+          await Promise.all(
+            servers.map((server) => new Promise((resolve) => server.close(() => resolve())))
+          );
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      }
+
+      it.skipIf(isWindows)('when the path goes through a symlinked directory', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // Built by hand: path.join would normalize the ".." away.
+            socketPath: tree.allowedDir + '/link/../app.sock',
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when a relative path goes through a symlinked directory', async () => {
+        const response = await withSocketTree((tree) => {
+          process.chdir(tree.root);
+
+          return axios({
+            socketPath: 'allowed/link/../app.sock',
+            allowedSocketPaths: ['allowed/app.sock'],
+            url: '/',
+            timeout: 5000,
+          });
+        });
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when the path contains a NUL byte', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // Some Node versions cut the path at the NUL, which would reach
+            // other/app.sock.
+            socketPath: tree.otherSocket + '\0/../../allowed/app.sock',
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when a relative path is longer than the absolute path', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // More ".." than the working directory is deep, so the path
+            // resolves to the allowed socket but is far longer than it. Some
+            // Node versions truncate a socket path that is too long and
+            // connect to a prefix of it.
+            socketPath: '../'.repeat(64) + tree.allowedSocket.slice(1),
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)(
+        'when the working directory changes before a queued request connects',
+        async () => {
+          const agent = new http.Agent({ maxSockets: 1 });
+
+          try {
+            const responses = await withSocketTree(async (tree) => {
+              process.chdir(tree.allowedDir);
+
+              const requests = [1, 2].map(() =>
+                axios({
+                  socketPath: 'app.sock',
+                  allowedSocketPaths: ['app.sock'],
+                  url: '/',
+                  httpAgent: agent,
+                  timeout: 5000,
+                })
+              );
+
+              // Both requests have passed the allowlist by now, but the second
+              // one is queued by the Agent and opens its own connection only
+              // after the server closes the first one.
+              await new Promise((resolve) => setImmediate(resolve));
+              process.chdir(path.join(tree.root, 'other'));
+
+              return Promise.all(requests);
+            });
+
+            assert.deepStrictEqual(
+              responses.map((response) => response.data),
+              ['allowed', 'allowed']
+            );
+          } finally {
+            agent.destroy();
+          }
+        }
+      );
+
+      it.skipIf(isWindows)(
+        'but connects to the path as given when no allowlist is set',
+        async () => {
+          const response = await withSocketTree((tree) =>
+            axios({
+              socketPath: tree.allowedDir + '/link/../app.sock',
+              url: '/',
+              timeout: 5000,
+            })
+          );
+
+          assert.strictEqual(response.data, 'other');
+        }
+      );
+
+      it.skipIf(isWindows)(
+        'and keeps a relative path relative when the absolute path is too long',
+        async () => {
+          const initialCwd = process.cwd();
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axios-sock-'));
+          // Deep enough that the absolute socket path is longer than the Unix
+          // socket path limit (108 bytes on Linux, 104 on macOS), while
+          // "app.sock" is not.
+          const deepDir = path.join(root, 'd'.repeat(120));
+          let server;
+
+          fs.mkdirSync(path.join(deepDir, 'sub'), { recursive: true });
+
+          try {
+            process.chdir(deepDir);
+
+            server = await new Promise((resolve, reject) => {
+              const created = http.createServer((req, res) => res.end('relative'));
+              created.once('error', reject);
+              created.listen('app.sock', () => resolve(created));
+            });
+
+            const response = await axios({
+              socketPath: 'sub/../app.sock',
+              allowedSocketPaths: ['app.sock'],
+              url: '/',
+              timeout: 5000,
+            });
+
+            assert.strictEqual(response.data, 'relative');
+          } finally {
+            process.chdir(initialCwd);
+            if (server) {
+              await new Promise((resolve) => server.close(() => resolve()));
+            }
+            fs.rmSync(root, { recursive: true, force: true });
+          }
+        }
+      );
+
+      it('compares Linux abstract socket names exactly', async () => {
+        // These used to be resolved like file paths, so they matched an
+        // allowlist entry but connected to a different abstract socket.
+        const cases = [
+          { socketPath: '\0x/../app.sock', allowedSocketPaths: [path.resolve('app.sock')] },
+          { socketPath: '\0name/', allowedSocketPaths: ['\0name'] },
+          { socketPath: '\0a/../\0name', allowedSocketPaths: ['\0name'] },
+        ];
+
+        for (const testCase of cases) {
+          await assert.rejects(
+            axios({
+              socketPath: testCase.socketPath,
+              allowedSocketPaths: testCase.allowedSocketPaths,
+              url: '/',
+              timeout: 5000,
+            }),
+            (err) => {
+              assert.strictEqual(
+                err.code,
+                AxiosError.ERR_BAD_OPTION_VALUE,
+                JSON.stringify(testCase.socketPath)
+              );
+              return true;
+            }
+          );
+        }
+      });
+
+      it.skipIf(process.platform !== 'linux')(
+        'connects to an allow-listed Linux abstract socket',
+        async () => {
+          // The "//" would be collapsed if the name were normalized like a file path.
+          const socketName = '\0axios-test-' + process.pid + '-' + Date.now() + '//x';
+          const server = await new Promise((resolve, reject) => {
+            const created = http.createServer((req, res) => res.end('abstract'));
+            created.once('error', reject);
+            created.listen(socketName, () => resolve(created));
+          });
+
+          try {
+            const response = await axios({
+              socketPath: socketName,
+              allowedSocketPaths: [socketName],
+              url: '/',
+            });
+
+            assert.strictEqual(response.data, 'abstract');
+          } finally {
+            await new Promise((resolve) => server.close(() => resolve()));
+          }
         }
       );
     });

@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> [**Get Security Updates for Axios v0 →**](https://www.herodevs.com/support/nes-for-axios?utm_source=axios-site&utm_medium=referral&utm_campaign=nes-for-axios_global&utm_content=landing-page_none_20260924_a)
+> [**Get Security Updates for Axios v0 & Early Access Provider →**](https://www.herodevs.com/support/nes-for-axios?utm_source=axios-site&utm_medium=referral&utm_campaign=nes-for-axios_global&utm_content=landing-page_none_20260924_a)
 
 <h3 align="center">💎 Platinum sponsors <br /></h3>
 <table align="center">
@@ -88,33 +88,6 @@
         </td>
         <td align="center" width="33.333333333333336%">
             <a
-                href="https://opensource.sap.com?utm_source&#x3D;axios&amp;utm_medium&#x3D;sponsorlist&amp;utm_campaign&#x3D;sponsorship"
-                style="padding: 10px; display: inline-block"
-                target="_blank"
-            >
-                <img
-                    width="90px"
-                    height="90px"
-                    src="https://avatars.githubusercontent.com/u/2531208?s=200&v=4"
-                    alt="SAP"
-                />
-            </a>
-            <p
-                align="center"
-                title="SAP SE, a global software company, is one of the largest vendors of ERP and other enterprise applications."
-            >
-                SAP SE, a global software company, is one of the largest vendors of ERP and other enterprise applications.
-            </p>
-            <p align="center">
-                <a
-                    href="https://opensource.sap.com?utm_source&#x3D;axios&amp;utm_medium&#x3D;readme_sponsorlist&amp;utm_campaign&#x3D;sponsorship"
-                    target="_blank"
-                    ><b>opensource.sap.com</b></a
-                >
-            </p>
-        </td>
-        <td align="center" width="33.333333333333336%">
-            <a
                 href="https://www.descope.com/?utm_source&#x3D;axios&amp;utm_medium&#x3D;referral&amp;utm_campaign&#x3D;axios-oss-sponsorship"
                 style="padding: 10px; display: inline-block"
                 target="_blank"
@@ -140,8 +113,6 @@
                    >
               </p>
         </td>
-    </tr>
-    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://rxdb.info/?utm_source=axios_docs_website&utm_medium=website&utm_campaign=axios_open_collective_sponsorship&utm_content=logo"
@@ -168,6 +139,8 @@
                 >
             </p>
         </td>
+    </tr>
+    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://poprey.com/?utm_source&#x3D;axios&amp;utm_medium&#x3D;sponsorlist&amp;utm_campaign&#x3D;sponsorship"
@@ -218,8 +191,6 @@
                 >
             </p>
         </td>
-    </tr>
-    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://www.jbo88b.com/vn/?utm_source=axios_docs_website&utm_medium=website&utm_campaign=axios_open_collective_sponsorship"
@@ -246,6 +217,8 @@
                 >
             </p>
         </td>
+    </tr>
+    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://www.jbo579.com/th/?utm_source=axios_docs_website&utm_medium=website&utm_campaign=axios_open_collective_sponsorship"
@@ -298,8 +271,6 @@
                 >
             </p>
         </td>
-    </tr>
-    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://www.herodevs.com/support/nes-for-axios?utm_source=axios-site&amp;utm_medium=referral&amp;utm_campaign=nes-for-axios_global&amp;utm_content=landing-page_none_20260924_a"
@@ -326,6 +297,8 @@
                 >
             </p>
         </td>
+    </tr>
+    <tr width="33.333333333333336%">
         <td align="center" width="33.333333333333336%">
             <a
                 href="https://opencollective.com/sweepico-promo-code"
@@ -513,6 +486,12 @@ Using Deno:
 
 ```bash
 $ deno add axios
+```
+
+Using vlt:
+
+```bash
+$ vlt install axios
 ```
 
 Once the package is installed, import it with `import` or `require`:
@@ -752,6 +731,8 @@ The following instance methods are available. Axios merges the specified config 
 
 ##### axios#getUri([config])
 
+Builds the request URL from `baseURL`, `url`, `params`, and `paramsSerializer` without sending the request. Request interceptors do not run, so values they set are not reflected. When `url` is `null` or `undefined` and no `baseURL` is set, axios first resolves the adapter (an unknown adapter name or one unavailable in the environment throws its own error), and a built-in adapter then makes `getUri` throw `AxiosError` with code `ERR_INVALID_URL`, just as the request would be rejected. A custom adapter or a Node.js `socketPath` is exempt from that check, but `getUri` then returns only what `url` and `params` produce, such as `null` or a query string. An empty-string `url` is still accepted, so `axios.getUri({ url: '', params: { q: 1 } })` returns `'?q=1'`.
+
 ## Request config
 
 ### Security notice: decompression-bomb protection is opt-in
@@ -793,9 +774,9 @@ These config options are available for requests. Only `url` is required. Request
   allowAbsoluteUrls: true,
 
   // `transformRequest` allows changes to the request data before it is sent to the server
-  // This is only applicable for request methods 'PUT', 'POST', 'PATCH' and 'DELETE'
+  // It runs for every request, whatever the request method
   // The last function in the array must return a string or an instance of Buffer, ArrayBuffer,
-  // FormData or Stream
+  // FormData, Stream, Blob or File
   // You may modify the headers object.
   transformRequest: [function (data, headers) {
     // Do whatever you want to transform the data
@@ -912,6 +893,8 @@ These config options are available for requests. Only `url` is required. Request
   // and strips it on cross-origin redirects.
   // Please note that only HTTP Basic auth is configurable through this parameter.
   // For Bearer tokens and such, use `Authorization` custom headers instead.
+  // For UTF-8 usernames in the XHR and fetch adapters, opt in with
+  // `transitional.encodeBasicAuthUsername: true` (see `transitional` below).
   auth: {
     username: 'janedoe',
     password: 's00pers3cret'
@@ -920,7 +903,7 @@ These config options are available for requests. Only `url` is required. Request
   // `responseType` indicates the type of data that the server will respond with
   // options are: 'arraybuffer', 'document', 'json', 'text', 'stream'
   //   browser only: 'blob'
-  responseType: 'json', // default
+  responseType: 'json', // not set by default; see `forcedJSONParsing` below
 
   // `responseEncoding` indicates encoding to use for decoding responses (Node.js only)
   // Note: Ignored for `responseType` of 'stream' or client-side requests
@@ -958,6 +941,12 @@ These config options are available for requests. Only `url` is required. Request
   //
   // Example:
   // axios.get('/user', { withCredentials: true, withXSRFToken: true });
+  //
+  // When the XHR adapter reads the XSRF cookie, it uses the asynchronous
+  // `window.cookieStore` API where the browser supports it and falls back to
+  // `document.cookie` otherwise or when that read fails. The cookie value is
+  // decoded the same way on both paths, the lookup counts toward `timeout`, and
+  // cancellation applies during it. The fetch adapter is unchanged.
 
   // `onUploadProgress` allows handling of progress events for uploads
   // browser & node.js
@@ -1037,8 +1026,18 @@ These config options are available for requests. Only `url` is required. Request
 
   // `allowedSocketPaths` restricts which `socketPath` values are accepted.
   // Accepts a string or array of strings. Entries and the incoming socketPath
-  // are compared after path.resolve(). A mismatch throws AxiosError with code
-  // `ERR_BAD_OPTION_VALUE`. When null/undefined, no restriction is applied.
+  // are compared after resolving `.` and `..` segments (symlinks are not
+  // followed), and the request connects to that normalized path, so
+  // `/run/link/../app.sock` connects to `/run/app.sock` even when `link` is a
+  // symlinked directory. A relative `socketPath` connects to its resolved
+  // absolute path. Only when that exceeds the 103-byte Unix socket path limit
+  // does it use the path relative to the working directory, if shorter; that
+  // path is resolved when the connection opens, so avoid changing the working
+  // directory while such requests are pending. Windows named
+  // pipes and Linux abstract socket names (leading `\0`) are compared and used
+  // exactly as given. A mismatch throws AxiosError with code
+  // `ERR_BAD_OPTION_VALUE`. When null/undefined, no restriction is applied and
+  // `socketPath` is used as given.
   allowedSocketPaths: null, // default
 
   // `transport` determines the transport method for the request.
@@ -1079,7 +1078,11 @@ These config options are available for requests. Only `url` is required. Request
   // so the proxy never sees the URL, headers, or body. Axios forwards
   // `httpsAgent` TLS options such as `ca`, `cert`, `key`, and
   // `rejectUnauthorized` to the generated tunneling agent, so they still apply
-  // to the origin TLS connection.
+  // to the origin TLS connection. Without an `httpsAgent`, the current
+  // `https.globalAgent` TLS options (such as a process-wide custom `ca`) apply
+  // to the tunneled origin instead, matching a request made without a proxy.
+  // An explicit `httpsAgent` takes precedence and is not merged with the
+  // global agent, so it must carry every CA it needs.
   // If you supply an `HttpsProxyAgent`, axios leaves tunneling to that agent.
   // If the proxy server uses HTTPS, then you must set the protocol to `https`.
   // A user-supplied `Host` header in `headers` is preserved when forwarding
@@ -1141,7 +1144,7 @@ These config options are available for requests. Only `url` is required. Request
     // try to parse the response string as JSON even if `responseType` is not 'json'
     forcedJSONParsing: true,
 
-    // throw ETIMEDOUT error instead of generic ECONNABORTED on request timeouts
+    // Set to true to use ETIMEDOUT for timeouts in the http and xhr adapters.
     clarifyTimeoutError: false,
 
     // keep explicit `validateStatus: undefined` resolving every response status
@@ -1156,6 +1159,13 @@ These config options are available for requests. Only `url` is required. Request
 
     // use the legacy interceptor request/response ordering
     legacyInterceptorReqResOrdering: true, // default
+
+    // Set to true to send `auth.username` as UTF-8 in the XHR and fetch adapters.
+    // By default XHR sends usernames as Latin-1 and fetch rejects usernames with
+    // characters above U+00FF. A request-level `false` overrides an instance
+    // opt-in. Remove any manual UTF-8 pre-encoding of usernames when opting in.
+    // Has no effect on the Node.js HTTP adapter.
+    encodeBasicAuthUsername: false, // default
   },
 
   env: {
@@ -1243,9 +1253,14 @@ The response to a request contains the following information.
   // `request` is the request that generated this response
   // It is the last ClientRequest instance in node.js (in redirects)
   // and an XMLHttpRequest instance in the browser
-  request: {}
+  request: {},
+
+  // `duration` is the elapsed adapter time in milliseconds (see below)
+  duration: 42
 }
 ```
+
+`response.duration` measures only adapter execution: timing starts after request interceptors and `transformRequest` have run, and stops before `transformResponse` and response interceptors. For buffered responses it includes receiving the body; for streamed responses (`responseType: 'stream'` in the HTTP and fetch adapters) it stops when the stream is available. The value is measured with the monotonic `performance.now()` and rounded to whole milliseconds, so system clock changes do not affect it; runtimes without `performance.now()` fall back to `Date.now()`. Axios sets `duration` on every adapter response, replacing any value a custom adapter set. Errors without a response, such as network errors, timeouts, and cancellations, have no duration.
 
 When using `then`, you receive the response like this:
 
@@ -1275,6 +1290,19 @@ axios.defaults.headers.common['Authorization'] = AUTH_TOKEN;
 
 axios.defaults.headers.post['Content-Type'] = 'application/x-www-form-urlencoded';
 ```
+
+`headers.common` applies to every request, and `headers.get`, `headers.post`, and the other lower-case method names apply only to requests with that method. These keys are treated as defaults buckets only when their value is a plain object, a null-prototype object, or an `AxiosHeaders` instance, so a literal header named after a method, such as `Link`, is sent as an ordinary header. If you build defaults with your own class, convert the instance first:
+
+```js
+const instance = axios.create({
+  headers: {
+    post: { ...customDefaults },
+    // or: post: new AxiosHeaders({ ...customDefaults }),
+  },
+});
+```
+
+Otherwise the class instance's string representation is sent as a literal header on every request, including requests with other methods.
 
 ### Custom instance defaults
 
@@ -1353,6 +1381,8 @@ const myInterceptor = instance.interceptors.request.use(function () {
 });
 instance.interceptors.request.eject(myInterceptor);
 ```
+
+The value returned by `use()` is an opaque interceptor ID. Pass it to `eject()` unchanged, and do not use it as an index into the `handlers` array. Prefer `eject()` and `clear()` over editing `handlers` directly. Ejecting an unknown ID, or the same ID twice, does nothing, and a stale ID never removes a different interceptor.
 
 You can also clear all interceptors for requests or responses.
 
@@ -1519,13 +1549,15 @@ These are the internal Axios error codes:
 | ERR_NOT_SUPPORT           | Feature or method not supported in the current axios environment.                                                                                                                                                                                                                                                                                                                              |
 | ERR_DEPRECATED            | Deprecated feature or method used in axios.                                                                                                                                                                                                                                                                                                                                                    |
 | ERR_INVALID_URL           | Invalid URL provided for axios request.                                                                                                                                                                                                                                                                                                                                                        |
-| ECONNABORTED              | Typically indicates that the request has been timed out (unless `transitional.clarifyTimeoutError` is set) or aborted by the browser or its plugin.                                                                                                                                                                                                                                            |
+| ECONNABORTED              | The `http` and `xhr` adapters use this code for timeouts by default. The `xhr` adapter can also use it when the browser aborts a request.                                                                                                                                                                                                                                                      |
 | ERR_CANCELED              | The user explicitly canceled the request with an AbortSignal or CancelToken.                                                                                                                                                                                                                                                                                                                   |
-| ETIMEDOUT                 | Request timed out after exceeding the configured Axios timeout. Set `transitional.clarifyTimeoutError` to `true`; otherwise Axios throws a generic `ECONNABORTED` error.                                                                                                                                                                                                                       |
-| ERR_NETWORK               | Network-related issue. In the browser, this error can also be caused by a [CORS](https://developer.mozilla.org/ru/docs/Web/HTTP/Guides/CORS) or [Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content) policy violation. The browser does not allow the JS code to clarify the real reason for the error caused by security issues, so please check the console. |
+| ETIMEDOUT                 | For Axios timeout errors, the `fetch` adapter uses this code regardless of `transitional.clarifyTimeoutError`. The `http` and `xhr` adapters use it when that option is `true`.                                                                                                                                                                                                                |
+| ECONNREFUSED              | The server refused the connection. Set by the Node.js `http` adapter, with the original system error on `error.cause`; the `xhr` and `fetch` adapters report `ERR_NETWORK` instead.                                                                                                                                                                                                            |
+| ERR_NETWORK               | Network-related issue. In the browser, this error can also be caused by a [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) or [Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content) policy violation. The browser does not allow the JS code to clarify the real reason for the error caused by security issues, so please check the console. |
 | ERR_FR_TOO_MANY_REDIRECTS | Request exceeded the configured maximum number of redirects.                                                                                                                                                                                                                                                                                                                                   |
 | ERR_BAD_RESPONSE          | Response cannot be parsed properly or is in an unexpected format. Usually related to a response with `5xx` status code.                                                                                                                                                                                                                                                                        |
 | ERR_BAD_REQUEST           | The request has an unexpected format or is missing required parameters. Usually related to a response with `4xx` status code.                                                                                                                                                                                                                                                                  |
+| ERR_FORM_DATA_DEPTH_EXCEEDED | An object exceeds the configured `maxDepth` while serializing `params` or form data. Default limit is 100 levels. Parsing FormData into JSON, by `axios.formToJSON()` or when a spec-compliant `FormData` (one with an `entries()` method) or HTML form is sent with `Content-Type: application/json`, has a fixed limit of 100 levels that `maxDepth` does not change.                                                                                                                                                   |
 
 ## Handling errors
 
@@ -1587,7 +1619,37 @@ axios.get('/user/12345').catch(function (error) {
 });
 ```
 
-To avoid logging secrets from `error.config`, pass a `redact` array in the request config. Matching config keys are masked case-insensitively at any depth when `AxiosError#toJSON()` is called.
+When an error carries a response, such as a non-2xx status, `error.response.duration` holds the elapsed adapter time. Network errors, timeouts, and cancellations have no response and therefore no duration, so check first:
+
+```js
+try {
+  await axios.get('/users');
+} catch (error) {
+  if (axios.isAxiosError(error) && error.response) {
+    console.log(error.response.status, error.response.duration);
+  }
+}
+```
+
+When Axios wraps a lower-level error, such as a Node.js socket or DNS failure, the original error is available as `error.cause`, and `error.stack` also includes the wrapped error's stack after a `Caused by:` line, so error reporters that read only `stack` still see the underlying failure. Use `error.cause` for programmatic access; the `Caused by:` marker is diagnostic text, not a format to parse. Stack strings, including `error.toJSON().stack`, are not sanitized by `redact`.
+
+Use the `HttpStatusCode` constants to compare status codes by name:
+
+```js
+import axios, { HttpStatusCode } from 'axios';
+
+try {
+  await axios.post('/upload', file);
+} catch (error) {
+  if (axios.isAxiosError(error) && error.response?.status === HttpStatusCode.ContentTooLarge) {
+    // 413
+  }
+}
+```
+
+`HttpStatusCode.ContentTooLarge` (413) and `HttpStatusCode.UnprocessableContent` (422) are the preferred RFC 9110 names. `PayloadTooLarge` and `UnprocessableEntity` remain available as deprecated aliases throughout v1.x, and numeric reverse lookups such as `HttpStatusCode[413]` still return the legacy names.
+
+To avoid logging secrets from `error.config`, pass a `redact` array in the request config. Matching config keys are masked case-insensitively at any depth when `AxiosError#toJSON()` is called. Objects other than plain objects and `AxiosHeaders` that have a `toJSON()` method, such as `URL` objects, are serialized as-is and not scanned, and credentials inside URL strings are not matched. List the parent key, such as `auth` or `proxy`, to mask the whole value.
 
 ```js
 axios
@@ -1602,13 +1664,15 @@ axios
 
 ## Handling timeouts
 
+For Axios timeout errors, the `http` and `xhr` adapters reject with `ECONNABORTED` by default. Set `transitional.clarifyTimeoutError: true` to get `ETIMEDOUT` from those adapters. The `fetch` adapter uses `ETIMEDOUT` regardless of this setting.
+
 ```js
 async function fetchWithTimeout() {
   try {
     const response = await axios.get('https://example.com/data', {
       timeout: 5000, // 5 seconds
       transitional: {
-        // set to true if you prefer ETIMEDOUT over ECONNABORTED
+        // Set to true to use ETIMEDOUT for timeouts in the http and xhr adapters.
         clarifyTimeoutError: false,
       },
     });
@@ -2009,6 +2073,10 @@ console.log(axios.formToJSON(form));
 
 `user[name]` also creates `{ user: { name: ... } }`, while `items[]` creates an array.
 
+Field names are paths, so names that collide are combined rather than kept apart. A repeated name becomes an array: two `account` fields produce `{ account: ['standard', 'admin'] }`. When a name is used both as a plain value and as a parent path, the result depends on field order. `account=standard` followed by `account[role]=admin` produces `{ account: { role: 'admin' } }`, and the plain value is lost. The reverse order produces `{ account: [{ role: 'admin' }, 'standard'] }`. If you validate submitted fields, check the object `formToJSON()` returns, which is also what axios sends when it serializes `FormData` as JSON, rather than the original `FormData` entries.
+
+Field names can nest at most 100 levels deep. A deeper name throws an `AxiosError` with code `ERR_FORM_DATA_DEPTH_EXCEEDED`, including when axios sends a spec-compliant `FormData` (one with an `entries()` method) or an HTML form as JSON. The limit is fixed, and `formSerializer.maxDepth` and `paramsSerializer.maxDepth` do not change it.
+
 Axios supports `postForm`, `putForm`, and `patchForm` as shortcuts for the matching HTTP methods with the `Content-Type` header preset to `multipart/form-data`.
 
 ## Posting files
@@ -2154,6 +2222,27 @@ const { data } = await axios.post(SERVER_URL, readableStream, {
 > Warning:
 > Set `maxRedirects: 0` when uploading streams in node.js.
 > The follow-redirects package buffers the entire stream in RAM and does not follow the "backpressure" algorithm.
+
+In the browser, the XHR adapter passes the native progress event as `axiosProgressEvent.event`. Read the response text received so far through `event.target`, the underlying `XMLHttpRequest`:
+
+```js
+let received = 0;
+
+await axios.get('/api/stream', {
+  responseType: 'text',
+  onDownloadProgress: ({ event }) => {
+    const xhr = event.target;
+    const chunk = xhr.responseText.slice(received);
+    received = xhr.responseText.length;
+
+    if (chunk) {
+      console.log('new data:', chunk);
+    }
+  },
+});
+```
+
+Use `event.target`, not `event.currentTarget`: progress callbacks are throttled, and a delivery that runs after the browser finished dispatching the event has a `null` `currentTarget`. When an XHR download completes successfully, Axios delivers a final download progress event from `loadend` with the complete transfer state, so the last chunk is not lost to throttling.
 
 ## Rate limiting
 
@@ -2416,7 +2505,7 @@ Returns `true` if at least one header has been cleared.
 
 If the headers object was changed directly, it can have duplicates with the same name but in different cases.
 This method normalizes the headers object by combining duplicate keys into one.
-Axios uses this method internally after calling each interceptor.
+Axios uses this method internally before calling each request and response transformer, and once more after the transformers run.
 Set `format` to true for converting header names to lowercase and capitalizing the initial letters (`cOntEnt-type` => `Content-Type`)
 
 ```js
@@ -2493,6 +2582,16 @@ The following shortcuts are available:
 
 - `setContentEncoding`, `getContentEncoding`, `hasContentEncoding`
 
+- `setAcceptEncoding`, `getAcceptEncoding`, `hasAcceptEncoding`
+
+- `setAuthorization`, `getAuthorization`, `hasAuthorization`
+
+Each `get` shortcut passes its optional parser argument to `AxiosHeaders#get`.
+
+### AxiosHeaders#getSetCookie()
+
+Returns the `Set-Cookie` header values as an array. A single value is wrapped in an array, and a missing header returns an empty array.
+
 ## Fetch adapter
 
 Axios introduced the fetch adapter in `v1.7.0`. By default, Axios uses it when the `xhr` and `http` adapters are not available in the build or not supported by the environment.
@@ -2514,8 +2613,9 @@ const fetchAxios = axios.create({
 const { data } = fetchAxios.get(url);
 ```
 
-The adapter supports the same features as the `xhr` adapter, including upload and download progress capturing.
-It also supports response types such as `stream` and `formdata` when the environment supports them.
+Upload progress requires request stream support and is reported only for methods other than `GET` and `HEAD` with a non-empty request body.
+Download progress requires response stream support and a readable response body.
+The adapter also supports response types such as `stream` and `formdata` when the environment supports them.
 
 When `auth` is omitted, the fetch adapter can read HTTP Basic auth credentials from the request URL, for example `https://user:pass@example.com`. Percent-encoded URL credentials are decoded before the `Authorization` header is generated, and `auth` takes precedence over URL-embedded credentials.
 

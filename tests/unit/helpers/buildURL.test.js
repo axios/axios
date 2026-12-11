@@ -108,6 +108,16 @@ describe('helpers::buildURL', () => {
     ).toEqual('/foo?query=bar&start=0&length=5');
   });
 
+  it('should not add a separator when the url already ends with one', () => {
+    expect(buildURL('/foo?', { bar: 'baz' })).toEqual('/foo?bar=baz');
+    expect(buildURL('/foo?foo=bar&', { bar: 'baz' })).toEqual('/foo?foo=bar&bar=baz');
+    expect(buildURL('/foo?#hash', { bar: 'baz' })).toEqual('/foo?bar=baz');
+  });
+
+  it('should still start the query when the path ends with an ampersand', () => {
+    expect(buildURL('/foo&', { bar: 'baz' })).toEqual('/foo&?bar=baz');
+  });
+
   it('should correct discard url hash mark', () => {
     expect(
       buildURL('/foo?foo=bar#hash', {

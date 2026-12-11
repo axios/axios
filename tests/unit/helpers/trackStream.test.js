@@ -20,7 +20,6 @@ const drain = async (stream) => {
   return Buffer.concat(parts);
 };
 
-
 describe('helpers::trackStream', () => {
   for (const useAsyncIterator of [true, false]) {
     for (const rejectCancel of [true, false]) {
@@ -111,6 +110,31 @@ describe('helpers::trackStream', () => {
 
     expect(body.toString('utf8')).toBe('h\u00e9llo\ud83d\ude42');
     expect(progress).toEqual([3, 10]);
+  });
+
+  it('should encode string chunks as UTF-8 when TextEncoder is unavailable', async () => {
+    const { TextEncoder: NativeTextEncoder } = globalThis;
+    const text = 'h\u00e9llo\ud83d\ude42';
+
+    vi.stubGlobal('TextEncoder', undefined);
+    vi.resetModules();
+
+    try {
+      const { trackStream: trackStreamWithoutTextEncoder } =
+        await import('../../../lib/helpers/trackStream.js');
+      const progress = [];
+      const tracked = trackStreamWithoutTextEncoder(makeStream([text]), 64 * 1024, (loaded) =>
+        progress.push(loaded)
+      );
+
+      const body = await drain(tracked);
+
+      expect([...body]).toEqual([...new NativeTextEncoder().encode(text)]);
+      expect(progress).toEqual([10]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it('should pass byte chunks through unchanged', async () => {

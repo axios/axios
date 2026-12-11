@@ -811,14 +811,23 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           const url = `http://localhost:${server.address().port}/`;
           const options = { responseType: 'text' };
 
+          const samples = [];
+
           const plain = await fetchAxios.post(url, makeBody(), options);
           const tracked = await fetchAxios.post(url, makeBody(), {
             ...options,
-            onUploadProgress() {},
+            onUploadProgress: ({ loaded, bytes, upload }) =>
+              samples.push({ loaded, bytes, upload }),
           });
+
+          await setTimeoutAsync(50);
 
           assert.strictEqual(plain.data, 'héllo🙂');
           assert.strictEqual(tracked.data, 'héllo🙂');
+          assert.deepStrictEqual(samples, [
+            { loaded: 3, bytes: 3, upload: true },
+            { loaded: 10, bytes: 7, upload: true },
+          ]);
         } finally {
           await stopHTTPServer(server);
         }

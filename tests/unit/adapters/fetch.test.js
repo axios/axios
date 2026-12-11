@@ -820,8 +820,6 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
               samples.push({ loaded, bytes, upload }),
           });
 
-          await setTimeoutAsync(50);
-
           assert.strictEqual(plain.data, 'héllo🙂');
           assert.strictEqual(tracked.data, 'héllo🙂');
           assert.deepStrictEqual(samples, [

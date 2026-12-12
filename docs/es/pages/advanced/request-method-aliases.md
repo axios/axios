@@ -6,7 +6,7 @@ axios se esfuerza por seguir las RFC 7231 y RFC 5789 de la manera más fiel posi
 
 ### `axios`
 
-axios puede usarse para hacer una solicitud HTTP pasando únicamente el objeto de configuración. El objeto de configuración completo está documentado [aquí](/pages/advanced/request-config).
+axios puede usarse para hacer una solicitud HTTP pasando únicamente el objeto de configuración. El objeto de configuración completo está documentado [aquí](/es/pages/advanced/request-config).
 
 ```ts
 axios<T, R, D, P>(
@@ -107,7 +107,9 @@ El método QUERY está definido por un [Internet-Draft](https://datatracker.ietf
 
 ### `getUri`
 
-El método `getUri` devuelve la URL que se enviaría para una configuración dada sin realizar realmente la solicitud. Aplica `baseURL`, `paramsSerializer` y `params`, así que recibes la misma cadena que axios pondría en el cable. Útil para construir enlaces, depurar la serialización o reutilizar la URL resuelta en otra solicitud.
+El método `getUri` construye la URL para una configuración dada sin realizar la solicitud. Aplica `baseURL`, `params` y `paramsSerializer`, además de la misma comprobación de url que hace una solicitud. Útil para construir enlaces, depurar la serialización o reutilizar la URL resuelta en otra solicitud.
+
+`getUri` no ejecuta los interceptores de solicitud, por lo que una url, `params` o `baseURL` que establezca un interceptor no se refleja en el resultado.
 
 ```ts
 axios.getUri(config?: AxiosRequestConfig): string;
@@ -125,6 +127,16 @@ const url = axios.getUri({
 ::: tip
 Usa `getUri` en una instancia (`instance.getUri(config)`) para heredar los valores predeterminados de `baseURL`, `params` y `paramsSerializer` de la instancia.
 :::
+
+Cuando la url es `null` o `undefined` y no hay `baseURL` establecido, axios resuelve primero el adaptador, igual que en una solicitud: un nombre de adaptador desconocido lanza un `AxiosError` sin código (`Unknown adapter`), y un adaptador no disponible en el entorno actual (como `xhr` en Node.js) lanza `ERR_NOT_SUPPORT`. Con un adaptador integrado, `getUri` lanza entonces un `AxiosError` con el código `ERR_INVALID_URL`, igual que se rechazaría la solicitud. Un adaptador personalizado, o un `socketPath` gestionado por el adaptador HTTP de Node.js, queda exento de esta comprobación, pero no proporciona una URL a `getUri`, que sigue construyéndola a partir de `url` y `params` y por eso devuelve `null`, `undefined` o solo una cadena de consulta como `?q=1`. Una url de cadena vacía sigue aceptándose. Como los interceptores no se ejecutan, una configuración cuya url solo establecería un interceptor también hace que `getUri` lance un error.
+
+```js
+axios.getUri({ params: { q: 1 } });
+// throws AxiosError (ERR_INVALID_URL)
+
+axios.getUri({ url: "", params: { q: 1 } });
+// "?q=1"
+```
 
 ## Métodos abreviados para datos de formulario
 
@@ -172,5 +184,5 @@ await axios.patchForm("/api/users/1", {
 ```
 
 ::: tip
-`postForm`, `putForm` y `patchForm` aceptan los mismos tipos de datos que sus métodos base: objetos planos, `FormData`, `FileList` y `HTMLFormElement`. Consulta [Publicación de archivos](/pages/advanced/file-posting) para más ejemplos.
+`postForm`, `putForm` y `patchForm` aceptan los mismos tipos de datos que sus métodos base: objetos planos, `FormData`, `FileList` y `HTMLFormElement`. Consulta [Publicación de archivos](/es/pages/advanced/file-posting) para más ejemplos.
 :::

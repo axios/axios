@@ -4,7 +4,7 @@ Vous trouverez ci-dessous la liste de toutes les fonctions et classes disponible
 
 ## Instance
 
-L'instance `axios` est l'objet principal que vous utiliserez pour effectuer des requêtes HTTP. C'est une fonction fabrique qui crée une nouvelle instance de la classe `Axios`. L'instance `axios` dispose d'un certain nombre de méthodes pour effectuer des requêtes HTTP. Ces méthodes sont documentées dans la [section Alias de requête](/pages/advanced/request-method-aliases) de la documentation.
+L'instance `axios` est l'objet principal que vous utiliserez pour effectuer des requêtes HTTP. C'est une fonction fabrique qui crée une nouvelle instance de la classe `Axios`. L'instance `axios` dispose d'un certain nombre de méthodes pour effectuer des requêtes HTTP. Ces méthodes sont documentées dans la [section Alias de requête](/fr/pages/advanced/request-method-aliases) de la documentation.
 
 ## Types de requête TypeScript
 
@@ -31,7 +31,7 @@ Les méthodes de requête utilisent l'ordre générique `<T, R, D, P>`, avec `P`
 
 ### `Axios`
 
-La classe `Axios` est la classe principale que vous utiliserez pour effectuer des requêtes HTTP. C'est une fonction fabrique qui crée une nouvelle instance de la classe `Axios`. La classe `Axios` dispose d'un certain nombre de méthodes pour effectuer des requêtes HTTP. Ces méthodes sont documentées dans la [section Alias de requête](/pages/advanced/request-method-aliases) de la documentation.
+La classe `Axios` est la classe principale que vous utiliserez pour effectuer des requêtes HTTP. C'est une fonction fabrique qui crée une nouvelle instance de la classe `Axios`. La classe `Axios` dispose d'un certain nombre de méthodes pour effectuer des requêtes HTTP. Ces méthodes sont documentées dans la [section Alias de requête](/fr/pages/advanced/request-method-aliases) de la documentation.
 
 #### `constructor`
 
@@ -342,8 +342,13 @@ console.log(obj);
 Résout et retourne une fonction d'adaptateur par nom ou en passant un tableau de noms candidats. axios utilise ceci en interne pour sélectionner le meilleur adaptateur disponible pour l'environnement actuel.
 
 ```ts
-getAdapter(adapters: string | string[]): AxiosAdapter;
+getAdapter(
+  adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined,
+  config?: AxiosRequestConfig
+): AxiosAdapter;
 ```
+
+`adapters` peut être un nom d'adaptateur, une fonction d'adaptateur, ou un tableau de l'un ou de l'autre. Le paramètre optionnel `config` est transmis aux getters d'adaptateur. L'adaptateur `fetch` intégré y lit `env.fetch`, `env.Request`, `env.Response` et `env.Blob`, et utilise l'implémentation globale pour chacun de ceux que `config.env` ne définit pas, ou pour tous lorsque `config` est omis. Les autres champs de la requête ne sont pas utilisés lors de la résolution de l'adaptateur `fetch` intégré ; ils prennent effet lorsque l'adaptateur retourné est appelé avec une configuration de requête. Les getters d'adaptateur personnalisés peuvent inspecter n'importe quel champ transmis. La déclaration accepte `undefined`, mais à l'exécution `undefined` et les noms d'adaptateur inconnus lèvent une `AxiosError` (`Unknown adapter`).
 
 ```js
 import { getAdapter } from 'axios';
@@ -353,7 +358,14 @@ const fetchAdapter = getAdapter('fetch');
 
 // Obtenir le meilleur adaptateur disponible depuis une liste de priorité
 const adapter = getAdapter(['fetch', 'xhr', 'http']);
+
+// Obtenir un adaptateur fetch lié à une implémentation de fetch personnalisée
+const customFetchAdapter = getAdapter('fetch', { env: { fetch: customFetch } });
 ```
+
+::: tip
+axios crée et met en cache un adaptateur fetch pour chaque combinaison distincte de `env.fetch`, `env.Request`, `env.Response` et `env.Blob` : réutilisez donc la même référence `customFetch` au lieu de passer une nouvelle fonction à chaque appel.
+:::
 
 ### `mergeConfig`
 

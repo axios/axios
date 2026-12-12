@@ -136,6 +136,50 @@ describe('utils', () => {
         }
         assert.deepStrictEqual(cursor, { v: 'leaf' });
       });
+
+      it('should bound the snapshot of a heavily shared DAG instead of expanding every path (#11557)', () => {
+        // 19 source nodes, but 2^18 distinct paths: path semantics would
+        // expand this to ~786k snapshot nodes without a node budget.
+        let shared = { v: 1 };
+        for (let i = 0; i < 18; i++) {
+          shared = { a: shared, b: shared };
+        }
+        const source = { data: shared };
+
+        const result = utils.toJSONObject(source);
+        const serialized = JSON.stringify(result);
+
+        assert.ok(serialized.includes('[Truncated]'));
+        assert.ok(
+          serialized.length < 100_000,
+          `snapshot should stay bounded, got ${serialized.length} bytes`
+        );
+        // The live config is never mutated, and sharing in the source is intact.
+        assert.strictEqual(source.data.a, source.data.b);
+      });
+
+      it('should not truncate values while the snapshot stays within the node budget', () => {
+        const values = Array.from({ length: utils.toJSONObjectNodeBudget - 2 }, (_, i) => i);
+
+        const result = utils.toJSONObject(values);
+
+        // The root array visit plus one visit per element stays under the budget.
+        assert.strictEqual(result.length, values.length);
+        assert.strictEqual(result[result.length - 1], values.length - 1);
+        assert.ok(!JSON.stringify(result).includes('[Truncated]'));
+      });
+
+      it('should replace values past the node budget with the truncation marker', () => {
+        const values = Array.from({ length: utils.toJSONObjectNodeBudget + 10 }, (_, i) => i);
+
+        const result = utils.toJSONObject(values);
+
+        assert.strictEqual(result.length, values.length);
+        // Visit #1 is the root array; visits #2.. are the elements in order.
+        assert.strictEqual(result[utils.toJSONObjectNodeBudget - 2], utils.toJSONObjectNodeBudget - 2);
+        assert.strictEqual(result[utils.toJSONObjectNodeBudget - 1], '[Truncated]');
+        assert.strictEqual(result[result.length - 1], '[Truncated]');
+      });
     });
     // https://github.com/axios/axios/issues/5910
     describe('Set handling', () => {

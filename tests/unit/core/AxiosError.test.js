@@ -610,5 +610,56 @@ describe('core::AxiosError', () => {
       // Useful for debugging — operators can see what was being redacted.
       expect(error.toJSON().config.redact).toEqual(['password']);
     });
+
+    it('bounds shared-subgraph snapshots while still redacting (#11557)', () => {
+      let shared = { v: 1 };
+      for (let i = 0; i < 18; i++) {
+        shared = { a: shared, b: shared };
+      }
+      const config = {
+        auth: { password: 'top-secret-value' },
+        data: shared,
+        redact: ['password'],
+      };
+      const error = new AxiosError('Boom', 'ECODE', config);
+
+      const serialized = JSON.stringify(error.toJSON().config);
+
+      expect(JSON.parse(serialized).auth.password).toBe('[REDACTED ****]');
+      expect(serialized).toContain('[Truncated]');
+      expect(serialized.length).toBeLessThan(100_000);
+      expect(serialized).not.toContain('top-secret-value');
+      // The live config is never mutated, and sharing in the source is intact.
+      expect(config.auth.password).toBe('top-secret-value');
+      expect(config.data.a).toBe(config.data.b);
+    });
+  });
+
+  describe('toJSON snapshot node budget (#11557)', () => {
+    it('bounds unredacted snapshots of shared subgraphs', () => {
+      let shared = { v: 1 };
+      for (let i = 0; i < 18; i++) {
+        shared = { a: shared, b: shared };
+      }
+      const error = new AxiosError('Boom', 'ECODE', { data: shared });
+
+      const serialized = JSON.stringify(error.toJSON().config);
+
+      expect(serialized).toContain('[Truncated]');
+      expect(serialized.length).toBeLessThan(100_000);
+    });
+
+    it('leaves ordinary configs byte-identical below the budget', () => {
+      const shared = { val: 42 };
+      const config = { url: '/api', x: shared, y: shared, list: [1, 2, 3] };
+      const error = new AxiosError('Boom', 'ECODE', config);
+
+      expect(error.toJSON().config).toEqual({
+        url: '/api',
+        x: { val: 42 },
+        y: { val: 42 },
+        list: [1, 2, 3],
+      });
+    });
   });
 });

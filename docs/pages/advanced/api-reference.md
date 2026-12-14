@@ -342,8 +342,13 @@ console.log(obj);
 Resolves and returns an adapter function by name or by passing an array of candidate names. axios uses this internally to select the best available adapter for the current environment.
 
 ```ts
-getAdapter(adapters: string | string[]): AxiosAdapter;
+getAdapter(
+  adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined,
+  config?: AxiosRequestConfig
+): AxiosAdapter;
 ```
+
+`adapters` can be an adapter name, an adapter function, or an array of either. The optional `config` is passed to the adapter getters. The built-in `fetch` adapter reads `env.fetch`, `env.Request`, `env.Response`, and `env.Blob` from it, and uses the global implementation for each one that `config.env` does not set, or for all of them when `config` is omitted. Other request fields are not used while resolving the built-in `fetch` adapter; they take effect when the returned adapter is called with a request config. Custom adapter getters may inspect any forwarded field. The declaration accepts `undefined`, but at runtime `undefined` and unknown adapter names throw an `AxiosError` (`Unknown adapter`).
 
 ```js
 import { getAdapter } from 'axios';
@@ -353,7 +358,14 @@ const fetchAdapter = getAdapter('fetch');
 
 // Get the best available adapter from a priority list
 const adapter = getAdapter(['fetch', 'xhr', 'http']);
+
+// Get a fetch adapter bound to a custom fetch implementation
+const customFetchAdapter = getAdapter('fetch', { env: { fetch: customFetch } });
 ```
+
+::: tip
+axios creates and caches a fetch adapter for each distinct combination of `env.fetch`, `env.Request`, `env.Response`, and `env.Blob`, so reuse the same `customFetch` reference instead of passing a new function on every call.
+:::
 
 ### `mergeConfig`
 

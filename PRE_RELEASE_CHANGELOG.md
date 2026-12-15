@@ -12,6 +12,8 @@
 
 ## Documentation
 
+- **AngularJS link:** The README's "Credits" sentence now links AngularJS to `https://docs.angularjs.org/` instead of `https://angularjs.org/`, which returns 404. Documentation only; no runtime, public API, or type changes. ([#11545](https://github.com/axios/axios/issues/11545), [#11546](https://github.com/axios/axios/pull/11546))
+
 - **Status validation in error handling:** Clarified that, for responses with an HTTP status code, `validateStatus` returns `true` to resolve the response promise and `false` to reject it, and explained the `status < 500` example: a 404 response resolves while a 500 response rejects. Updated the README and the English, Spanish, French, and Chinese error-handling guides. Documentation only; no runtime, default status handling, public API, or type changes. ([#11551](https://github.com/axios/axios/pull/11551), [related discussion #5818](https://github.com/axios/axios/discussions/5818))
 
 - **README HTTP/2 example:** Consolidated the HTTP/2 guidance into one section and showed how to opt in with `adapter: 'http'` and `httpVersion: 2`. The section now notes that `http2Options` is adapter-specific and that HTTP/2 redirects are not supported, and keeps the notes that HTTP/2 arrived in v1.13.0 and may not work outside Node.js. Documentation only; no API or behavior changes. ([#11552](https://github.com/axios/axios/pull/11552))

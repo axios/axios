@@ -1,4 +1,4 @@
-import { describe, it } from 'vitest';
+import { describe, it, vi } from 'vitest';
 import assert from 'assert';
 import {
   startHTTPServer,
@@ -7574,6 +7574,133 @@ describe('supports http with nodejs', () => {
       });
 
       assert.strictEqual(result.status, 200);
+    });
+
+    describe('with several copies of the http adapter loaded', () => {
+      // An application can load several copies of axios in one process (nested
+      // node_modules, SDKs that bundle axios, bundles evaluated in their own vm
+      // context), and every copy uses the same pooled sockets of Node's agents.
+      async function loadHttpAdapterCopies(count) {
+        const copies = [];
+
+        for (let i = 0; i < count; i++) {
+          vi.resetModules();
+          const { default: adapter } = await import('../../../lib/adapters/http.js');
+          copies.push(adapter);
+        }
+
+        return copies;
+      }
+
+      function createPooledSocket() {
+        const noop = () => {};
+        const socket = new EventEmitter();
+        socket.setKeepAlive = noop;
+        socket.on('error', noop);
+
+        return socket;
+      }
+
+      function createTransport(socket, createdRequests, { respond }) {
+        return {
+          request(_, cb) {
+            const req = new (class MockRequest extends EventEmitter {
+              constructor() {
+                super();
+                this.destroyed = false;
+              }
+
+              setTimeout() {}
+              write() {}
+
+              end() {
+                this.emit('socket', socket);
+
+                setImmediate(() => {
+                  if (!respond) {
+                    socket.emit('error', Object.assign(new Error('boom'), { code: 'EPIPE' }));
+                    return;
+                  }
+
+                  const response = stream.Readable.from(['ok']);
+                  response.statusCode = 200;
+                  response.headers = {};
+                  cb(response);
+                  this.emit('close');
+                });
+              }
+
+              destroy(err) {
+                if (this.destroyed) return;
+                this.destroyed = true;
+                err && this.emit('error', err);
+                this.emit('close');
+              }
+            })();
+
+            createdRequests.push(req);
+
+            return req;
+          },
+        };
+      }
+
+      it('should add a single socket error listener across all the copies', async () => {
+        const socket = createPooledSocket();
+        const baseErrorListenerCount = socket.listenerCount('error');
+        const transport = createTransport(socket, [], { respond: true });
+        const adapters = [httpAdapter, ...(await loadHttpAdapterCopies(11))];
+
+        assert.strictEqual(
+          new Set(adapters).size,
+          adapters.length,
+          'every adapter should come from a separately evaluated module'
+        );
+
+        for (const adapter of adapters) {
+          const result = await axios.get('http://example.com/', {
+            adapter,
+            transport,
+            maxRedirects: 0,
+          });
+          assert.strictEqual(result.status, 200);
+        }
+
+        assert.strictEqual(
+          socket.listenerCount('error'),
+          baseErrorListenerCount + 1,
+          `expected one axios socket error listener for ${adapters.length} adapter copies, got ${socket.listenerCount('error') - baseErrorListenerCount}`
+        );
+      });
+
+      it('should route a socket error to the request of the copy that currently owns the socket', async () => {
+        const socket = createPooledSocket();
+        const baseErrorListenerCount = socket.listenerCount('error');
+        const createdRequests = [];
+        const [otherCopy] = await loadHttpAdapterCopies(1);
+
+        // The first copy installs the socket listener and releases the socket.
+        await axios.get('http://example.com/first', {
+          adapter: httpAdapter,
+          transport: createTransport(socket, createdRequests, { respond: true }),
+          maxRedirects: 0,
+        });
+
+        // The other copy's request owns the socket when the socket fails.
+        const err = await axios
+          .get('http://example.com/second', {
+            adapter: otherCopy,
+            transport: createTransport(socket, createdRequests, { respond: false }),
+            maxRedirects: 0,
+          })
+          .catch((e) => e);
+
+        assert.ok(axios.isAxiosError(err), 'the second request should reject with an AxiosError');
+        assert.strictEqual(err.code, 'EPIPE');
+        assert.strictEqual(createdRequests[0].destroyed, false);
+        assert.strictEqual(createdRequests[1].destroyed, true);
+        assert.strictEqual(socket.listenerCount('error'), baseErrorListenerCount + 1);
+      });
     });
   });
 

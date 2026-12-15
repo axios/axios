@@ -395,6 +395,7 @@
 - [Creating an instance](#creating-an-instance)
 - [Instance methods](#instance-methods)
 - [Request config](#request-config)
+- [HTTP/2 support](#http2-support)
 - [Response schema](#response-schema)
 - [Config defaults](#config-defaults)
   - [Global axios defaults](#global-axios-defaults)
@@ -423,7 +424,6 @@
   - [Custom fetch](#custom-fetch)
     - [Using with Tauri](#using-with-tauri)
     - [Using with SvelteKit](#using-with-sveltekit)
-- [HTTP/2 support](#http2-support)
 - [Semver](#semver)
 - [Promises](#promises)
 - [TypeScript](#typescript)
@@ -1233,6 +1233,10 @@ const { data } = await axios.get('https://example.com', {
 ```
 
 `http2Options` is specific to this adapter. HTTP/2 redirects are not supported.
+
+HTTP/2 support was added in v1.13.0. It relies on Node.js APIs, so it works in
+supported Node.js versions but may not work in other runtimes such as Bun or
+Deno.
 
 ## Response schema
 

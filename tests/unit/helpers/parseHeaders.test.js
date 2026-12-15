@@ -56,6 +56,18 @@ describe('helpers::parseHeaders', () => {
     expect(parsed.foo).toEqual('foo-a, foo-b');
   });
 
+  it('should ignore duplicate server headers like node', () => {
+    const parsed = parseHeaders('Server: server-a\n' + 'Server: server-b\n');
+
+    expect(parsed.server).toEqual('server-a');
+  });
+
+  it('should join duplicate cookie headers with a semicolon like node', () => {
+    const parsed = parseHeaders('Cookie: a=1\n' + 'Cookie: b=2\n');
+
+    expect(parsed.cookie).toEqual('a=1; b=2');
+  });
+
   it('should ignore duplicate node-style headers after an empty first value', () => {
     const parsed = parseHeaders('Content-Length:\n' + 'Content-Length: 10\n');
 

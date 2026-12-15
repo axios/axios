@@ -24,6 +24,28 @@ describe('helpers::progressEventReducer', () => {
     }
   });
 
+  it('should measure only the last 49 intervals after the 50-sample buffer wraps', () => {
+    vi.useFakeTimers();
+    try {
+      const events = [];
+      const [onProgress] = progressEventReducer((data) => events.push(data), true);
+
+      onProgress({ loaded: 0 });
+      vi.advanceTimersByTime(1000);
+      onProgress({ loaded: 100 });
+
+      for (let i = 1; i <= 49; i++) {
+        vi.advanceTimersByTime(1000);
+        onProgress({ loaded: 100 + i * 300 });
+      }
+
+      // The first 100 bytes were already loaded at the oldest retained timestamp.
+      expect(events[50].rate).toBe(300);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('should clamp loaded/progress and avoid negative bytes for out-of-order events', () => {
     const events = [];
     const [onProgress, flush] = progressEventReducer((data) => {

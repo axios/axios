@@ -369,7 +369,6 @@
 <div align="center">
 
 [![npm version](https://img.shields.io/npm/v/axios.svg?style=flat-square)](https://www.npmjs.org/package/axios)
-[![Build status](https://img.shields.io/github/actions/workflow/status/axios/axios/ci.yml?branch=v1.x&label=CI&logo=github&style=flat-square)](https://github.com/axios/axios/actions/workflows/ci.yml)
 [![Gitpod Ready-to-Code](https://img.shields.io/badge/Gitpod-Ready--to--Code-blue?logo=gitpod&style=flat-square)](https://gitpod.io/#https://github.com/axios/axios)
 [![install size](https://img.shields.io/badge/dynamic/json?url=https://packagephobia.com/v2/api.json?p=axios&query=$.install.pretty&label=install%20size&style=flat-square)](https://packagephobia.now.sh/result?p=axios)
 [![npm bundle size](https://img.shields.io/bundlephobia/minzip/axios?style=flat-square)](https://bundlephobia.com/package/axios@latest)
@@ -395,6 +394,7 @@
 - [Creating an instance](#creating-an-instance)
 - [Instance methods](#instance-methods)
 - [Request config](#request-config)
+- [HTTP/2 support](#http2-support)
 - [Response schema](#response-schema)
 - [Config defaults](#config-defaults)
   - [Global axios defaults](#global-axios-defaults)
@@ -423,7 +423,6 @@
   - [Custom fetch](#custom-fetch)
     - [Using with Tauri](#using-with-tauri)
     - [Using with SvelteKit](#using-with-sveltekit)
-- [HTTP/2 support](#http2-support)
 - [Semver](#semver)
 - [Promises](#promises)
 - [TypeScript](#typescript)
@@ -1219,13 +1218,24 @@ const client = axios.create({
 
 ## HTTP/2 support
 
-Axios has experimental HTTP/2 support in the Node.js HTTP adapter.
+Axios has experimental HTTP/2 support in the Node.js `http` adapter. Set
+`httpVersion: 2` to opt in; the adapter defaults to HTTP/1.1. Use an endpoint
+that supports HTTP/2.
 
-Support depends on the runtime environment and Node.js version. Redirects and some adapter behavior may differ from HTTP/1.1.
+```js
+import axios from 'axios';
 
-Options like `httpVersion` and `http2Options` are adapter-specific and may not work the same way in every environment.
+const { data } = await axios.get('https://example.com', {
+  adapter: 'http',
+  httpVersion: 2,
+});
+```
 
-If you need HTTP/2, check runtime support or use a custom adapter.
+`http2Options` is specific to this adapter. HTTP/2 redirects are not supported.
+
+HTTP/2 support was added in v1.13.0. It relies on Node.js APIs, so it works in
+supported Node.js versions but may not work in other runtimes such as Bun or
+Deno.
 
 ## Response schema
 
@@ -2689,32 +2699,6 @@ export async function load({ fetch }) {
 
   return { post };
 }
-```
-
-#### HTTP/2 support
-
-Axios supports HTTP/2 through the Node.js `http` adapter, introduced in v1.13.0.
-
-Support depends on the runtime environment. Axios relies on Node.js APIs, so HTTP/2 works in supported Node.js versions but may not work in other environments such as Bun or Deno.
-
-Options like `httpVersion` and `http2Options` are adapter-specific and may not behave the same way in every environment.
-
-Note: HTTP/2 redirects are currently not supported by the HTTP/2 adapter.
-
-```js
-const form = new FormData();
-
-form.append('foo', '123');
-
-const { data, headers, status } = await axios.post('https://httpbin.org/post', form, {
-  onUploadProgress(e) {
-    console.log('upload progress', e);
-  },
-  onDownloadProgress(e) {
-    console.log('download progress', e);
-  },
-  responseType: 'arraybuffer',
-});
 ```
 
 ## Semver

@@ -369,7 +369,6 @@
 <div align="center">
 
 [![npm version](https://img.shields.io/npm/v/axios.svg?style=flat-square)](https://www.npmjs.org/package/axios)
-[![Build status](https://img.shields.io/github/actions/workflow/status/axios/axios/ci.yml?branch=v1.x&label=CI&logo=github&style=flat-square)](https://github.com/axios/axios/actions/workflows/ci.yml)
 [![Gitpod Ready-to-Code](https://img.shields.io/badge/Gitpod-Ready--to--Code-blue?logo=gitpod&style=flat-square)](https://gitpod.io/#https://github.com/axios/axios)
 [![install size](https://img.shields.io/badge/dynamic/json?url=https://packagephobia.com/v2/api.json?p=axios&query=$.install.pretty&label=install%20size&style=flat-square)](https://packagephobia.now.sh/result?p=axios)
 [![npm bundle size](https://img.shields.io/bundlephobia/minzip/axios?style=flat-square)](https://bundlephobia.com/package/axios@latest)
@@ -1494,9 +1493,9 @@ axios.interceptors.request.use(
 
 Request and response interceptors use different execution orders.
 
-Request interceptors run in reverse order (LIFO: last in, first out). The last interceptor added runs first.
+By default, request interceptors run in reverse registration order (LIFO). Set `transitional.legacyInterceptorReqResOrdering` to `false` to run them in registration order (FIFO) instead.
 
-Response interceptors run in the order they were added (FIFO: first in, first out). The first interceptor added runs first.
+Response interceptors always run in registration order (FIFO).
 
 Example:
 
@@ -1515,11 +1514,12 @@ instance.interceptors.response.use(interceptor('Response Interceptor 1'));
 instance.interceptors.response.use(interceptor('Response Interceptor 2'));
 instance.interceptors.response.use(interceptor('Response Interceptor 3'));
 
-// Console output:
+await instance.get('/user');
+
+// Console output for a successful request with the default ordering:
 // Request Interceptor 3
 // Request Interceptor 2
 // Request Interceptor 1
-// [HTTP request is made]
 // Response Interceptor 1
 // Response Interceptor 2
 // Response Interceptor 3

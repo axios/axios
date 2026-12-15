@@ -1483,9 +1483,9 @@ axios.interceptors.request.use(
 
 Request and response interceptors use different execution orders.
 
-Request interceptors run in reverse order (LIFO: last in, first out). The last interceptor added runs first.
+By default, request interceptors run in reverse registration order (LIFO). Set `transitional.legacyInterceptorReqResOrdering` to `false` to run them in registration order (FIFO) instead.
 
-Response interceptors run in the order they were added (FIFO: first in, first out). The first interceptor added runs first.
+Response interceptors always run in registration order (FIFO).
 
 Example:
 
@@ -1504,11 +1504,12 @@ instance.interceptors.response.use(interceptor('Response Interceptor 1'));
 instance.interceptors.response.use(interceptor('Response Interceptor 2'));
 instance.interceptors.response.use(interceptor('Response Interceptor 3'));
 
-// Console output:
+await instance.get('/user');
+
+// Console output for a successful request with the default ordering:
 // Request Interceptor 3
 // Request Interceptor 2
 // Request Interceptor 1
-// [HTTP request is made]
 // Response Interceptor 1
 // Response Interceptor 2
 // Response Interceptor 3

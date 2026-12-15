@@ -156,7 +156,9 @@ describe('Axios', () => {
       assert.strictEqual(keysRead.includes('adapter'), true);
     });
 
-    it('should keep own non-enumerable options of the caller config', async () => {
+    // Only keys the defaults also define are merged from a non-enumerable
+    // option; the shorthand keeps that existing mergeConfig behavior.
+    it('should keep a non-enumerable option that the defaults also define', async () => {
       const seen = [];
       const config = Object.defineProperty(
         {

@@ -2,6 +2,28 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { progressEventReducer } from '../../../lib/helpers/progressEventReducer.js';
 
 describe('helpers::progressEventReducer', () => {
+  it('should measure bytes transferred between the first and latest progress events', () => {
+    vi.useFakeTimers();
+    try {
+      const events = [];
+      const [onProgress] = progressEventReducer((data) => events.push(data), true);
+
+      onProgress({ lengthComputable: true, loaded: 100, total: 1000 });
+      expect(events[0].rate).toBeUndefined();
+
+      vi.advanceTimersByTime(1000);
+      onProgress({ lengthComputable: true, loaded: 400, total: 1000 });
+      expect(events[1].rate).toBe(300);
+      expect(events[1].estimated).toBe(2);
+
+      vi.advanceTimersByTime(1000);
+      onProgress({ lengthComputable: true, loaded: 500, total: 1000 });
+      expect(events[2].rate).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('should clamp loaded/progress and avoid negative bytes for out-of-order events', () => {
     const events = [];
     const [onProgress, flush] = progressEventReducer((data) => {

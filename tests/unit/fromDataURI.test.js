@@ -183,4 +183,15 @@ describe('helpers::fromDataURI', () => {
       (err) => err.code === 'ERR_INVALID_URL'
     );
   }, 1000);
+  it('should decode percent-encoded octets to bytes and keep invalid escapes literal', () => {
+    const hex = (uri) => fromDataURI(uri, false).toString('hex');
+
+    assert.strictEqual(hex('data:application/octet-stream,%00%FF'), '00ff');
+    assert.strictEqual(hex('data:application/octet-stream,caf%E9'), '636166e9');
+    assert.strictEqual(hex('data:application/octet-stream,100%'), '31303025');
+    assert.strictEqual(hex('data:application/octet-stream,%4'), '2534');
+    assert.strictEqual(hex('data:text/plain,ñ'), 'c3b1');
+    assert.strictEqual(hex('data:text/plain,€'), 'e282ac');
+    assert.strictEqual(hex('data:text/plain,hola%20😀'), '686f6c6120f09f9880');
+  });
 });

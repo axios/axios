@@ -138,7 +138,7 @@ describe('AxiosHeaders', () => {
           get() {
             accessed = true;
             throw new Error('polluted iterator accessor');
-          }
+          },
         });
 
         const headers = new AxiosHeaders({
@@ -318,9 +318,7 @@ describe('AxiosHeaders', () => {
     });
 
     it('should preserve it when parsing raw headers', () => {
-      const headers = new AxiosHeaders(
-        ' __proto__ : first\r\n__PROTO__: second\r\nX-Other: other'
-      );
+      const headers = new AxiosHeaders(' __proto__ : first\r\n__PROTO__: second\r\nX-Other: other');
 
       headers.normalize();
       headers.normalize(true);
@@ -454,11 +452,14 @@ describe('AxiosHeaders', () => {
           'multipart/form-data; charset=utf-8   ; boundary="----=_Part_123"'
         );
 
-        assert.deepStrictEqual({ ...headers.get('content-type', true) }, {
-          'multipart/form-data': undefined,
-          charset: 'utf-8   ',
-          boundary: '"----=_Part_123"',
-        });
+        assert.deepStrictEqual(
+          { ...headers.get('content-type', true) },
+          {
+            'multipart/form-data': undefined,
+            charset: 'utf-8   ',
+            boundary: '"----=_Part_123"',
+          }
+        );
       });
 
       it('should opt in to normalized parameter parsing', () => {
@@ -481,7 +482,10 @@ describe('AxiosHeaders', () => {
       it('should keep commas and semicolons inside quoted parameter values', () => {
         const headers = new AxiosHeaders();
 
-        headers.set('content-type', 'multipart/form-data; boundary="a,b;c"; title="one; two, three"');
+        headers.set(
+          'content-type',
+          'multipart/form-data; boundary="a,b;c"; title="one; two, three"'
+        );
 
         assert.deepStrictEqual(
           { ...headers.get('content-type', AxiosHeaders.parseParameters) },
@@ -508,10 +512,13 @@ describe('AxiosHeaders', () => {
       it('should preserve whitespace inside quotes and support empty quoted values', () => {
         const parameters = AxiosHeaders.parseParameters('text/plain; empty=""; padded=" value "');
 
-        assert.deepStrictEqual({ ...parameters }, {
-          empty: '',
-          padded: ' value ',
-        });
+        assert.deepStrictEqual(
+          { ...parameters },
+          {
+            empty: '',
+            padded: ' value ',
+          }
+        );
       });
 
       it('should preserve malformed quoted values without creating spurious parameters', () => {
@@ -522,13 +529,19 @@ describe('AxiosHeaders', () => {
           'text/plain; name="quoted"junk; charset=utf-8'
         );
 
-        assert.deepStrictEqual({ ...unterminated }, {
-          name: '"unterminated; charset=utf-8',
-        });
-        assert.deepStrictEqual({ ...trailingData }, {
-          name: '"quoted"junk',
-          charset: 'utf-8',
-        });
+        assert.deepStrictEqual(
+          { ...unterminated },
+          {
+            name: '"unterminated; charset=utf-8',
+          }
+        );
+        assert.deepStrictEqual(
+          { ...trailingData },
+          {
+            name: '"quoted"junk',
+            charset: 'utf-8',
+          }
+        );
       });
 
       it('should normalize names and safely ignore valueless or invalid parameters', () => {
@@ -538,9 +551,12 @@ describe('AxiosHeaders', () => {
         );
 
         assert.strictEqual(Object.getPrototypeOf(parameters), null);
-        assert.deepStrictEqual({ ...parameters }, {
-          boundary: 'second',
-        });
+        assert.deepStrictEqual(
+          { ...parameters },
+          {
+            boundary: 'second',
+          }
+        );
       });
 
       it('should trim only RFC optional whitespace from unquoted values', () => {
@@ -602,6 +618,29 @@ describe('AxiosHeaders', () => {
     });
   });
 
+  it.each(['g', 'y'])('should preserve single-header RegExp cursor behavior (%s)', (flags) => {
+    const headers = new AxiosHeaders({ 'x-one': 'token', 'x-two': 'token' });
+    const matcher = new RegExp('^token$', flags);
+
+    assert.deepStrictEqual(
+      [headers.has('x-one', matcher), headers.has('x-one', matcher), headers.has('x-one', matcher)],
+      [true, false, true]
+    );
+
+    const parser = new RegExp('^token$', flags);
+    assert.strictEqual(headers.get('x-one', parser)[0], 'token');
+    assert.strictEqual(parser.lastIndex, 5);
+    assert.strictEqual(headers.get('x-one', parser), null);
+
+    const filter = new RegExp('^token$', flags);
+    filter.lastIndex = 2;
+    assert.strictEqual(headers.delete('x-one', filter), false);
+    assert.strictEqual(filter.lastIndex, 0);
+    assert.strictEqual(headers.delete('x-one', filter), true);
+    assert.strictEqual(filter.lastIndex, 5);
+    assert.strictEqual(headers.has('x-two'), true);
+  });
+
   describe('delete', () => {
     it('should delete the header', () => {
       const headers = new AxiosHeaders();
@@ -637,6 +676,23 @@ describe('AxiosHeaders', () => {
       assert.strictEqual(headers.has('foo'), false);
       assert.strictEqual(headers.has('bar'), true);
       assert.strictEqual(headers.has('baa'), false);
+    });
+
+    it.each(['g', 'y'])('should match each requested header independently (%s)', (flags) => {
+      const headers = new AxiosHeaders({
+        'x-one': 'token',
+        'x-two': 'token',
+        keep: 'other',
+        unrequested: 'token',
+      });
+      const matcher = new RegExp('^token$', flags);
+      matcher.lastIndex = 2;
+
+      assert.strictEqual(headers.delete(['x-one', 'x-two', 'keep'], matcher), true);
+      assert.deepStrictEqual({ ...headers.toJSON() }, { keep: 'other', unrequested: 'token' });
+      assert.strictEqual(matcher.lastIndex, 2);
+      assert.strictEqual(headers.delete(['x-one', 'x-two', 'keep'], matcher), false);
+      assert.strictEqual(matcher.lastIndex, 2);
     });
 
     describe('filter', () => {
@@ -713,6 +769,64 @@ describe('AxiosHeaders', () => {
       headers.clear(/^x-/);
 
       assert.deepStrictEqual({ ...headers.toJSON() }, { foo: '1', bar: '3' });
+    });
+
+    it.each(['g', 'y'])('should match every header independently when clearing (%s)', (flags) => {
+      const headers = new AxiosHeaders({ 'x-one': 1, 'x-two': 2, 'x-three': 3, keep: 4 });
+      const matcher = new RegExp('^x-', flags);
+      matcher.lastIndex = 2;
+
+      assert.strictEqual(headers.clear(matcher), true);
+      assert.deepStrictEqual({ ...headers.toJSON() }, { keep: '4' });
+      assert.strictEqual(matcher.lastIndex, 2);
+      assert.strictEqual(headers.clear(matcher), false);
+      assert.strictEqual(matcher.lastIndex, 2);
+    });
+
+    it.each(['', 'g', 'y'])('should preserve a RegExp subclass exec method (%s)', (flags) => {
+      class HeaderMatcher extends RegExp {
+        exec(value) {
+          return value === 'x-two' ? ['x-two'] : null;
+        }
+      }
+
+      const headers = new AxiosHeaders({ 'x-one': 1, 'x-two': 2, keep: 3 });
+      const matcher = new HeaderMatcher('^x-', flags);
+      matcher.lastIndex = 2;
+
+      assert.strictEqual(headers.clear(matcher), true);
+      assert.deepStrictEqual({ ...headers.toJSON() }, { 'x-one': '1', keep: '3' });
+      assert.strictEqual(matcher.lastIndex, 2);
+    });
+
+    it.each(['g', 'y'])('should preserve a frozen RegExp subclass exec method (%s)', (flags) => {
+      class HeaderMatcher extends RegExp {
+        exec(value) {
+          return new RegExp(this.source, this.flags).exec(value);
+        }
+      }
+
+      const headers = new AxiosHeaders({ 'x-one': 1, 'x-two': 2, keep: 3 });
+      const matcher = Object.freeze(new HeaderMatcher('^x-', flags));
+
+      assert.strictEqual(headers.clear(matcher), true);
+      assert.deepStrictEqual({ ...headers.toJSON() }, { keep: '3' });
+      assert.strictEqual(matcher.lastIndex, 0);
+
+      const selected = new AxiosHeaders({ 'x-one': 'token', 'x-two': 'token', keep: 'other' });
+      const valueMatcher = Object.freeze(new HeaderMatcher('^token$', flags));
+
+      assert.strictEqual(selected.delete(['x-one', 'x-two'], valueMatcher), true);
+      assert.deepStrictEqual({ ...selected.toJSON() }, { keep: 'other' });
+      assert.strictEqual(valueMatcher.lastIndex, 0);
+    });
+
+    it('should support a frozen non-stateful RegExp matcher', () => {
+      const headers = new AxiosHeaders({ 'x-one': 1, 'x-two': 2, keep: 3 });
+      const matcher = Object.freeze(/^x-/);
+
+      assert.strictEqual(headers.clear(matcher), true);
+      assert.deepStrictEqual({ ...headers.toJSON() }, { keep: '3' });
     });
 
     it('should call a function matcher with the headers instance as this', () => {

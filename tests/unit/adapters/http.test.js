@@ -2346,6 +2346,31 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should send falsy primitive bodies', async () => {
+    const received = [];
+    const server = await startHTTPServer(
+      (req, res) => {
+        const chunks = [];
+        req.on('data', (chunk) => chunks.push(chunk));
+        req.on('end', () => {
+          received.push(Buffer.concat(chunks).toString('utf8'));
+          res.end('OK');
+        });
+      },
+      { port: SERVER_PORT }
+    );
+
+    try {
+      for (const body of [0, false]) {
+        await axios.post(`http://localhost:${server.address().port}/`, body);
+      }
+
+      assert.deepStrictEqual(received, ['0', 'false']);
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should support HTTP proxies', async () => {
     const server = await startHTTPServer(
       (req, res) => {

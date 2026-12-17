@@ -81,6 +81,14 @@ describe('formdata (vitest browser)', () => {
     window.XMLHttpRequest = OriginalXMLHttpRequest;
   });
 
+  it('should preserve an empty field name in formToJSON', () => {
+    const formData = new FormData();
+    formData.append('undefined', 'literal');
+    formData.append('', 'empty');
+
+    expect(axios.formToJSON(formData)).toEqual({ undefined: 'literal', '': 'empty' });
+  });
+
   it('should allow FormData posting', async () => {
     const responsePromise = axios.postForm('/foo', {
       a: 'foo',

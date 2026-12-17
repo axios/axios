@@ -17,6 +17,38 @@ describe('formDataToJSON', () => {
     });
   });
 
+  it('should keep repeated empty field names separate from the literal "undefined"', () => {
+    const formData = new FormData();
+    formData.append('', 'first');
+    formData.append('undefined', 'literal');
+    formData.append('', 'second');
+
+    expect(formDataToJSON(formData)).toEqual({
+      '': ['first', 'second'],
+      undefined: 'literal',
+    });
+  });
+
+  it('should combine an empty name and root [] under the empty key in insertion order', () => {
+    const formData = new FormData();
+    formData.append('', 'first');
+    formData.append('[]', 'second');
+    formData.append('undefined', 'literal');
+
+    expect(formDataToJSON(formData)).toEqual({
+      '': ['first', 'second'],
+      undefined: 'literal',
+    });
+  });
+
+  it('should not treat a single dot as an empty field name', () => {
+    const formData = new FormData();
+    formData.append('.', 'dot');
+    formData.append('', 'empty');
+
+    expect(formDataToJSON(formData)).toEqual({ undefined: 'dot', '': 'empty' });
+  });
+
   it('should convert repeatable values as an array', () => {
     const formData = new FormData();
 

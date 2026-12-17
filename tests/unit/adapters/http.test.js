@@ -2353,7 +2353,10 @@ describe('supports http with nodejs', () => {
         const chunks = [];
         req.on('data', (chunk) => chunks.push(chunk));
         req.on('end', () => {
-          received.push(Buffer.concat(chunks).toString('utf8'));
+          received.push({
+            body: Buffer.concat(chunks).toString('utf8'),
+            contentLength: req.headers['content-length'],
+          });
           res.end('OK');
         });
       },
@@ -2361,11 +2364,39 @@ describe('supports http with nodejs', () => {
     );
 
     try {
-      for (const body of [0, false]) {
+      for (const body of [0, false, null, undefined]) {
         await axios.post(`http://localhost:${server.address().port}/`, body);
       }
 
-      assert.deepStrictEqual(received, ['0', 'false']);
+      assert.deepStrictEqual(received, [
+        { body: '0', contentLength: '1' },
+        { body: 'false', contentLength: '5' },
+        { body: '', contentLength: '0' },
+        { body: '', contentLength: '0' },
+      ]);
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not add Content-Length to an empty string body sent with Transfer-Encoding', async () => {
+    let headers;
+    const server = await startHTTPServer(
+      (req, res) => {
+        headers = req.headers;
+        req.resume();
+        req.on('end', () => res.end('OK'));
+      },
+      { port: SERVER_PORT }
+    );
+
+    try {
+      await axios.post(`http://localhost:${server.address().port}/`, '', {
+        headers: { 'Transfer-Encoding': 'chunked' },
+      });
+
+      assert.strictEqual(headers['transfer-encoding'], 'chunked');
+      assert.strictEqual(headers['content-length'], undefined);
     } finally {
       await stopHTTPServer(server);
     }

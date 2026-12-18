@@ -26,6 +26,39 @@ describe('helpers::combineURLs', () => {
     expect(combineURLs('https://api.github.com/users', '/')).toBe('https://api.github.com/users/');
   });
 
+  describe('base URL with a query string or fragment', () => {
+    it('should append the relative path before the base query string', () => {
+      expect(combineURLs('https://api.example.com/v1?x=1', 'users')).toBe(
+        'https://api.example.com/v1/users?x=1'
+      );
+      expect(combineURLs('https://api.example.com/v1/?x=1', '/users')).toBe(
+        'https://api.example.com/v1/users?x=1'
+      );
+      expect(combineURLs('/api?x=1', 'users')).toBe('/api/users?x=1');
+    });
+
+    it('should drop the base fragment', () => {
+      expect(combineURLs('https://api.example.com/v1#section', 'users')).toBe(
+        'https://api.example.com/v1/users'
+      );
+      expect(combineURLs('https://api.example.com/v1?x=1#section', 'users')).toBe(
+        'https://api.example.com/v1/users?x=1'
+      );
+    });
+
+    it('should merge the base query string with the relative query string', () => {
+      expect(combineURLs('https://api.example.com/v1?x=1', 'users?page=2')).toBe(
+        'https://api.example.com/v1/users?page=2&x=1'
+      );
+      expect(combineURLs('https://api.example.com/v1?x=1', 'users?page=2#top')).toBe(
+        'https://api.example.com/v1/users?page=2&x=1#top'
+      );
+      expect(combineURLs('https://api.example.com/v1?x=1', 'users#top')).toBe(
+        'https://api.example.com/v1/users?x=1#top'
+      );
+    });
+  });
+
   describe('slash-only base URL', () => {
     const origin = 'https://origin.example/app/page';
     const resolveHost = (url) => new URL(url, origin).host;

@@ -782,6 +782,107 @@ describe('AxiosHeaders', () => {
       assert.strictEqual(typeof headers.hasFoo, 'function');
       assert.strictEqual(headers.hasFoo(), true);
     });
+
+    it('should not overwrite built-in accessor descriptors when re-registered', () => {
+      const names = ['getContentType', 'setContentType', 'hasContentType'];
+      const originalDescriptors = Object.fromEntries(
+        names.map((name) => [name, Object.getOwnPropertyDescriptor(AxiosHeaders.prototype, name)])
+      );
+
+      try {
+        AxiosHeaders.accessor('Content-Type');
+        AxiosHeaders.accessor('content-type');
+
+        names.forEach((name) => {
+          assert.deepStrictEqual(
+            Object.getOwnPropertyDescriptor(AxiosHeaders.prototype, name),
+            originalDescriptors[name]
+          );
+        });
+
+        const headers = new AxiosHeaders({ 'Content-Type': 'application/json' });
+        headers.set('getContentType', 'literal-value');
+
+        assert.strictEqual(headers.get('getContentType'), 'literal-value');
+        assert.strictEqual(headers.getContentType(), 'application/json');
+      } finally {
+        names.forEach((name) => {
+          Object.defineProperty(AxiosHeaders.prototype, name, originalDescriptors[name]);
+        });
+      }
+    });
+
+    it('should preserve existing custom accessors across repeated calls', () => {
+      class CustomHeaders extends AxiosHeaders {}
+
+      CustomHeaders.accessor('X-First');
+      const firstGetter = CustomHeaders.prototype.getXFirst;
+
+      CustomHeaders.accessor('X-Second');
+      CustomHeaders.accessor('x-first');
+
+      assert.strictEqual(CustomHeaders.prototype.getXFirst, firstGetter);
+
+      const headers = new CustomHeaders({ 'X-First': '1', 'X-Second': '2' });
+      assert.strictEqual(headers.getXFirst(), '1');
+      assert.strictEqual(headers.getXSecond(), '2');
+    });
+
+    it('should isolate custom accessor registrations between parent and subclasses', () => {
+      class ParentHeaders extends AxiosHeaders {}
+      class ChildA extends ParentHeaders {}
+      class ChildB extends ParentHeaders {}
+
+      ChildA.accessor('X-Scoped');
+      ChildA.accessor('Content-Type');
+
+      assert.strictEqual(typeof ChildA.prototype.getXScoped, 'function');
+      assert.strictEqual(ParentHeaders.prototype.getXScoped, undefined);
+      assert.strictEqual(ChildB.prototype.getXScoped, undefined);
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(ChildA.prototype, 'getContentType'), false);
+
+      const childA = new ChildA({ 'Content-Type': 'text/plain', 'X-Scoped': 'a' });
+      childA.set('getContentType', 'literal-value');
+      assert.strictEqual(childA.getContentType(), 'text/plain');
+      assert.strictEqual(childA.getXScoped(), 'a');
+
+      ChildB.accessor('X-Scoped');
+      assert.strictEqual(typeof ChildB.prototype.getXScoped, 'function');
+      assert.strictEqual(new ChildB({ 'X-Scoped': 'b' }).getXScoped(), 'b');
+
+      ParentHeaders.accessor('X-Scoped');
+      assert.strictEqual(typeof ParentHeaders.prototype.getXScoped, 'function');
+      assert.strictEqual(new ParentHeaders({ 'X-Scoped': 'parent' }).getXScoped(), 'parent');
+    });
+
+    it('should register accessors for header names present on Object.prototype', () => {
+      class ProtoKeyHeaders extends AxiosHeaders {}
+
+      ProtoKeyHeaders.accessor('constructor');
+
+      assert.strictEqual(typeof ProtoKeyHeaders.prototype.getConstructor, 'function');
+      const headers = new ProtoKeyHeaders({ constructor: 'custom-ctor' });
+      assert.strictEqual(headers.getConstructor(), 'custom-ctor');
+
+      Object.prototype['x-polluted-accessor'] = true;
+      try {
+        ProtoKeyHeaders.accessor('X-Polluted-Accessor');
+        assert.strictEqual(typeof ProtoKeyHeaders.prototype.getXPollutedAccessor, 'function');
+        const pollutedHeaders = new ProtoKeyHeaders({ 'X-Polluted-Accessor': 'ok' });
+        assert.strictEqual(pollutedHeaders.getXPollutedAccessor(), 'ok');
+      } finally {
+        delete Object.prototype['x-polluted-accessor'];
+      }
+    });
+
+    it('should ignore empty or nullish header names', () => {
+      class EmptyNameHeaders extends AxiosHeaders {}
+      const beforeKeys = Object.getOwnPropertyNames(EmptyNameHeaders.prototype);
+
+      EmptyNameHeaders.accessor(['', '   ', null, undefined]);
+
+      assert.deepStrictEqual(Object.getOwnPropertyNames(EmptyNameHeaders.prototype), beforeKeys);
+    });
   });
 
   describe('encoding accessors', () => {

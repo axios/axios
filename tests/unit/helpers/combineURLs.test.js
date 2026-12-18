@@ -72,6 +72,33 @@ describe('helpers::combineURLs', () => {
         'https://api.example.com/v1/users?flag'
       );
     });
+
+    it('should preserve empty query components in the relative URL', () => {
+      expect(combineURLs('https://api.example.com/v1?x=1', 'users?foo=1&&bar=2')).toBe(
+        'https://api.example.com/v1/users?foo=1&&bar=2&x=1'
+      );
+      expect(combineURLs('https://api.example.com/v1?x=1', 'users?&&x=2')).toBe(
+        'https://api.example.com/v1/users?&&x=1'
+      );
+    });
+
+    it('should not let raw whitespace in a relative key bypass the conflict check', () => {
+      // URL parsers strip tabs/newlines, so `to\tken` would reach the
+      // server as `token` and shadow the base value under first-value
+      // parsing if it were kept.
+      expect(
+        combineURLs('https://api.example.com/v1?token=base', 'users?to\tken=evil&page=2')
+      ).toBe('https://api.example.com/v1/users?page=2&token=base');
+      expect(
+        combineURLs('https://api.example.com/v1?token=base', 'users?to\nken=evil')
+      ).toBe('https://api.example.com/v1/users?token=base');
+      expect(
+        combineURLs('https://api.example.com/v1?token=base', 'users?to\rken=evil')
+      ).toBe('https://api.example.com/v1/users?token=base');
+      expect(
+        combineURLs('https://api.example.com/v1?to\tken=base', 'users?token=evil')
+      ).toBe('https://api.example.com/v1/users?to\tken=base');
+    });
   });
 
   describe('slash-only base URL', () => {

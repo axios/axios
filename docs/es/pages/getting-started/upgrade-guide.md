@@ -2,6 +2,16 @@
 
 Esta guía tiene como objetivo ayudarte a actualizar tu proyecto de una versión del framework a otra. Se recomienda leer las notas de la versión de cada versión mayor desde la que estás migrando, ya que pueden contener información importante sobre cambios que rompen la compatibilidad.
 
+## Actualización a v1.22.0
+
+### URL de solicitud nula o indefinida
+
+Las solicitudes cuya `url` es `null` o `undefined`, sin `baseURL`, ahora se rechazan con `ERR_INVALID_URL` en los adaptadores integrados antes de enviar nada. `axios.getUri()` aplica la misma comprobación: `getUri({ params })` sin url devolvía antes una cadena con solo la consulta, como `?foo=bar`, y `getUri()` sin url ni `baseURL` devolvía `undefined`. Ahora ambos lanzan un error. Si dependías de alguno de estos comportamientos, pasa `url: ''` o establece `baseURL`. Un adaptador personalizado, o un `socketPath` en el adaptador HTTP de Node.js, sigue proporcionando el destino. Consulta [`getUri`](/es/pages/advanced/request-method-aliases#geturi).
+
+### Tipos de los atajos `Content-Encoding` y `Accept-Encoding`
+
+`getContentEncoding()` y `getAcceptEncoding()` ahora tienen los mismos tipos que `AxiosHeaders#get`, y `getContentEncoding()` ya no acepta comparadores de tipo cadena, que siempre lanzaban un error en tiempo de ejecución. El código TypeScript que dependía del antiguo tipo de retorno `RegExpExecArray | null` puede necesitar acotar el resultado o pasar un analizador compatible. Consulta [Atajos](/es/pages/advanced/header-methods#atajos).
+
 ## Actualización a v1.21.0
 
 ### Instancias de clases personalizadas como valores predeterminados de encabezados
@@ -113,17 +123,17 @@ axios.create({
 
 **Los parámetros con valor `null` o `undefined`** ahora se manejan de forma consistente: los valores `null` se serializan como cadenas vacías, mientras que los valores `undefined` se omiten completamente.
 
-Para ver todas las opciones de configuración de serialización de parámetros, consulta la página de [Configuración de solicitud](/pages/advanced/request-config).
+Para ver todas las opciones de configuración de serialización de parámetros, consulta la página de [Configuración de solicitud](/es/pages/advanced/request-config).
 
 ### Los internos ya no se exportan
 
 Hemos decidido dejar de exportar los internos de axios. Esto significa que deberás actualizar tu código para usar únicamente la API pública de axios. Este cambio se realizó para simplificar la API y reducir la superficie expuesta de axios, permitiéndonos modificar los internos sin declararlos como cambios que rompen la compatibilidad.
 
-Consulta la [Referencia de la API](/pages/advanced/api-reference) en este sitio para obtener la información más actualizada sobre la API pública de axios.
+Consulta la [Referencia de la API](/es/pages/advanced/api-reference) en este sitio para obtener la información más actualizada sobre la API pública de axios.
 
 ### Configuración de solicitud
 
-Hemos realizado cambios en el objeto de configuración de solicitud. Consulta la [referencia de configuración](/pages/advanced/request-config) en este sitio para obtener la información más actualizada.
+Hemos realizado cambios en el objeto de configuración de solicitud. Consulta la [referencia de configuración](/es/pages/advanced/request-config) en este sitio para obtener la información más actualizada.
 
 ### Cambios que rompen la compatibilidad no cubiertos
 

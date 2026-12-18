@@ -6,7 +6,7 @@ axios 尽量遵循 RFC 7231 和 RFC 5789 规范，别名方法与这些规范中
 
 ### `axios`
 
-axios 可以通过仅传入配置对象来发起 HTTP 请求，完整的配置对象文档见[此处](/pages/advanced/request-config)。
+axios 可以通过仅传入配置对象来发起 HTTP 请求，完整的配置对象文档见[此处](/zh/pages/advanced/request-config)。
 
 ```ts
 axios<T, R, D, P>(
@@ -107,7 +107,9 @@ QUERY 方法目前由 IETF 的 [Internet-Draft](https://datatracker.ietf.org/doc
 
 ### `getUri`
 
-`getUri` 方法返回给定配置在不实际发起请求的情况下会发送的 URL。它会应用 `baseURL`、`paramsSerializer` 和 `params`，因此你拿到的字符串与 axios 实际发出的 URL 相同。可用于构建链接、调试序列化逻辑，或在另一个请求中复用解析后的 URL。
+`getUri` 方法在不发起请求的情况下为给定配置构建 URL。它会应用 `baseURL`、`params` 和 `paramsSerializer`，并执行与请求相同的 url 检查。可用于构建链接、调试序列化逻辑，或在另一个请求中复用解析后的 URL。
+
+`getUri` 不会运行请求拦截器，因此拦截器设置的 url、`params` 或 `baseURL` 不会反映在结果中。
 
 ```ts
 axios.getUri(config?: AxiosRequestConfig): string;
@@ -125,6 +127,16 @@ const url = axios.getUri({
 ::: tip
 在实例上调用 `getUri`（`instance.getUri(config)`）会继承该实例的 `baseURL`、`params` 和 `paramsSerializer` 默认值。
 :::
+
+当 url 为 `null` 或 `undefined` 且未设置 `baseURL` 时，axios 会像处理请求一样先解析适配器：未知的适配器名称会抛出不带 `code` 的 `AxiosError`（`Unknown adapter`），在当前环境中不可用的适配器（例如 Node.js 中的 `xhr`）会抛出 `ERR_NOT_SUPPORT`。对于内置适配器，`getUri` 随后会抛出代码为 `ERR_INVALID_URL` 的 `AxiosError`，与请求被拒绝的方式相同。自定义适配器，或由 Node.js HTTP 适配器处理的 `socketPath`，可以免于这项检查，但不会为 `getUri` 提供 URL：`getUri` 仍然根据 `url` 和 `params` 构建结果，因此会返回 `null`、`undefined` 或仅包含查询字符串的值，例如 `?q=1`。空字符串 url 仍然被接受。由于拦截器不会运行，url 只会由拦截器设置的配置也会使 `getUri` 抛出错误。
+
+```js
+axios.getUri({ params: { q: 1 } });
+// 抛出 AxiosError (ERR_INVALID_URL)
+
+axios.getUri({ url: "", params: { q: 1 } });
+// "?q=1"
+```
 
 ## 表单数据快捷方法
 
@@ -172,5 +184,5 @@ await axios.patchForm("/api/users/1", {
 ```
 
 ::: tip
-`postForm`、`putForm` 和 `patchForm` 接受与基础方法相同的所有数据类型——普通对象、`FormData`、`FileList` 以及 `HTMLFormElement`。更多示例请参阅[文件上传](/pages/advanced/file-posting)。
+`postForm`、`putForm` 和 `patchForm` 接受与基础方法相同的所有数据类型——普通对象、`FormData`、`FileList` 以及 `HTMLFormElement`。更多示例请参阅[文件上传](/zh/pages/advanced/file-posting)。
 :::

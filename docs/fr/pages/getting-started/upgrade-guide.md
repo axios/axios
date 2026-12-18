@@ -2,6 +2,16 @@
 
 Ce guide a pour but de vous aider à migrer votre projet d'une version du framework à une autre. Il est recommandé de lire les notes de version de chaque version majeure que vous migrez, car elles peuvent contenir des informations importantes sur les changements incompatibles.
 
+## Migration vers v1.22.0
+
+### URL de requête `null` ou `undefined`
+
+Les requêtes dont l'`url` vaut `null` ou `undefined`, sans `baseURL`, sont désormais rejetées avec `ERR_INVALID_URL` par les adaptateurs intégrés avant tout envoi. `axios.getUri()` applique la même vérification : `getUri({ params })` sans url retournait auparavant une chaîne ne contenant que la query string, comme `?foo=bar`, et `getUri()` sans url ni `baseURL` retournait `undefined`. Les deux lèvent désormais une erreur. Si vous dépendiez de l'un de ces comportements, passez `url: ''` ou définissez `baseURL`. Un adaptateur personnalisé, ou un `socketPath` avec l'adaptateur HTTP de Node.js, fournit toujours la destination. Consultez [`getUri`](/fr/pages/advanced/request-method-aliases#geturi).
+
+### Types des raccourcis `Content-Encoding` et `Accept-Encoding`
+
+`getContentEncoding()` et `getAcceptEncoding()` sont désormais typés comme `AxiosHeaders#get`, et `getContentEncoding()` n'accepte plus les matchers de type chaîne, qui levaient toujours une erreur à l'exécution. Le code TypeScript qui s'appuyait sur l'ancien type de retour `RegExpExecArray | null` peut devoir affiner le résultat ou passer un analyseur pris en charge. Consultez [Raccourcis](/fr/pages/advanced/header-methods#raccourcis).
+
 ## Migration vers v1.21.0
 
 ### Instances de classes personnalisées comme valeurs par défaut des en-têtes
@@ -113,17 +123,17 @@ axios.create({
 
 **Les paramètres `null` et `undefined`** sont désormais gérés de manière cohérente : les valeurs `null` sont sérialisées comme des chaînes vides, tandis que les valeurs `undefined` sont entièrement omises.
 
-Pour les options complètes de configuration de la sérialisation des paramètres, consultez la page [Configuration de requête](/pages/advanced/request-config).
+Pour les options complètes de configuration de la sérialisation des paramètres, consultez la page [Configuration de requête](/fr/pages/advanced/request-config).
 
 ### Les éléments internes ne sont plus exportés
 
 Nous avons décidé de ne plus exporter les éléments internes d'axios. Vous devrez donc mettre à jour votre code pour n'utiliser que l'API publique d'axios. Cette modification a été apportée pour simplifier l'API et réduire la surface exposée d'axios, nous permettant ainsi d'effectuer des modifications internes sans les déclarer comme des changements incompatibles.
 
-Veuillez consulter la [référence API](/pages/advanced/api-reference) sur ce site pour obtenir les dernières informations sur l'API publique d'axios.
+Veuillez consulter la [référence API](/fr/pages/advanced/api-reference) sur ce site pour obtenir les dernières informations sur l'API publique d'axios.
 
 ### Configuration de requête
 
-Nous avons apporté des modifications à l'objet de configuration de requête. Veuillez consulter la [référence de configuration](/pages/advanced/request-config) sur ce site pour obtenir les dernières informations.
+Nous avons apporté des modifications à l'objet de configuration de requête. Veuillez consulter la [référence de configuration](/fr/pages/advanced/request-config) sur ce site pour obtenir les dernières informations.
 
 ### Changements incompatibles non répertoriés
 

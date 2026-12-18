@@ -36,6 +36,12 @@ bun add axios
 deno install npm:axios
 ```
 
+#### Avec vlt
+
+```bash
+vlt install axios
+```
+
 #### Avec jsDelivr
 
 Lors de l'utilisation de jsDelivr, nous recommandons d'utiliser la version minifiée ainsi que d'épingler le numéro de version afin d'éviter des changements inattendus. Si vous souhaitez utiliser la dernière version, vous pouvez le faire en omettant le numéro de version. Ceci est fortement déconseillé en production car cela peut entraîner des modifications inattendues dans votre application.
@@ -114,7 +120,7 @@ const response = await axios.get("https://example.com/data", {
 });
 ```
 
-Voir [`timeout` dans la configuration de requête](/pages/advanced/request-config#timeout) et [Gestion des erreurs](/pages/advanced/error-handling) pour les codes `ECONNABORTED` / `ETIMEDOUT` correspondants.
+Voir [`timeout` dans la configuration de requête](/fr/pages/advanced/request-config#timeout) et [Gestion des erreurs](/fr/pages/advanced/error-handling) pour les codes `ECONNABORTED` / `ETIMEDOUT` correspondants.
 :::
 
 ## Prochaines étapes

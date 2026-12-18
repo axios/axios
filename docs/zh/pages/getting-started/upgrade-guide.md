@@ -2,6 +2,16 @@
 
 本指南旨在帮助你将项目从旧版本升级到新版本。建议阅读每个主要版本的发布说明，其中可能包含关于破坏性变更的重要信息。
 
+## 升级到 v1.22.0
+
+### 值为空的请求 url
+
+对于 `url` 为 `null` 或 `undefined` 且未设置 `baseURL` 的请求，内置适配器现在会在发送任何内容之前以 `ERR_INVALID_URL` 拒绝。`axios.getUri()` 也会执行相同的检查：过去，不带 url 的 `getUri({ params })` 会返回仅包含查询字符串的结果（例如 `?foo=bar`），而既没有 url 也没有 `baseURL` 的 `getUri()` 会返回 `undefined`。现在两者都会抛出错误。如果你依赖这两种行为之一，请传入 `url: ''` 或设置 `baseURL`。自定义适配器，或 Node.js HTTP 适配器上的 `socketPath`，仍会提供请求目标。参阅 [`getUri`](/zh/pages/advanced/request-method-aliases#geturi)。
+
+### `Content-Encoding` 和 `Accept-Encoding` 快捷方法的类型
+
+`getContentEncoding()` 和 `getAcceptEncoding()` 现在的类型与 `AxiosHeaders#get` 一致，并且 `getContentEncoding()` 不再接受字符串匹配器（这种用法在运行时总是会抛出错误）。依赖旧的 `RegExpExecArray | null` 返回类型的 TypeScript 代码可能需要收窄结果类型，或传入受支持的解析器。参阅[快捷方法](/zh/pages/advanced/header-methods#快捷方法)。
+
 ## 升级到 v1.21.0
 
 ### 将自定义类实例用作请求头默认值
@@ -113,17 +123,17 @@ axios.create({
 
 **`null` 和 `undefined` 参数**的处理方式现在已统一：`null` 值序列化为空字符串，而 `undefined` 值则被完全忽略。
 
-关于参数序列化配置的完整选项，请参阅[请求配置](/pages/advanced/request-config)页面。
+关于参数序列化配置的完整选项，请参阅[请求配置](/zh/pages/advanced/request-config)页面。
 
 ### 内部模块不再导出
 
 我们决定不再导出 axios 的内部模块，你需要将代码更新为仅使用 axios 的公开 API。此变更旨在简化 API，缩小 axios 的接口范围，使我们能够在不声明破坏性变更的情况下修改内部实现。
 
-请查阅本站的 [API 参考](/pages/advanced/api-reference)，获取最新的公开 API 信息。
+请查阅本站的 [API 参考](/zh/pages/advanced/api-reference)，获取最新的公开 API 信息。
 
 ### 请求配置
 
-我们对请求配置对象进行了调整，请查阅本站的[配置参考](/pages/advanced/request-config)获取最新信息。
+我们对请求配置对象进行了调整，请查阅本站的[配置参考](/zh/pages/advanced/request-config)获取最新信息。
 
 ### 遗漏的破坏性变更
 

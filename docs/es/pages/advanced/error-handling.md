@@ -17,9 +17,10 @@ A continuación se lista una relación de posibles errores identificados por axi
 | ------------------------- | --------------------------------------------------------------------------------------------- |
 | ERR_BAD_OPTION_VALUE      | Valor inválido o no compatible proporcionado en la configuración de axios.                    |
 | ERR_BAD_OPTION            | Opción inválida proporcionada en la configuración de axios.                                   |
-| ECONNABORTED              | Generalmente indica que la solicitud ha expirado (salvo que `transitional.clarifyTimeoutError` esté activado) o fue abortada por el navegador o un complemento del mismo. |
-| ETIMEDOUT                 | La solicitud expiró al superar el límite de tiempo predeterminado de axios. Se debe activar `transitional.clarifyTimeoutError` en `true`, de lo contrario se lanzará un error genérico `ECONNABORTED`. |
-| ERR_NETWORK               | Problema relacionado con la red. En el navegador, este error también puede ser causado por una violación de la política [CORS](https://developer.mozilla.org/ru/docs/Web/HTTP/Guides/CORS) o [Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content). El navegador no permite que el código JS aclare la razón real del error por motivos de seguridad; por eso, revisa la consola. |
+| ECONNABORTED              | Los adaptadores `http` y `xhr` usan este código por defecto cuando se agota el tiempo de espera. El adaptador `xhr` también puede usarlo cuando el navegador aborta una solicitud. |
+| ETIMEDOUT                 | Para los errores de tiempo de espera de Axios, el adaptador `fetch` usa este código independientemente de `transitional.clarifyTimeoutError`. Los adaptadores `http` y `xhr` lo usan cuando esa opción vale `true`. |
+| ECONNREFUSED              | El servidor rechazó la conexión. Lo establece el adaptador `http` de Node.js, con el error original del sistema en `error.cause`; los adaptadores `xhr` y `fetch` informan `ERR_NETWORK` en su lugar. |
+| ERR_NETWORK               | Problema relacionado con la red. En el navegador, este error también puede ser causado por una violación de la política [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) o [Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content). El navegador no permite que el código JS aclare la razón real del error por motivos de seguridad; por eso, revisa la consola. |
 | ERR_FR_TOO_MANY_REDIRECTS | La solicitud fue redirigida demasiadas veces; supera el número máximo de redirecciones especificado en la configuración de axios. |
 | ERR_DEPRECATED            | Se usó una característica o método obsoleto en axios.                                         |
 | ERR_BAD_RESPONSE          | La respuesta no puede ser analizada correctamente o tiene un formato inesperado. Generalmente relacionado con una respuesta con código de estado `5xx`. |
@@ -27,7 +28,7 @@ A continuación se lista una relación de posibles errores identificados por axi
 | ERR_CANCELED              | La característica o método fue cancelado explícitamente por el usuario usando un AbortSignal (o un CancelToken). |
 | ERR_NOT_SUPPORT           | Característica o método no compatible en el entorno actual de axios.                          |
 | ERR_INVALID_URL           | URL inválida proporcionada para la solicitud de axios.                                        |
-| ERR_FORM_DATA_DEPTH_EXCEEDED | Un objeto excede el `maxDepth` configurado al serializar `params` o datos de formulario. El límite predeterminado es de 100 niveles. Consulta [`paramsSerializer`](/pages/advanced/request-config#paramsserializer) y [`formSerializer`](/pages/advanced/request-config#formserializer). |
+| ERR_FORM_DATA_DEPTH_EXCEEDED | Un objeto excede el `maxDepth` configurado al serializar `params` o datos de formulario. El límite predeterminado es de 100 niveles. Convertir FormData a JSON, con `axios.formToJSON()` o al enviar un `FormData` conforme a la especificación (con un método `entries()`) o un formulario HTML con `Content-Type: application/json`, tiene un límite fijo de 100 niveles que `maxDepth` no modifica. Consulta [`paramsSerializer`](/es/pages/advanced/request-config#paramsserializer) y [`formSerializer`](/es/pages/advanced/request-config#formserializer). |
 
 ## Manejo de errores
 
@@ -66,7 +67,7 @@ Invalid URL "https:example.com": missing "//" after protocol
 
 Este comportamiento impide que las URL malformadas eludan `baseURL` o las listas de direcciones permitidas. La URL incluida en el mensaje se normaliza eliminando caracteres de control y oculta las credenciales, los valores de parámetros de consulta y el contenido del fragmento. Conserva el esquema, host, ruta y nombres de parámetros para que la solicitud siga siendo identificable. Esta ocultación del mensaje es incondicional porque `AxiosError.message` siempre forma parte de `toJSON()`; la opción `redact` de la configuración no puede limpiar un mensaje ya creado.
 
-Usando la opción de configuración `validateStatus`, puedes sobreescribir la condición predeterminada (status >= 200 && status < 300) y definir los códigos HTTP que deben lanzar un error.
+Usa la opción de configuración `validateStatus` para sobrescribir la condición predeterminada (`status >= 200 && status < 300`). Para las respuestas con un código de estado HTTP, devuelve `true` para resolver la promesa de la respuesta, o `false` para rechazarla.
 
 ```js
 axios.get("/user/12345", {
@@ -75,6 +76,8 @@ axios.get("/user/12345", {
   },
 });
 ```
+
+En este ejemplo, una respuesta `404` resuelve la promesa, mientras que una respuesta `500` la rechaza.
 
 Usando el método `toJSON`, puedes obtener un objeto con más información sobre el error.
 
@@ -149,7 +152,7 @@ Ten en cuenta lo siguiente:
 
 ## Manejo de tiempos de espera
 
-Cuando una solicitud excede su `timeout` configurado, axios rechaza con `ECONNABORTED` por defecto. Establece `transitional.clarifyTimeoutError: true` para recibir `ETIMEDOUT` en su lugar, lo que facilita distinguir los errores de tiempo de espera de otros abortos.
+Para los errores de tiempo de espera de Axios, los adaptadores `http` y `xhr` rechazan la solicitud con `ECONNABORTED` por defecto. Configura `transitional.clarifyTimeoutError: true` para recibir `ETIMEDOUT` de esos adaptadores. El adaptador `fetch` usa `ETIMEDOUT` independientemente de esta opción.
 
 ```js
 async function fetchWithTimeout() {
@@ -157,7 +160,7 @@ async function fetchWithTimeout() {
     const response = await axios.get("https://example.com/data", {
       timeout: 5000, // 5 segundos
       transitional: {
-        // establecer en true si prefieres ETIMEDOUT en lugar de ECONNABORTED
+        // Usar ETIMEDOUT cuando se agota el tiempo de espera en los adaptadores http y xhr.
         clarifyTimeoutError: true,
       },
     });
@@ -180,5 +183,5 @@ async function fetchWithTimeout() {
 ```
 
 ::: tip Establece siempre un `timeout` en producción
-Sin uno, una solicitud detenida puede colgarse indefinidamente. Consulta [`timeout`](/pages/advanced/request-config#timeout) y [`transitional.clarifyTimeoutError`](/pages/advanced/request-config#transitional) para las opciones de configuración correspondientes.
+Sin uno, una solicitud detenida puede colgarse indefinidamente. Consulta [`timeout`](/es/pages/advanced/request-config#timeout) y [`transitional.clarifyTimeoutError`](/es/pages/advanced/request-config#transitional) para las opciones de configuración correspondientes.
 :::

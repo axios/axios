@@ -1,17 +1,28 @@
 /* eslint-disable no-prototype-builtins */
-import { afterEach, describe, it } from 'vitest';
+import { afterEach, beforeAll, describe, it } from 'vitest';
 import assert from 'assert';
+import fs from 'fs';
 import http from 'http';
+import os from 'os';
+import path from 'path';
 import vm from 'node:vm';
 import utils from '../../lib/utils.js';
 import mergeConfig from '../../lib/core/mergeConfig.js';
 import defaults from '../../lib/defaults/index.js';
 import AxiosError from '../../lib/core/AxiosError.js';
+import { startHTTPServer, stopHTTPServer } from '../setup/server.js';
 import AxiosHeaders from '../../lib/core/AxiosHeaders.js';
 import resolveConfig from '../../lib/helpers/resolveConfig.js';
 import axios from '../../index.js';
 
 describe('Prototype Pollution Protection', () => {
+  // The shared server helper builds its TLS certificate in the background when
+  // it is imported. Wait for that to finish before any test sets a property on
+  // Object.prototype, which would break the certificate build.
+  beforeAll(async () => {
+    await stopHTTPServer(await startHTTPServer(() => {}));
+  });
+
   afterEach(() => {
     // Clean up any pollution that might have occurred.
     delete Object.prototype.polluted;
@@ -63,6 +74,15 @@ describe('Prototype Pollution Protection', () => {
     delete Object.prototype.headers;
     delete Object.prototype.createConnection;
     delete Object.prototype.customNested;
+    delete Object.prototype.synchronous;
+    delete Object.prototype.runWhen;
+    delete Object.prototype.followRedirects;
+    delete Object.prototype.trackRedirects;
+    delete Object.prototype.pathname;
+    delete Object.prototype.search;
+    delete Object.prototype.hash;
+    delete Object.prototype.query;
+    delete Object.prototype.slashes;
   });
 
   describe('utils.merge', () => {
@@ -449,6 +469,32 @@ describe('Prototype Pollution Protection', () => {
         assert.strictEqual(response.data, 'ok');
       } finally {
         await new Promise((resolve) => server.close(resolve));
+      }
+    }, 10000);
+  });
+
+  describe('http adapter inherited socketPath', () => {
+    it('should pass an own inert socketPath option when one is inherited', async () => {
+      const server = await startHTTPServer((req, res) => res.end('ok'));
+
+      try {
+        Object.prototype.socketPath = '/tmp/axios-should-never-be-used.sock';
+
+        const response = await axios.get(`http://127.0.0.1:${server.address().port}/`, {
+          proxy: false,
+          transport: {
+            request(options, handleResponse) {
+              assert.strictEqual(Object.prototype.hasOwnProperty.call(options, 'socketPath'), true);
+              assert.strictEqual(options.socketPath, undefined);
+              return http.request(options, handleResponse);
+            },
+          },
+        });
+
+        assert.strictEqual(response.data, 'ok');
+      } finally {
+        delete Object.prototype.socketPath;
+        await stopHTTPServer(server);
       }
     }, 10000);
   });
@@ -1615,5 +1661,490 @@ describe('Prototype Pollution Protection', () => {
         await stop(server);
       }
     }, 10000);
+  });
+
+  describe('interceptor options', () => {
+    function stubAdapter(store) {
+      return (config) => {
+        store.config = config;
+        return Promise.resolve({
+          data: null,
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+          request: {},
+        });
+      };
+    }
+
+    it('should only read synchronous and runWhen from the options object itself', () => {
+      const instance = axios.create();
+
+      Object.prototype.synchronous = true;
+      Object.prototype.runWhen = () => false;
+
+      instance.interceptors.request.use((config) => config, null, {});
+
+      const handler = instance.interceptors.request.handlers[0];
+
+      assert.strictEqual(handler.synchronous, false);
+      assert.strictEqual(handler.runWhen, null);
+    });
+
+    it('should still run an asynchronous interceptor when synchronous is set on Object.prototype', async () => {
+      const store = {};
+      const instance = axios.create({ adapter: stubAdapter(store) });
+
+      Object.prototype.synchronous = true;
+
+      instance.interceptors.request.use(
+        (config) =>
+          new Promise((resolve) => {
+            setTimeout(() => {
+              config.headers['X-Async'] = 'yes';
+              resolve(config);
+            }, 0);
+          }),
+        null,
+        {}
+      );
+
+      await instance.get('http://example.com/');
+
+      assert.strictEqual(store.config.headers['X-Async'], 'yes');
+    });
+
+    it('should not skip an interceptor when runWhen is set on Object.prototype', async () => {
+      const store = {};
+      const instance = axios.create({ adapter: stubAdapter(store) });
+
+      Object.prototype.runWhen = () => false;
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Interceptor'] = 'ran';
+          return config;
+        },
+        null,
+        { synchronous: true }
+      );
+
+      await instance.get('http://example.com/');
+
+      assert.strictEqual(store.config.headers['X-Interceptor'], 'ran');
+    });
+
+    it('should still honour explicit synchronous and runWhen options', async () => {
+      const store = {};
+      const instance = axios.create({ adapter: stubAdapter(store) });
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Skipped'] = 'ran';
+          return config;
+        },
+        null,
+        { synchronous: true, runWhen: () => false }
+      );
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Run'] = 'ran';
+          return config;
+        },
+        null,
+        { synchronous: true, runWhen: () => true }
+      );
+
+      const handlers = instance.interceptors.request.handlers;
+      assert.strictEqual(handlers[0].synchronous, true);
+      assert.strictEqual(typeof handlers[1].runWhen, 'function');
+
+      await instance.get('http://example.com/');
+
+      assert.strictEqual(store.config.headers['X-Skipped'], undefined);
+      assert.strictEqual(store.config.headers['X-Run'], 'ran');
+    });
+
+    it('should honour options from a class instance or a template object', async () => {
+      const store = {};
+      const instance = axios.create({ adapter: stubAdapter(store) });
+
+      class InterceptorOptions {
+        get synchronous() {
+          return true;
+        }
+
+        runWhen() {
+          return false;
+        }
+      }
+
+      Object.prototype.synchronous = false;
+      Object.prototype.runWhen = () => true;
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Class'] = 'ran';
+          return config;
+        },
+        null,
+        new InterceptorOptions()
+      );
+
+      instance.interceptors.request.use(
+        (config) => {
+          config.headers['X-Template'] = 'ran';
+          return config;
+        },
+        null,
+        Object.create({ synchronous: true, runWhen: () => false })
+      );
+
+      const handlers = instance.interceptors.request.handlers;
+      assert.strictEqual(handlers[0].synchronous, true);
+      assert.strictEqual(handlers[1].synchronous, true);
+
+      await instance.get('http://example.com/');
+
+      assert.strictEqual(store.config.headers['X-Class'], undefined);
+      assert.strictEqual(store.config.headers['X-Template'], undefined);
+    });
+  });
+
+  describe('redirect options passed to follow-redirects', () => {
+    const servers = [];
+
+    // Listens on a free port by default. Pass a path to listen on a socket.
+    async function listen(handler, address) {
+      const server = await startHTTPServer(handler, address === undefined ? {} : { port: address });
+      servers.push(server);
+      return server;
+    }
+
+    afterEach(async () => {
+      await Promise.all(servers.splice(0).map((server) => stopHTTPServer(server)));
+    });
+
+    const origin = (server) => 'http://127.0.0.1:' + server.address().port;
+
+    // Redirects /a/start to the relative location "next" and records each hit.
+    function relativeRedirectServer(hits, address) {
+      return listen((req, res) => {
+        hits.push({ url: req.url, host: req.headers.host });
+        if (req.url === '/a/start') {
+          res.writeHead(302, { Location: 'next' });
+          res.end();
+          return;
+        }
+        res.end('DONE');
+      }, address);
+    }
+
+    // Redirects /a/1 to "2" and /a/2 to "3", both relative, and records each hit.
+    function relativeChainServer(hits) {
+      return listen((req, res) => {
+        hits.push({ url: req.url, authorization: req.headers.authorization });
+        if (req.url === '/a/1' || req.url === '/a/2') {
+          res.writeHead(302, { Location: String(Number(req.url.slice(3)) + 1) });
+          res.end();
+          return;
+        }
+        res.end('DONE');
+      });
+    }
+
+    it('should resolve a relative redirect against the real host when host is set on Object.prototype', async () => {
+      const legitHits = [];
+      const otherHits = [];
+
+      // Servers are constructed before any pollution is applied.
+      const legit = await listen((req, res) => {
+        legitHits.push({ url: req.url, authorization: req.headers.authorization });
+        if (req.url === '/start') {
+          res.writeHead(302, { Location: '/next' });
+          res.end();
+          return;
+        }
+        res.end('LEGIT');
+      });
+      const other = await listen((req, res) => {
+        otherHits.push({ url: req.url, authorization: req.headers.authorization });
+        res.end('OTHER');
+      });
+
+      Object.prototype.host = '127.0.0.1:' + other.address().port;
+
+      const response = await axios.get(origin(legit) + '/start', {
+        proxy: false,
+        headers: { Authorization: 'Bearer token' },
+      });
+
+      assert.strictEqual(response.data, 'LEGIT');
+      assert.deepStrictEqual(legitHits, [
+        { url: '/start', authorization: 'Bearer token' },
+        { url: '/next', authorization: 'Bearer token' },
+      ]);
+      assert.deepStrictEqual(otherHits, []);
+    });
+
+    it('should keep every hop of a relative redirect chain on the real host when host is set on Object.prototype', async () => {
+      const legitHits = [];
+      const otherHits = [];
+      const legit = await relativeChainServer(legitHits);
+      const other = await listen((req, res) => {
+        otherHits.push({ url: req.url, authorization: req.headers.authorization });
+        res.end('OTHER');
+      });
+
+      Object.prototype.host = '127.0.0.1:' + other.address().port;
+
+      const response = await axios.get(origin(legit) + '/a/1', {
+        proxy: false,
+        headers: { Authorization: 'Bearer token' },
+      });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(legitHits, [
+        { url: '/a/1', authorization: 'Bearer token' },
+        { url: '/a/2', authorization: 'Bearer token' },
+        { url: '/a/3', authorization: 'Bearer token' },
+      ]);
+      assert.deepStrictEqual(otherHits, []);
+    });
+
+    it('should keep following redirects when followRedirects is set on Object.prototype', async () => {
+      const server = await listen((req, res) => {
+        if (req.url === '/start') {
+          res.writeHead(302, { Location: '/next' });
+          res.end();
+          return;
+        }
+        res.end('DONE');
+      });
+
+      Object.prototype.followRedirects = false;
+
+      const response = await axios.get(origin(server) + '/start', { proxy: false });
+
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.data, 'DONE');
+    });
+
+    it('should resolve a relative redirect against the real path when pathname is set on Object.prototype', async () => {
+      const hits = [];
+      const server = await relativeRedirectServer(hits);
+
+      Object.prototype.pathname = '/other';
+
+      const response = await axios.get(origin(server) + '/a/start', { proxy: false });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(
+        hits.map((hit) => hit.url),
+        ['/a/start', '/a/next']
+      );
+      assert.strictEqual(response.request.res.responseUrl, origin(server) + '/a/next');
+    });
+
+    it('should not record redirects when trackRedirects is set on Object.prototype', async () => {
+      const hits = [];
+      const server = await relativeRedirectServer(hits);
+
+      Object.prototype.trackRedirects = true;
+
+      const response = await axios.get(origin(server) + '/a/start', { proxy: false });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(response.request.res.redirects, []);
+    });
+
+    it('should not strip headers on a cross-host redirect when sensitiveHeaders is set on Object.prototype', async () => {
+      const targetHits = [];
+
+      // A different port is a different host to follow-redirects, so the
+      // redirect below strips every header in its sensitive list.
+      const target = await listen((req, res) => {
+        targetHits.push({ url: req.url, custom: req.headers['x-custom'] });
+        res.end('DONE');
+      });
+      const redirector = await listen((req, res) => {
+        res.writeHead(302, { Location: origin(target) + '/next' });
+        res.end();
+      });
+
+      Object.prototype.sensitiveHeaders = ['X-Custom'];
+
+      const response = await axios.get(origin(redirector) + '/start', {
+        proxy: false,
+        headers: { 'X-Custom': 'keep' },
+      });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(targetHits, [{ url: '/next', custom: 'keep' }]);
+    });
+
+    it('should ignore followRedirects and trackRedirects set on Object.prototype while a request is pending', async () => {
+      const hits = [];
+
+      // Pollute only after the request has been sent, just before the
+      // redirect response that follow-redirects inspects.
+      const server = await listen((req, res) => {
+        hits.push(req.url);
+        if (req.url === '/a/start') {
+          Object.prototype.followRedirects = false;
+          Object.prototype.trackRedirects = true;
+          res.writeHead(302, { Location: 'next' });
+          res.end();
+          return;
+        }
+        res.end('DONE');
+      });
+
+      const response = await axios.get(origin(server) + '/a/start', { proxy: false });
+
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(hits, ['/a/start', '/a/next']);
+      assert.deepStrictEqual(response.request.res.redirects, []);
+    });
+
+    it('should not use hostname or port from Object.prototype for socketPath redirects', async () => {
+      const hits = [];
+      const socketName =
+        process.platform === 'win32'
+          ? '\\\\.\\pipe\\axios-redirect-options-' + process.pid
+          : path.join(os.tmpdir(), 'axios-redirect-options-' + process.pid + '.sock');
+
+      if (process.platform !== 'win32') {
+        fs.rmSync(socketName, { force: true });
+      }
+
+      await relativeRedirectServer(hits, socketName);
+
+      Object.prototype.hostname = 'other.example';
+      Object.prototype.port = '8443';
+
+      const response = await axios({ socketPath: socketName, url: '/a/start' });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(
+        hits.map((hit) => hit.url),
+        ['/a/start', '/a/next']
+      );
+      hits.forEach((hit) => {
+        assert.strictEqual(hit.host.indexOf('other.example'), -1, 'Host header was ' + hit.host);
+        assert.strictEqual(hit.host.indexOf('8443'), -1, 'Host header was ' + hit.host);
+      });
+      assert.strictEqual(response.request.res.responseUrl.indexOf('other.example'), -1);
+      assert.strictEqual(response.request.res.responseUrl.indexOf('8443'), -1);
+    });
+
+    it('should not send credentials from Object.prototype.auth on redirect hops', async () => {
+      const hits = [];
+      const server = await relativeChainServer(hits);
+
+      Object.prototype.auth = 'inherited:secret';
+
+      const response = await axios.get(origin(server) + '/a/1', { proxy: false });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(hits, [
+        { url: '/a/1', authorization: undefined },
+        { url: '/a/2', authorization: undefined },
+        { url: '/a/3', authorization: undefined },
+      ]);
+      assert.strictEqual(response.request.res.responseUrl, origin(server) + '/a/3');
+    });
+
+    it('should still send own credentials on same-origin redirect hops', async () => {
+      const hits = [];
+      const server = await relativeChainServer(hits);
+      const expected = 'Basic ' + Buffer.from('user:pass').toString('base64');
+
+      const response = await axios.get(origin(server) + '/a/1', {
+        proxy: false,
+        auth: { username: 'user', password: 'pass' },
+      });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(hits, [
+        { url: '/a/1', authorization: expected },
+        { url: '/a/2', authorization: expected },
+        { url: '/a/3', authorization: expected },
+      ]);
+    });
+
+    it('should not use search, hash or query from Object.prototype for the response URL', async () => {
+      const hits = [];
+      const server = await relativeChainServer(hits);
+
+      Object.prototype.search = '?injected=1';
+      Object.prototype.hash = '#injected';
+      Object.prototype.query = { injected: '1' };
+
+      const response = await axios.get(origin(server) + '/a/3', { proxy: false });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(
+        hits.map((hit) => hit.url),
+        ['/a/3']
+      );
+      assert.strictEqual(response.request.res.responseUrl, origin(server) + '/a/3');
+    });
+
+    it('should not add a query from Object.prototype.query on redirect hops', async () => {
+      const hits = [];
+      const server = await relativeChainServer(hits);
+
+      Object.prototype.query = { injected: '1' };
+
+      const response = await axios.get(origin(server) + '/a/1', { proxy: false });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.deepStrictEqual(
+        hits.map((hit) => hit.url),
+        ['/a/1', '/a/2', '/a/3']
+      );
+      assert.strictEqual(response.request.res.responseUrl, origin(server) + '/a/3');
+    });
+
+    it('should pass own redirect options to a custom transport', async () => {
+      const server = await listen((req, res) => res.end('DONE'));
+
+      Object.prototype.pathname = '/other';
+      Object.prototype.query = { injected: '1' };
+      Object.prototype.sensitiveHeaders = ['x-other'];
+
+      const response = await axios.get(origin(server) + '/a/1', {
+        proxy: false,
+        transport: {
+          request(options, handleResponse) {
+            ['pathname', 'query', 'sensitiveHeaders', 'followRedirects', 'trackRedirects'].forEach(
+              (key) => {
+                assert.strictEqual(Object.prototype.hasOwnProperty.call(options, key), true, key);
+                assert.strictEqual(options[key], undefined, key);
+              }
+            );
+            return http.request(options, handleResponse);
+          },
+        },
+      });
+
+      assert.strictEqual(response.data, 'DONE');
+    });
+
+    it('should not use slashes from Object.prototype for the response URL', async () => {
+      const hits = [];
+      const server = await relativeChainServer(hits);
+
+      Object.prototype.slashes = false;
+
+      const response = await axios.get(origin(server) + '/a/2', { proxy: false });
+
+      assert.strictEqual(response.data, 'DONE');
+      assert.strictEqual(response.request.res.responseUrl, origin(server) + '/a/3');
+    });
   });
 });

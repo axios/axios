@@ -99,6 +99,28 @@ describe('helpers::combineURLs', () => {
         combineURLs('https://api.example.com/v1?to\tken=base', 'users?token=evil')
       ).toBe('https://api.example.com/v1/users?to\tken=base');
     });
+
+    it('should handle query- and fragment-only relative URLs against a base query', () => {
+      expect(combineURLs('https://api.example.com/v1?x=1', '?y=2')).toBe(
+        'https://api.example.com/v1?y=2&x=1'
+      );
+      expect(combineURLs('https://api.example.com/v1?x=1', '?x=2&y=3')).toBe(
+        'https://api.example.com/v1?y=3&x=1'
+      );
+      expect(combineURLs('https://api.example.com/v1?x=1', '#top')).toBe(
+        'https://api.example.com/v1?x=1#top'
+      );
+      expect(combineURLs('https://api.example.com/v1#section', '?y=2')).toBe(
+        'https://api.example.com/v1?y=2'
+      );
+      expect(combineURLs('https://api.example.com/v1#section', '#top')).toBe(
+        'https://api.example.com/v1#top'
+      );
+      // Without a base query/fragment the existing behaviour is unchanged.
+      expect(combineURLs('https://api.example.com/v1', '?y=2')).toBe(
+        'https://api.example.com/v1/?y=2'
+      );
+    });
   });
 
   describe('slash-only base URL', () => {

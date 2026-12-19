@@ -2,6 +2,7 @@ import { describe, it } from 'vitest';
 import assert from 'assert';
 import FormData from 'form-data';
 import toFormData from '../../lib/helpers/toFormData.js';
+import toURLEncodedForm from '../../lib/helpers/toURLEncodedForm.js';
 import AxiosError from '../../lib/core/AxiosError.js';
 import AxiosURLSearchParams from '../../lib/helpers/AxiosURLSearchParams.js';
 
@@ -132,6 +133,21 @@ describe('helpers::toFormData', () => {
     assert.strictEqual(formData.calls[0][0], 'file');
     assert.ok(Buffer.isBuffer(formData.calls[0][1]));
     assert.deepStrictEqual([...formData.calls[0][1]], [1, 2, 3]);
+  });
+
+  it('should encode Buffer array items without a global Buffer constructor', () => {
+    const originalBuffer = globalThis.Buffer;
+    const file = Buffer.from([0xfb, 0xff]);
+
+    try {
+      globalThis.Buffer = undefined;
+
+      const params = toURLEncodedForm({ file, files: [file] });
+      assert.strictEqual(params.get('file'), '+/8=');
+      assert.strictEqual(params.get('files[]'), '+/8=');
+    } finally {
+      globalThis.Buffer = originalBuffer;
+    }
   });
 
   it('should keep Buffer array items binary in multipart forms', () => {

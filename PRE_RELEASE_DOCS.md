@@ -23,11 +23,11 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### Buffer arrays in URL-encoded forms
 
 - **Change:** Node serializes flat arrays of Buffers with the same base64 encoding as scalar Buffer fields.
-- **Source:** Node URL-encoded forms with Buffer arrays in `PRE_RELEASE_CHANGELOG.md`.
+- **Source:** [#11578](https://github.com/axios/axios/pull/11578) and the Node URL-encoded forms with Buffer arrays entry in `PRE_RELEASE_CHANGELOG.md`.
 - **Status:** Pending.
 - **Docs targets:** README and website, URL-encoded bodies, automatic serialization.
 - **Required content:** Explain that each Buffer is sent as base64. Use strings for plain text.
-- **Examples:** `{ files: [Buffer.from([0xfb, 0xff])] }` produces `files%5B%5D=%2B%2F8%3D` with the default array notation.
+- **Examples:** With `Content-Type: application/x-www-form-urlencoded`, posting `{ files: [Buffer.from([0xfb, 0xff])] }` produces `files%5B%5D=%2B%2F8%3D` with the default array notation.
 - **Notes:** This applies to Node URL-encoded forms. Multipart uploads keep their binary data.
 
 ### Agents in `AxiosError#toJSON()` snapshots

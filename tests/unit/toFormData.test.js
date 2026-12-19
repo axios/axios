@@ -134,6 +134,13 @@ describe('helpers::toFormData', () => {
     assert.deepStrictEqual([...formData.calls[0][1]], [1, 2, 3]);
   });
 
+  it('should keep Buffer array items binary in multipart forms', () => {
+    const file = Buffer.from([0xfb, 0xff]);
+    const formData = toFormData({ files: [file] }, new FormData());
+
+    assert.ok(formData.getBuffer().includes(file));
+  });
+
   it('should throw AxiosError when typed array values require Buffer and Buffer is unavailable', () => {
     const originalBuffer = globalThis.Buffer;
     const formData = createRNFormDataSpy();

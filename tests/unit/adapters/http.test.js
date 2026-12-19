@@ -5442,6 +5442,27 @@ describe('supports http with nodejs', () => {
   });
 
   describe('URLEncoded Form', () => {
+    it('should encode Buffer array items as base64 like individual Buffer fields', async () => {
+      const server = await startHTTPServer(SERVER_HANDLER_STREAM_ECHO);
+      const binary = Buffer.from([0xfb, 0xff]);
+      const body = { file: binary, files: [binary, 'text', Buffer.alloc(0)] };
+
+      try {
+        const response = await axios.post(`http://localhost:${server.address().port}/`, body, {
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+
+        assert.deepStrictEqual([...new URLSearchParams(response.data)], [
+          ['file', '+/8='],
+          ['files[]', '+/8='],
+          ['files[]', 'text'],
+          ['files[]', ''],
+        ]);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
     it('should post object data as url-encoded form regardless of content-type header casing', async () => {
       const app = express();
       const obj = {

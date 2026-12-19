@@ -19,6 +19,7 @@ import HttpsProxyAgent from 'https-proxy-agent';
 import http from 'http';
 import https from 'https';
 import net from 'net';
+import tls from 'tls';
 import stream from 'stream';
 import zlib from 'zlib';
 import fs from 'fs';
@@ -3793,6 +3794,116 @@ describe('supports http with nodejs', () => {
       } else {
         process.env.NO_PROXY = originalNOProxy;
       }
+    }
+  });
+
+  describe('insecureHTTPParser through a proxy (#6738)', () => {
+    // The origin sends a header value with a control character, which Node's
+    // strict parser rejects with HPE_INVALID_HEADER_TOKEN and the lenient
+    // parser accepts. The proxy only relays bytes, so the response axios
+    // parses is the origin's own, as with a real proxy that forwards it.
+    const MALFORMED_RESPONSE =
+      'HTTP/1.1 200 OK\r\n' +
+      'Content-Type: text/plain\r\n' +
+      'X-Bad: a\x01b\r\n' +
+      'Content-Length: 2\r\n' +
+      'Connection: close\r\n' +
+      '\r\n' +
+      'ok';
+
+    const listenOnLoopback = (server) =>
+      new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => resolve(server));
+      });
+
+    const closeServer = (server) => new Promise((resolve) => server.close(() => resolve()));
+
+    const startRelayProxy = (sockets) =>
+      listenOnLoopback(
+        net.createServer((client) => {
+          sockets.push(client);
+          client.on('error', () => {});
+          client.once('data', (chunk) => {
+            const [method, target] = chunk.toString('latin1').split('\r\n')[0].split(' ');
+            const isConnect = method === 'CONNECT';
+            const { hostname, port } = isConnect ? new URL(`http://${target}`) : new URL(target);
+            const upstream = net.connect(Number(port), hostname, () => {
+              if (isConnect) {
+                client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+              } else {
+                upstream.write(chunk);
+              }
+              upstream.pipe(client);
+              client.pipe(upstream);
+            });
+            sockets.push(upstream);
+            upstream.on('error', () => client.destroy());
+          });
+        })
+      );
+
+    const startMalformedOrigin = (secure, sockets) => {
+      const onConnection = (socket) => {
+        sockets.push(socket);
+        socket.on('error', () => {});
+        socket.once('data', () => socket.end(MALFORMED_RESPONSE));
+      };
+
+      return listenOnLoopback(
+        secure
+          ? tls.createServer(
+              {
+                key: fs.readFileSync(path.join(adaptersTestsDir, 'key.pem')),
+                cert: fs.readFileSync(path.join(adaptersTestsDir, 'cert.pem')),
+              },
+              onConnection
+            )
+          : net.createServer(onConnection)
+      );
+    };
+
+    const cases = [
+      { name: 'HTTP target (forward proxy)', secure: false, maxRedirects: undefined },
+      { name: 'HTTP target (forward proxy, native transport)', secure: false, maxRedirects: 0 },
+      { name: 'HTTPS target (CONNECT tunnel)', secure: true, maxRedirects: undefined },
+      { name: 'HTTPS target (CONNECT tunnel, native transport)', secure: true, maxRedirects: 0 },
+    ];
+
+    for (const { name, secure, maxRedirects } of cases) {
+      it(`should apply insecureHTTPParser to the response for an ${name}`, async () => {
+        const sockets = [];
+        const origin = await startMalformedOrigin(secure, sockets);
+        const proxy = await startRelayProxy(sockets);
+        const httpsAgent = secure ? new https.Agent({ rejectUnauthorized: false }) : undefined;
+        const url = secure
+          ? `https://localhost:${origin.address().port}/`
+          : `http://127.0.0.1:${origin.address().port}/`;
+        const config = {
+          proxy: { host: '127.0.0.1', port: proxy.address().port, protocol: 'http' },
+          httpsAgent,
+          ...(maxRedirects === undefined ? {} : { maxRedirects }),
+        };
+
+        try {
+          await assert.rejects(axios.get(url, config), (err) => {
+            assert.strictEqual(err.code, 'HPE_INVALID_HEADER_TOKEN');
+            return true;
+          });
+
+          const response = await axios.get(url, { ...config, insecureHTTPParser: true });
+
+          assert.strictEqual(response.status, 200);
+          assert.strictEqual(response.data, 'ok');
+          // AxiosHeaders may strip the control character from the value.
+          assert.match(response.headers['x-bad'], /^a\x01?b$/);
+        } finally {
+          httpsAgent?.destroy();
+          for (const socket of sockets) socket.destroy();
+          await closeServer(proxy);
+          await closeServer(origin);
+        }
+      });
     }
   });
 

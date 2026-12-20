@@ -5732,6 +5732,35 @@ describe('supports http with nodejs', () => {
           await stopHTTPServer(server);
         }
       }, 15000);
+
+      it('should send string chunks of a Node stream when tracking upload progress', async () => {
+        const server = await startHTTPServer();
+
+        try {
+          const makeBody = () => stream.Readable.from(['h\u00e9', 'llo\ud83d\ude42']);
+          const options = { responseType: 'text' };
+          const url = `http://localhost:${server.address().port}`;
+
+          const plain = await axios.post(url, makeBody(), options);
+          const tracked = await axios.post(url, makeBody(), {
+            ...options,
+            onUploadProgress() {},
+          });
+
+          assert.strictEqual(plain.data, 'h\u00e9llo\ud83d\ude42');
+          assert.strictEqual(tracked.data, 'h\u00e9llo\ud83d\ude42');
+
+          await assert.rejects(
+            axios.post(url, makeBody(), { ...options, maxBodyLength: 5 }),
+            (err) => {
+              assert.strictEqual(err.code, AxiosError.ERR_BAD_REQUEST);
+              return true;
+            }
+          );
+        } finally {
+          await stopHTTPServer(server);
+        }
+      }, 15000);
     });
 
     describe('download', () => {

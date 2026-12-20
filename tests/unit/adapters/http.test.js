@@ -21,6 +21,8 @@ import https from 'https';
 import net from 'net';
 import stream from 'stream';
 import zlib from 'zlib';
+import v8 from 'v8';
+import vm from 'vm';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -41,6 +43,25 @@ const OPEN_WEB_PORT = 80;
 const SERVER_PORT = 8020;
 const PROXY_PORT = 8030;
 const ALTERNATE_SERVER_PORT = 8040;
+
+// Returns a function that forces garbage collection, or undefined when the runtime cannot provide
+// one. Without --expose-gc, the flag is enabled only long enough to read gc from a new context and
+// then turned off again, so it does not change global.gc or leak to later tests in the worker.
+function getGC() {
+  if (typeof global.gc === 'function') {
+    return global.gc;
+  }
+
+  try {
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc');
+    return typeof gc === 'function' ? gc : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    v8.setFlagsFromString('--no-expose-gc');
+  }
+}
 
 describe('supports http with nodejs', () => {
   const adaptersTestsDir = path.join(process.cwd(), 'tests/unit/adapters');
@@ -7157,6 +7178,60 @@ describe('supports http with nodejs', () => {
         await stopHTTPServer(server);
       }
     }, 30000);
+
+    it('should not keep a finished follow-redirects request reachable from a pooled keep-alive socket', async (ctx) => {
+      // follow-redirects never emits 'close' on its request after a successful response, so the
+      // socket ownership has to be released when the agent takes the socket back instead.
+      const gc = getGC();
+      if (!gc) {
+        ctx.skip();
+        return;
+      }
+
+      const server = await startHTTPServer(
+        (req, res) => {
+          req.resume();
+          req.on('end', () => res.end('ok'));
+        },
+        // Node does not pool a socket when the server's keep-alive hint is 1 second or less.
+        { keepAlive: 10000 }
+      );
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        const request = await (async () => {
+          // The default maxRedirects sends the request through follow-redirects.
+          const response = await axios.post(`${baseURL}/`, Buffer.alloc(1024 * 1024), {
+            httpAgent: agent,
+          });
+          assert.strictEqual(response.data, 'ok');
+          return new WeakRef(response.request._redirectable);
+        })();
+
+        assert.ok(request.deref(), 'the follow-redirects request should be reachable at first');
+
+        // Let the agent take the socket back, then collect.
+        await setTimeoutAsync(0);
+        assert.strictEqual([].concat(...Object.values(agent.freeSockets)).length, 1);
+
+        // Do not call deref() in the same job as gc(): it keeps the target alive until the job ends.
+        for (let i = 0; i < 3; i++) {
+          gc();
+          await setTimeoutAsync(10);
+        }
+
+        assert.strictEqual(
+          request.deref(),
+          undefined,
+          'the pooled socket should not keep the finished request reachable'
+        );
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
 
     it('should not fail with "socket hang up" when using timeouts', async () => {
       const server = await startHTTPServer(

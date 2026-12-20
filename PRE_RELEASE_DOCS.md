@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Empty FormData field names
+
+- **Change:** `axios.formToJSON()` and JSON request serialization preserve empty field names.
+- **Source:** [Pre-release changelog](PRE_RELEASE_CHANGELOG.md#bug-fixes), "Empty FormData field names". Earlier proposals by [marceli1404 (#11191)](https://github.com/axios/axios/pull/11191) and [maple-pwn (#11278)](https://github.com/axios/axios/pull/11278).
+- **Status:** Pending.
+- **Docs targets:** The README section "Converting FormData to JSON", `docs/pages/advanced/multipart-form-data-format.md`, the `formToJSON` section of `docs/pages/advanced/api-reference.md`, and the Spanish, French, and Chinese translations of both pages.
+- **Required content:** Explain that an empty field name produces the key `""`. Earlier versions used the key `"undefined"`, which could combine values from two distinct fields.
+- **Examples:** Given `form.append('', 'a')` and `form.append('undefined', 'b')`, `axios.formToJSON(form)` returns `{ '': 'a', 'undefined': 'b' }`.
+- **Notes:** At the root, `[]` is the array notation for an empty name. Fields named `""` and `"[]"` share the key `""`, so their values combine in insertion order. Other dot and bracket paths are unchanged.
+
 ### Agents in `AxiosError#toJSON()` snapshots
 
 - **Change:** `AxiosError#toJSON()` replaces Node agents in the config snapshot with a `[ClassName]` label instead of serializing them.

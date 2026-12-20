@@ -17,10 +17,10 @@ Voici une liste des erreurs potentielles identifiées par axios :
 | ------------------------- | --------------------------------------------------------------------------------------------- |
 | ERR_BAD_OPTION_VALUE      | Valeur invalide ou non supportée fournie dans la configuration axios.                         |
 | ERR_BAD_OPTION            | Option invalide fournie dans la configuration axios.                                          |
-| ECONNABORTED              | Indique généralement que la requête a expiré (sauf si `transitional.clarifyTimeoutError` est défini) ou a été abandonnée par le navigateur ou son plugin. |
-| ETIMEDOUT                 | La requête a expiré en dépassant la limite de temps par défaut d'axios. `transitional.clarifyTimeoutError` doit être défini à `true`, sinon une erreur générique `ECONNABORTED` sera levée à la place. |
+| ECONNABORTED              | Les adaptateurs `http` et `xhr` utilisent ce code par défaut lorsque le délai d'attente est dépassé. L'adaptateur `xhr` peut aussi l'utiliser lorsque le navigateur interrompt une requête. |
+| ETIMEDOUT                 | Pour les erreurs de délai d'attente d'Axios, l'adaptateur `fetch` utilise ce code quelle que soit la valeur de `transitional.clarifyTimeoutError`. Les adaptateurs `http` et `xhr` l'utilisent lorsque cette option vaut `true`. |
 | ECONNREFUSED              | Le serveur a refusé la connexion. Défini par l'adaptateur `http` de Node.js, avec l'erreur système d'origine dans `error.cause` ; les adaptateurs `xhr` et `fetch` renvoient `ERR_NETWORK` à la place. |
-| ERR_NETWORK               | Problème lié au réseau. Dans le navigateur, cette erreur peut également être causée par une violation de politique [CORS](https://developer.mozilla.org/ru/docs/Web/HTTP/Guides/CORS) ou de [contenu mixte](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content). Le navigateur ne permet pas au code JS de clarifier la raison réelle de l'erreur pour des raisons de sécurité ; veuillez vérifier la console. |
+| ERR_NETWORK               | Problème lié au réseau. Dans le navigateur, cette erreur peut également être causée par une violation de politique [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) ou de [contenu mixte](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content). Le navigateur ne permet pas au code JS de clarifier la raison réelle de l'erreur pour des raisons de sécurité ; veuillez vérifier la console. |
 | ERR_FR_TOO_MANY_REDIRECTS | La requête est redirigée trop de fois ; dépasse le nombre maximum de redirections spécifié dans la configuration axios. |
 | ERR_DEPRECATED            | Fonctionnalité ou méthode dépréciée utilisée dans axios.                                      |
 | ERR_BAD_RESPONSE          | La réponse ne peut pas être analysée correctement ou est dans un format inattendu. Généralement lié à une réponse avec un code de statut `5xx`. |
@@ -67,7 +67,7 @@ Invalid URL "https:example.com": missing "//" after protocol
 
 Ce comportement empêche les URL mal formées de contourner `baseURL` ou les listes d'URL autorisées. L'URL affichée est normalisée pour les caractères de contrôle et masque les identifiants, les valeurs des paramètres de requête et le contenu du fragment. Elle conserve le schéma, l'hôte, le chemin et les noms des paramètres afin que la requête reste identifiable. Ce masquage du message est systématique car `AxiosError.message` est toujours inclus par `toJSON()` ; l'option `redact` de la configuration ne peut pas nettoyer un message déjà créé.
 
-En utilisant l'option de configuration `validateStatus`, vous pouvez remplacer la condition par défaut (status >= 200 && status < 300) et définir le ou les codes HTTP qui doivent lever une erreur.
+Utilisez l'option de configuration `validateStatus` pour remplacer la condition par défaut (`status >= 200 && status < 300`). Pour une réponse ayant un code d'état HTTP, la fonction doit renvoyer `true` pour que la promesse de la réponse soit résolue, ou `false` pour qu'elle soit rejetée.
 
 ```js
 axios.get("/user/12345", {
@@ -76,6 +76,8 @@ axios.get("/user/12345", {
   },
 });
 ```
+
+Dans cet exemple, une réponse `404` résout la promesse, tandis qu'une réponse `500` la rejette.
 
 En utilisant la méthode `toJSON`, vous pouvez obtenir un objet avec plus d'informations sur l'erreur.
 
@@ -150,7 +152,7 @@ Gardez à l'esprit les points suivants :
 
 ## Gestion des délais d'attente
 
-Lorsqu'une requête dépasse son `timeout` configuré, axios rejette avec `ECONNABORTED` par défaut. Définissez `transitional.clarifyTimeoutError: true` pour recevoir `ETIMEDOUT` à la place, ce qui rend les erreurs de délai d'attente plus faciles à distinguer des autres abandons.
+Pour les erreurs de délai d'attente d'Axios, les adaptateurs `http` et `xhr` rejettent la requête avec `ECONNABORTED` par défaut. Définissez `transitional.clarifyTimeoutError: true` pour recevoir `ETIMEDOUT` de ces adaptateurs. L'adaptateur `fetch` utilise `ETIMEDOUT` quelle que soit la valeur de cette option.
 
 ```js
 async function fetchWithTimeout() {
@@ -158,7 +160,7 @@ async function fetchWithTimeout() {
     const response = await axios.get("https://example.com/data", {
       timeout: 5000, // 5 secondes
       transitional: {
-        // définir à true si vous préférez ETIMEDOUT à ECONNABORTED
+        // Utiliser ETIMEDOUT en cas de dépassement du délai pour les adaptateurs http et xhr.
         clarifyTimeoutError: true,
       },
     });

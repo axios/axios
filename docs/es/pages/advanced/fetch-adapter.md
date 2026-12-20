@@ -10,7 +10,7 @@ const instance = axios.create({
 });
 ```
 
-El adaptador admite la misma funcionalidad que el adaptador `xhr`, incluyendo la captura del progreso de carga y descarga. También admite tipos de respuesta adicionales como `stream` y `formdata` (si el entorno lo soporta).
+El seguimiento del progreso de carga requiere compatibilidad con streams de solicitud y solo se informa en métodos distintos de `GET` y `HEAD` cuando la solicitud tiene un cuerpo no vacío. El seguimiento del progreso de descarga requiere compatibilidad con streams de respuesta y un cuerpo de respuesta legible. El adaptador también admite tipos de respuesta adicionales como `stream` y `formdata` (si el entorno lo soporta).
 
 Cuando `auth` se omite, el adaptador fetch puede leer credenciales de autenticación HTTP Basic desde la URL de la solicitud, por ejemplo `https://user:pass@example.com`. Las credenciales de URL codificadas con porcentaje se decodifican antes de generar el encabezado `Authorization`, y `auth` tiene prioridad sobre las credenciales incluidas en la URL.
 
@@ -87,6 +87,8 @@ Al usar una función `fetch` personalizada, es posible que también necesites pr
 **Nota:** Establecer `Request` y `Response` en `null` hará imposible que el adaptador fetch capture el progreso de carga y descarga.
 :::
 
+Para obtener la propia función del adaptador para un `fetch` personalizado, pasa el mismo `env` a [`getAdapter`](/es/pages/advanced/api-reference#getadapter): `getAdapter('fetch', { env: { fetch: customFetch } })`.
+
 ### Argumentos pasados a un fetch personalizado
 
 Cuando hay un constructor `Request` disponible, axios llama a tu `fetch` con la `Request` completamente resuelta como primer argumento y una copia filtrada de `fetchOptions` como segundo. El segundo argumento conserva tus propios campos personalizados, pero omite los campos que axios gestiona a través de la `Request`: `method`, `headers`, `body`, `signal`, `duplex` y `credentials`. Lee esos valores desde la `Request`:
@@ -116,6 +118,8 @@ axios envuelve el cuerpo de la respuesta en un `ReadableStream<Uint8Array>` rast
 - `responseType` es `'stream'` o `'response'` y la solicitud usa un `signal`, `cancelToken` o `timeout`.
 
 Un constructor `Response` personalizado debe aceptar ese stream y reenviarlo sin cambios; de lo contrario, los límites de tamaño, el progreso y el seguimiento de la cancelación no pueden funcionar. La firma TypeScript de `env.Response` conserva su tipo de cuerpo heredado por compatibilidad, por lo que un constructor que pasa la comprobación de tipos no garantiza que admita cuerpos de tipo stream en tiempo de ejecución.
+
+Cuando axios construye el adaptador, si `env.Response` es una función y el entorno proporciona `fetch` y `ReadableStream`, lee `new Response('').body` una vez para detectar la compatibilidad con streams de respuesta y luego llama a `cancel()` sobre ese cuerpo. Por lo tanto, un `Response` personalizado debe devolver un cuerpo nuevo para cada instancia. Si `cancel()` no existe o falla, se ignora y no cambia la compatibilidad detectada.
 
 ```js
 class CustomResponse extends Response {

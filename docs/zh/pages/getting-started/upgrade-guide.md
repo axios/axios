@@ -2,6 +2,16 @@
 
 本指南旨在帮助你将项目从旧版本升级到新版本。建议阅读每个主要版本的发布说明，其中可能包含关于破坏性变更的重要信息。
 
+## 升级到 v1.22.0
+
+### 值为空的请求 url
+
+对于 `url` 为 `null` 或 `undefined` 且未设置 `baseURL` 的请求，内置适配器现在会在发送任何内容之前以 `ERR_INVALID_URL` 拒绝。`axios.getUri()` 也会执行相同的检查：过去，不带 url 的 `getUri({ params })` 会返回仅包含查询字符串的结果（例如 `?foo=bar`），而既没有 url 也没有 `baseURL` 的 `getUri()` 会返回 `undefined`。现在两者都会抛出错误。如果你依赖这两种行为之一，请传入 `url: ''` 或设置 `baseURL`。自定义适配器，或 Node.js HTTP 适配器上的 `socketPath`，仍会提供请求目标。参阅 [`getUri`](/zh/pages/advanced/request-method-aliases#geturi)。
+
+### `Content-Encoding` 和 `Accept-Encoding` 快捷方法的类型
+
+`getContentEncoding()` 和 `getAcceptEncoding()` 现在的类型与 `AxiosHeaders#get` 一致，并且 `getContentEncoding()` 不再接受字符串匹配器（这种用法在运行时总是会抛出错误）。依赖旧的 `RegExpExecArray | null` 返回类型的 TypeScript 代码可能需要收窄结果类型，或传入受支持的解析器。参阅[快捷方法](/zh/pages/advanced/header-methods#快捷方法)。
+
 ## 升级到 v1.21.0
 
 ### 将自定义类实例用作请求头默认值

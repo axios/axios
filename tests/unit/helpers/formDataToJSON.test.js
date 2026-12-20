@@ -203,6 +203,24 @@ describe('formDataToJSON', () => {
     });
   });
 
+  it('should not mutate existing arrays or create container keys for blocked __proto__ paths', () => {
+    const formData = new FormData();
+
+    formData.append('items[0]', 'a');
+    formData.append('items[1]', 'b');
+    formData.append('items[__proto__]', 'ignored');
+    formData.append('orphan[__proto__][polluted]', 'ignored');
+
+    const result = formDataToJSON(formData);
+
+    expect(Array.isArray(result.items)).toBe(true);
+    expect(result).toEqual({
+      items: ['a', 'b'],
+    });
+    expect(Object.prototype.hasOwnProperty.call(result, 'orphan')).toBe(false);
+    expect({}.polluted).toBe(undefined);
+  });
+
   it('should parse long malformed bracket names in linear time', () => {
     const formData = new FormData();
 

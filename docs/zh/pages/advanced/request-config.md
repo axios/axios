@@ -370,6 +370,8 @@ await client.get('http://localhost/pods', { socketPath: '/var/run/kubelet.sock' 
 
 空数组 (`allowedSocketPaths: []`) 会阻止所有套接字路径。
 
+路径会在解析 `.` 和 `..` 片段之后进行比较（不跟随符号链接），请求也会连接到该规范化后的路径。例如，即使 `link` 是指向目录的符号链接，`/run/link/../app.sock` 也会按 `/run/app.sock` 进行检查和连接。绝对路径的 `socketPath` 会连接到其规范化后的绝对路径。相对路径的 `socketPath` 会连接到其解析后的绝对路径。只有当该路径超过 Unix 套接字路径 103 字节的长度限制时，才会改为连接相对于当前工作目录的路径，并且仅在该路径更短时才这样做。该相对路径会在连接打开时按当时的工作目录解析，因此在此类请求尚未完成时，请避免更改工作目录。Windows 命名管道和 Linux 抽象套接字名称（以 `\0` 开头）会严格按原样进行比较和连接。未设置 `allowedSocketPaths` 时，`socketPath` 会按原样使用。
+
 ### `transport`
 
 `transport` 属性定义请求使用的传输方式，适用于通过不同协议（如 `http2`）发起请求的场景。

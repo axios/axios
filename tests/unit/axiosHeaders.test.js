@@ -855,6 +855,60 @@ describe('AxiosHeaders', () => {
       assert.strictEqual(new ParentHeaders({ 'X-Scoped': 'parent' }).getXScoped(), 'parent');
     });
 
+    it('should detect accessors added to a parent after a subclass initializes its registry', () => {
+      class ParentHeaders extends AxiosHeaders {}
+      class ChildHeaders extends ParentHeaders {}
+
+      ChildHeaders.accessor('X-Seed');
+      ParentHeaders.accessor('X-Later');
+      ChildHeaders.accessor('X-Later');
+
+      ['getXLater', 'setXLater', 'hasXLater'].forEach((method) => {
+        assert.strictEqual(typeof ParentHeaders.prototype[method], 'function');
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(ChildHeaders.prototype, method), false);
+        assert.strictEqual(ChildHeaders.prototype[method], ParentHeaders.prototype[method]);
+      });
+
+      const child = new ChildHeaders({ 'X-Seed': 'seed', 'X-Later': 'v' });
+      assert.strictEqual(child.getXSeed(), 'seed');
+      assert.strictEqual(child.getXLater(), 'v');
+      assert.strictEqual(child.hasXLater(), true);
+      child.setXLater('updated');
+      assert.strictEqual(child.getXLater(), 'updated');
+    });
+
+    it('should detect out-of-order ancestor accessors across multi-level subclasses', () => {
+      class ParentHeaders extends AxiosHeaders {}
+      class ChildHeaders extends ParentHeaders {}
+      class GrandChildHeaders extends ChildHeaders {}
+
+      GrandChildHeaders.accessor('X-Leaf');
+      ParentHeaders.accessor('X-Root');
+      ChildHeaders.accessor('X-Root');
+      GrandChildHeaders.accessor('X-Root');
+
+      ['getXRoot', 'setXRoot', 'hasXRoot'].forEach((method) => {
+        assert.strictEqual(typeof ParentHeaders.prototype[method], 'function');
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(ChildHeaders.prototype, method), false);
+        assert.strictEqual(
+          Object.prototype.hasOwnProperty.call(GrandChildHeaders.prototype, method),
+          false
+        );
+        assert.strictEqual(ChildHeaders.prototype[method], ParentHeaders.prototype[method]);
+        assert.strictEqual(GrandChildHeaders.prototype[method], ParentHeaders.prototype[method]);
+      });
+
+      assert.strictEqual(new ParentHeaders({ 'X-Root': 'p' }).getXRoot(), 'p');
+      assert.strictEqual(new ChildHeaders({ 'X-Root': 'c' }).getXRoot(), 'c');
+
+      const grandChild = new GrandChildHeaders({ 'X-Leaf': 'leaf', 'X-Root': 'g' });
+      assert.strictEqual(grandChild.getXLeaf(), 'leaf');
+      assert.strictEqual(grandChild.getXRoot(), 'g');
+      assert.strictEqual(grandChild.hasXRoot(), true);
+      grandChild.setXRoot('g2');
+      assert.strictEqual(grandChild.getXRoot(), 'g2');
+    });
+
     it('should register accessors for header names present on Object.prototype', () => {
       class ProtoKeyHeaders extends AxiosHeaders {}
 

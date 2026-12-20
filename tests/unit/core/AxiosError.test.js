@@ -418,6 +418,39 @@ describe('core::AxiosError', () => {
       expect(json.config.auth.password).toBe('secret');
     });
 
+    it('labels a config value whose getter throws instead of throwing', () => {
+      const config = { url: '/x' };
+      Object.defineProperty(config, 'data', {
+        enumerable: true,
+        get() {
+          throw new Error('config getter exploded');
+        },
+      });
+
+      const error = new AxiosError('Boom', 'ECODE', config);
+      const json = error.toJSON();
+
+      expect(json.config.data).toBe('[UNREADABLE ****]');
+      expect(json.config.url).toBe('/x');
+      expect(() => JSON.stringify(error)).not.toThrow();
+    });
+
+    it('labels a config value whose getter throws when redaction is on', () => {
+      const config = { url: '/x', password: 'secret', redact: ['password'] };
+      Object.defineProperty(config, 'data', {
+        enumerable: true,
+        get() {
+          throw new Error('config getter exploded');
+        },
+      });
+
+      const json = new AxiosError('Boom', 'ECODE', config).toJSON();
+
+      expect(json.config.data).toBe('[UNREADABLE ****]');
+      expect(json.config.password).toBe('[REDACTED ****]');
+      expect(json.config.url).toBe('/x');
+    });
+
     it('ignores inherited redact accessors', () => {
       const prototype = {};
       Object.defineProperty(prototype, 'redact', {

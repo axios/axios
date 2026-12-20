@@ -898,6 +898,21 @@ describe('core::AxiosError', () => {
 
       expect(snapshotOf(new EndlessSet(['a', 'b'])).data).toEqual(['a', 'b']);
     });
+
+    it('serializes Sets from another realm as arrays of their values', () => {
+      const foreign = vm.runInNewContext(`new Set(['a', { token: 'secret' }, 'c'])`);
+      expect(foreign instanceof Set).toBe(false);
+
+      expect(snapshotOf({ foreign }).data).toEqual({ foreign: ['a', { token: 'secret' }, 'c'] });
+      expect(snapshotOf({ foreign }, { redact: ['token', '2'] }).data).toEqual({
+        foreign: ['a', { token: '[REDACTED ****]' }, '[REDACTED ****]'],
+      });
+    });
+
+    it('serializes objects that only claim to be a Set by their fields', () => {
+      const spoofed = { [Symbol.toStringTag]: 'Set', size: 2 };
+      expect(snapshotOf({ spoofed }).data).toEqual({ spoofed: { size: 2 } });
+    });
   });
 
   describe('serializeErrorResponse with a real request', () => {

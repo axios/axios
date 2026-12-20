@@ -43,6 +43,25 @@ const SERVER_PORT = 8020;
 const PROXY_PORT = 8030;
 const ALTERNATE_SERVER_PORT = 8040;
 
+// Returns a function that forces garbage collection, or undefined when the runtime cannot provide
+// one. Without --expose-gc, the flag is enabled only long enough to read gc from a new context and
+// then turned off again, so it does not change global.gc or leak to later tests in the worker.
+function getGC() {
+  if (typeof global.gc === 'function') {
+    return global.gc;
+  }
+
+  try {
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc');
+    return typeof gc === 'function' ? gc : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    v8.setFlagsFromString('--no-expose-gc');
+  }
+}
+
 describe('supports http with nodejs', () => {
   const adaptersTestsDir = path.join(process.cwd(), 'tests/unit/adapters');
   const thisTestFilePath = path.join(adaptersTestsDir, 'http.test.js');
@@ -7159,11 +7178,14 @@ describe('supports http with nodejs', () => {
       }
     }, 30000);
 
-    it('should not keep a finished follow-redirects request reachable from a pooled keep-alive socket', async () => {
+    it('should not keep a finished follow-redirects request reachable from a pooled keep-alive socket', async (ctx) => {
       // follow-redirects never emits 'close' on its request after a successful response, so the
       // socket ownership has to be released when the agent takes the socket back instead.
-      v8.setFlagsFromString('--expose-gc');
-      const gc = vm.runInNewContext('gc');
+      const gc = getGC();
+      if (!gc) {
+        ctx.skip();
+        return;
+      }
 
       const server = await startHTTPServer(
         (req, res) => {

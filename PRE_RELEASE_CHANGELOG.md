@@ -15,6 +15,8 @@
 
 ## Documentation
 
+- **Dead links in migration and upgrade guides:** Removed the "Migration Tools" links from `MIGRATION_GUIDE.md`; `axios/axios-migration-codemod` and `axios/eslint-plugin-axios` do not exist and both links returned 404. The English, Spanish, French, and Chinese upgrade guides told readers to report uncovered breaking changes on `github.com/axios/docs`, which also returns 404 now that the docs live in this repository, and to use a `breaking change` label that does not exist; they now link to the axios issue tracker. Documentation only; no runtime, public API, or type compatibility changes. ([#11458](https://github.com/axios/axios/pull/11458))
+
 - **AngularJS link:** The README's "Credits" sentence now links AngularJS to `https://docs.angularjs.org/` instead of `https://angularjs.org/`, which returns 404. Documentation only; no runtime, public API, or type changes. ([#11545](https://github.com/axios/axios/issues/11545), [#11546](https://github.com/axios/axios/pull/11546))
 
 - **Status validation in error handling:** Clarified that, for responses with an HTTP status code, `validateStatus` returns `true` to resolve the response promise and `false` to reject it, and explained the `status < 500` example: a 404 response resolves while a 500 response rejects. Updated the README and the English, Spanish, French, and Chinese error-handling guides. Documentation only; no runtime, default status handling, public API, or type changes. ([#11551](https://github.com/axios/axios/pull/11551), [related discussion #5818](https://github.com/axios/axios/discussions/5818))

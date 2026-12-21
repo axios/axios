@@ -67,7 +67,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### Agent labels in `AxiosError#toJSON()` apply to Node builds only
 
 - **Change:** The `[Agent]` labels that `AxiosError#toJSON()` puts in the config snapshot are produced only by builds that load the Node platform; browser builds serialize an agent in the config like any other object.
-- **Source:** Follow-up to [PR #11362](https://github.com/axios/axios/pull/11362).
+- **Source:** [PR #11588](https://github.com/axios/axios/pull/11588), a follow-up to [PR #11362](https://github.com/axios/axios/pull/11362).
 - **Status:** Pending.
 - **Docs targets:** Wherever the agent labels from PR #11362 are documented: the `toJSON` and `redact` paragraph in the README "Handling Errors" section and `docs/pages/advanced/error-handling.md` with its Spanish, French, and Chinese translations.
 - **Required content:** Qualify the agent label text: Node.js, Bun and Deno builds label agents; browser builds, whose adapters never use an agent, leave that code out to keep the bundle small and serialize an agent set in the config as a plain object.

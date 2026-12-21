@@ -257,8 +257,36 @@ describe('headers (vitest browser)', () => {
     await finishRequest(request, promise);
   });
 
-  it('should use application/octet-stream for a Blob without a type', async () => {
-    const promise = axios.put('/foo/bar', new Blob(['raw']));
+  // The browser sends no Content-Type for a Blob without a type. Setting one,
+  // such as application/octet-stream, would force a CORS preflight on a
+  // cross-origin POST, so axios leaves the header to the browser.
+  it('should not set a Content-Type for a Blob without a type', async () => {
+    for (const method of ['post', 'put', 'patch']) {
+      const promise = axios[method]('/foo/bar', new Blob(['raw']));
+      const request = getLastRequest();
+
+      testHeaderValue(request.requestHeaders, 'Content-Type', undefined);
+      expect(request.params).toBeInstanceOf(Blob);
+
+      await finishRequest(request, promise);
+    }
+  });
+
+  it('should not set a Content-Type for a File without a type', async () => {
+    const file = new File(['raw'], 'data.unknown');
+    const promise = axios.post('/foo/bar', file);
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', undefined);
+    expect(request.params).toBe(file);
+
+    await finishRequest(request, promise);
+  });
+
+  it('should keep an explicit Content-Type for a Blob without a type', async () => {
+    const promise = axios.post('/foo/bar', new Blob(['raw']), {
+      headers: { 'Content-Type': 'application/octet-stream' },
+    });
     const request = getLastRequest();
 
     testHeaderValue(request.requestHeaders, 'Content-Type', 'application/octet-stream');

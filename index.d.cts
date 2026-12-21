@@ -545,7 +545,8 @@ declare namespace axios {
     timeoutErrorMessage?: string;
     withCredentials?: boolean;
     adapter?: AxiosAdapterConfig | AxiosAdapterConfig[];
-    auth?: AxiosBasicCredentials;
+    /** Set to null to clear inherited Basic auth. URL credentials can still apply. */
+    auth?: AxiosBasicCredentials | null;
     responseType?: ResponseType;
     responseEncoding?: responseEncoding | string;
     xsrfCookieName?: string;

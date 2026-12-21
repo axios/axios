@@ -2214,4 +2214,16 @@ describe('Prototype Pollution Protection', () => {
       assert.strictEqual(response.request.res.responseUrl, origin(server) + '/a/3');
     });
   });
+
+  describe('utils.toFlatObject', () => {
+    it('should not let an own __proto__ key change the destination prototype', () => {
+      const payload = JSON.parse('{"__proto__":{"polluted":true},"a":2}');
+      const dest = utils.toFlatObject(payload, {});
+
+      assert.strictEqual(dest.a, 2);
+      assert.strictEqual(Object.getPrototypeOf(dest), Object.prototype);
+      assert.strictEqual(dest.polluted, undefined);
+      assert.strictEqual({}.polluted, undefined);
+    });
+  });
 });

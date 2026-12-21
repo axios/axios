@@ -7703,6 +7703,9 @@ describe('supports http with nodejs', () => {
                   response.headers = {};
                   cb(response);
                   this.emit('close');
+                  // On a keep-alive socket, Node's ClientRequest then emits 'free' and the
+                  // agent takes the socket back.
+                  socket.emit('free');
                 });
               }
 
@@ -7724,6 +7727,7 @@ describe('supports http with nodejs', () => {
       it('should add a single socket error listener across all the copies', async () => {
         const socket = createPooledSocket();
         const baseErrorListenerCount = socket.listenerCount('error');
+        const baseFreeListenerCount = socket.listenerCount('free');
         const transport = createTransport(socket, [], { respond: true });
         const adapters = [httpAdapter, ...(await loadHttpAdapterCopies(11))];
 
@@ -7746,6 +7750,13 @@ describe('supports http with nodejs', () => {
           socket.listenerCount('error'),
           baseErrorListenerCount + 1,
           `expected one axios socket error listener for ${adapters.length} adapter copies, got ${socket.listenerCount('error') - baseErrorListenerCount}`
+        );
+        // The listener that releases the socket owner when the agent frees the socket
+        // is installed with the error listener, so the copies share it too.
+        assert.strictEqual(
+          socket.listenerCount('free'),
+          baseFreeListenerCount + 1,
+          `expected one axios socket free listener for ${adapters.length} adapter copies, got ${socket.listenerCount('free') - baseFreeListenerCount}`
         );
       });
 

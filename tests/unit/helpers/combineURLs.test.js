@@ -59,15 +59,15 @@ describe('helpers::combineURLs', () => {
     });
 
     it('should let the base query win on conflicting keys', () => {
-      expect(
-        combineURLs('https://api.example.com/v1?token=base', 'users?token=evil&page=2')
-      ).toBe('https://api.example.com/v1/users?page=2&token=base');
+      expect(combineURLs('https://api.example.com/v1?token=base', 'users?token=evil&page=2')).toBe(
+        'https://api.example.com/v1/users?page=2&token=base'
+      );
       expect(combineURLs('https://api.example.com/v1?x=1', 'users?x=2&x=3')).toBe(
         'https://api.example.com/v1/users?x=1'
       );
-      expect(
-        combineURLs('https://api.example.com/v1?x=1&y=2', 'users?y=9&z=3#top')
-      ).toBe('https://api.example.com/v1/users?z=3&x=1&y=2#top');
+      expect(combineURLs('https://api.example.com/v1?x=1&y=2', 'users?y=9&z=3#top')).toBe(
+        'https://api.example.com/v1/users?z=3&x=1&y=2#top'
+      );
       expect(combineURLs('https://api.example.com/v1?flag', 'users?flag=1')).toBe(
         'https://api.example.com/v1/users?flag'
       );
@@ -89,15 +89,15 @@ describe('helpers::combineURLs', () => {
       expect(
         combineURLs('https://api.example.com/v1?token=base', 'users?to\tken=evil&page=2')
       ).toBe('https://api.example.com/v1/users?page=2&token=base');
-      expect(
-        combineURLs('https://api.example.com/v1?token=base', 'users?to\nken=evil')
-      ).toBe('https://api.example.com/v1/users?token=base');
-      expect(
-        combineURLs('https://api.example.com/v1?token=base', 'users?to\rken=evil')
-      ).toBe('https://api.example.com/v1/users?token=base');
-      expect(
-        combineURLs('https://api.example.com/v1?to\tken=base', 'users?token=evil')
-      ).toBe('https://api.example.com/v1/users?to\tken=base');
+      expect(combineURLs('https://api.example.com/v1?token=base', 'users?to\nken=evil')).toBe(
+        'https://api.example.com/v1/users?token=base'
+      );
+      expect(combineURLs('https://api.example.com/v1?token=base', 'users?to\rken=evil')).toBe(
+        'https://api.example.com/v1/users?token=base'
+      );
+      expect(combineURLs('https://api.example.com/v1?to\tken=base', 'users?token=evil')).toBe(
+        'https://api.example.com/v1/users?to\tken=base'
+      );
     });
 
     it('should handle query- and fragment-only relative URLs against a base query', () => {

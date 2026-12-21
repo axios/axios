@@ -5,6 +5,7 @@ import http from 'http';
 import https from 'https';
 import AxiosError from '../../../lib/core/AxiosError.js';
 import AxiosHeaders from '../../../lib/core/AxiosHeaders.js';
+import platform from '../../../lib/platform/index.js';
 import axios from '../../../index.js';
 import { startHTTPServer, stopHTTPServer } from '../../setup/server.js';
 
@@ -1559,6 +1560,11 @@ describe('core::AxiosError', () => {
   });
 
   describe('toJSON agent serialization', () => {
+    it('takes the agent replacer from the Node platform, which browser builds replace', () => {
+      expect(platform.isNode).toBe(true);
+      expect(typeof platform.createAgentReplacer).toBe('function');
+    });
+
     it('replaces agent instances with a label instead of walking the socket pool', () => {
       const httpAgent = new http.Agent({ keepAlive: true });
       const httpsAgent = new https.Agent({ keepAlive: true });

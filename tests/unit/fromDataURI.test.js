@@ -3,6 +3,15 @@ import assert from 'assert';
 import fromDataURI from '../../lib/helpers/fromDataURI.js';
 
 describe('helpers::fromDataURI', () => {
+  it('should allocate only the decoded length for a percent-encoded body', () => {
+    // Each `%41` spends three bytes in the encoded body and one in the decoded one, so a buffer
+    // sized from the encoded body reserves three times what the memory pre-check counted.
+    const result = fromDataURI('data:text/plain,' + '%41'.repeat(5000), false);
+
+    assert.strictEqual(result.length, 5000);
+    assert.strictEqual(result.buffer.byteLength, 5000);
+  });
+
   it('should return buffer from data uri', () => {
     const buffer = Buffer.from('123');
 

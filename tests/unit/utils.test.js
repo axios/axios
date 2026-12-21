@@ -88,6 +88,34 @@ describe('utils', () => {
       );
     });
 
+    describe('replacer', () => {
+      it('should pass each child value and its key through a replacer function', () => {
+        const calls = [];
+        const result = utils.toJSONObject(
+          { a: 1, list: [2], tags: new Set([3]) },
+          (value, key) => {
+            calls.push(key);
+            return typeof value === 'number' ? value * 10 : value;
+          }
+        );
+
+        assert.deepStrictEqual(result, { a: 10, list: [20], tags: [30] });
+        assert.deepStrictEqual(calls, ['a', 'list', 0, 'tags', undefined]);
+      });
+
+      it('should work as an Array.prototype.map callback, which passes the index', () => {
+        const result = [{ a: { b: 1 } }, { c: { d: 2 } }, { e: [3] }].map(utils.toJSONObject);
+
+        assert.deepStrictEqual(result, [{ a: { b: 1 } }, { c: { d: 2 } }, { e: [3] }]);
+      });
+
+      it('should ignore a second argument that is not a function', () => {
+        for (const replacer of [1, 'x', true, {}, [], null]) {
+          assert.deepStrictEqual(utils.toJSONObject({ a: { b: 1 } }, replacer), { a: { b: 1 } });
+        }
+      });
+    });
+
     describe('cycle / DAG handling', () => {
       it('should serialize a shared sibling object at every occurrence (DAG, not cycle)', () => {
         const shared = { val: 42 };

@@ -14,6 +14,14 @@ const invalidAuthConfig: axios.AxiosRequestConfig = {
   },
 };
 
+const clientWithAuth = axios.create(utf8AuthConfig);
+clientWithAuth.get('/profile', {
+  auth: null,
+  headers: { Authorization: 'Bearer token' },
+});
+// @ts-expect-error -- incomplete Basic credentials are still invalid
+clientWithAuth.get('/profile', { auth: { username: 'user' } });
+
 const headers = new axios.AxiosHeaders();
 const iterableHeaders: Iterable<[string, axios.AxiosHeaderValue]> = [['x-test', 'ok']];
 headers.set(iterableHeaders);

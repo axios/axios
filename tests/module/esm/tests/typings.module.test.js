@@ -12,6 +12,7 @@ const tsconfig = {
   compilerOptions: {
     checkJs: true,
     module: 'node16',
+    strictNullChecks: true,
   },
 };
 

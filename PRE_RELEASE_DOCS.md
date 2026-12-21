@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Clearing instance Basic auth for a single request
+
+- **Change:** TypeScript now accepts `auth: null` in request config.
+- **Source:** [Issue #6587](https://github.com/axios/axios/issues/6587).
+- **Status:** Pending.
+- **Docs targets:** README request config and config order of precedence, `docs/pages/advanced/authentication.md`, `docs/pages/advanced/request-config.md` and their translations.
+- **Required content:** An instance's `auth` still overrides a request's `Authorization` header. Omitting `auth` or setting it to `undefined` keeps the instance credentials. Pass `auth: null` on that request to clear them without changing the instance defaults.
+- **Examples:** `api.get('/profile', { auth: null, headers: { Authorization: 'Bearer ' + token } })` on an instance created with Basic auth.
+- **Notes:** Use a URL without embedded credentials. The Node HTTP and fetch adapters can still derive Basic auth from the URL. This change does not affect proxy authentication.
+
 ### Agents in `AxiosError#toJSON()` snapshots
 
 - **Change:** `AxiosError#toJSON()` replaces Node agents in the config snapshot with a `[ClassName]` label instead of serializing them.

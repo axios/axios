@@ -414,7 +414,8 @@ export interface AxiosRequestConfig<D = any, P = any> {
   timeoutErrorMessage?: string;
   withCredentials?: boolean;
   adapter?: AxiosAdapterConfig | AxiosAdapterConfig[];
-  auth?: AxiosBasicCredentials;
+  /** Set to null to clear inherited Basic auth. URL credentials can still apply. */
+  auth?: AxiosBasicCredentials | null;
   responseType?: ResponseType;
   responseEncoding?: StringLiteralsOrString<responseEncoding>;
   xsrfCookieName?: string;

@@ -4788,6 +4788,50 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should remove the response timeout listener before the socket waits in the pool', async () => {
+    // The test above compares listener counts between reuses, which stays flat
+    // even if each response only replaced the previous response's listener.
+    // Compare against a request without a timeout instead: once the agent takes
+    // the socket back, a request with a timeout must leave the same timeout
+    // listeners, so an idle pooled socket does not keep the finished response's
+    // listener (and the request state it references).
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end('ok');
+      },
+      { keepAlive: 10000 }
+    );
+
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const sockets = [];
+    const createConnection = agent.createConnection;
+    agent.createConnection = (...args) => {
+      const socket = createConnection.apply(agent, args);
+      sockets.push(socket);
+      return socket;
+    };
+    const url = `http://localhost:${server.address().port}/keep-alive`;
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    try {
+      assert.strictEqual((await axios.get(url, { httpAgent: agent })).data, 'ok');
+      await settle();
+
+      assert.strictEqual(sockets.length, 1);
+      const [socket] = sockets;
+      const listenersWithoutTimeout = socket.listeners('timeout');
+
+      assert.strictEqual((await axios.get(url, { httpAgent: agent, timeout: 1000 })).data, 'ok');
+      await settle();
+
+      assert.strictEqual(sockets.length, 1, 'the keep-alive socket should be reused');
+      assert.deepStrictEqual(socket.listeners('timeout'), listenersWithoutTimeout);
+    } finally {
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should not time out a streamed response that is read after the body has arrived', async () => {
     // The body arrives in full right away, but the consumer starts reading it
     // only after the timeout. The idle keep-alive socket then times out, which

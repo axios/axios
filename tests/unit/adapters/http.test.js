@@ -6231,6 +6231,22 @@ describe('supports http with nodejs', () => {
         },
       });
 
+    it('should report a refused connection with the system error code', async () => {
+      const port = await new Promise((resolve) => {
+        const probe = net.createServer().listen(0, '127.0.0.1', () => {
+          const {port} = probe.address();
+          probe.close(() => resolve(port));
+        });
+      });
+
+      const error = await axios
+        .get(`http://127.0.0.1:${port}/`, {httpVersion: 2})
+        .then(() => null, (e) => e);
+
+      assert.ok(error instanceof AxiosError);
+      assert.strictEqual(error.code, 'ECONNREFUSED');
+    });
+
     it('should merge request http2Options with its instance config', async () => {
       const http2Axios = createHttp2Axios('https://localhost:8080');
 

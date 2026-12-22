@@ -2345,6 +2345,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         { url: 'DATA://,' + payload },
         { url: ' \tDATA://,' + payload },
         { url: 'd\na\rt\ta://,' + payload },
+        { url: 'DaTa://text/plain,' + payload },
         { url: 'DATA://;base64,' + base64Payload },
         { url: 'data:text/plain,http://example.com/' + payload },
         { url: 'DATA://,' + payload, baseURL: 'https://example.com' },
@@ -2380,6 +2381,33 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       });
 
       assert.strictEqual(data, 'ok');
+    });
+
+    it('should leave an unparsable URL to fetch when maxContentLength is set', async () => {
+      // No ':' or '@' after '://', so only the maxContentLength check parses this URL.
+      const url = 'http://exa mple.com/';
+      const rejectionFor = async (config) => {
+        let fetchCalls = 0;
+        const spyFetch = (...args) => {
+          fetchCalls++;
+          return fetch(...args);
+        };
+
+        const err = await axios
+          .get(url, { adapter: 'fetch', env: { fetch: spyFetch }, ...config })
+          .then(
+            () => assert.fail('expected the request to reject'),
+            (e) => e
+          );
+
+        return { code: err.code, message: err.message, fetchCalls };
+      };
+
+      const limited = await rejectionFor({ maxContentLength: 16 });
+      const unlimited = await rejectionFor({});
+
+      assert.notStrictEqual(limited.code, AxiosError.ERR_BAD_RESPONSE);
+      assert.deepStrictEqual(limited, unlimited);
     });
 
     it('should allow a response at or below maxContentLength', async () => {

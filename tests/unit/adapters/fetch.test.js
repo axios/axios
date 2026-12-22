@@ -704,6 +704,30 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
 
   describe('progress', () => {
     describe('upload', () => {
+      it('should send Content-Length only for known-size uploads with progress', async () => {
+        const server = await startHTTPServer((req, res) => {
+          req.resume();
+          res.end(req.headers['content-length'] || 'missing');
+        });
+
+        try {
+          const url = `http://localhost:${server.address().port}/`;
+          const body = 'café';
+          const config = { onUploadProgress() {}, responseType: 'text' };
+          const buffered = await fetchAxios.post(url, body, config);
+          assert.strictEqual(buffered.data, String(Buffer.byteLength(body)));
+
+          const streamed = await fetchAxios.post(
+            url,
+            stream.Readable.from([Buffer.from(body)]),
+            config
+          );
+          assert.strictEqual(streamed.data, 'missing');
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
       it('should support upload progress capturing', async () => {
         const server = await startHTTPServer(
           {

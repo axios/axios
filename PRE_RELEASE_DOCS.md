@@ -63,3 +63,13 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
   - **pino:** pino's default `err` serializer copies the error's enumerable properties and never calls `toJSON()`, so `serializeErrorResponse` and `redact` do not apply there and pino logs the raw `response`; pass a custom `err` serializer that calls `error.toJSON()` to use them.
 - **Examples:** `catch (error) { console.log(error.toJSON()); }` with `serializeErrorResponse: true` and optional `redact: ['Authorization', 'set-cookie']`. For pino: `pino({ serializers: { err: (err) => (axios.isAxiosError(err) ? err.toJSON() : pino.stdSerializers.err(err)) } })`.
 - **Notes:** The security page `redact` row currently describes config redaction only; extend it to cover the response snapshot and the string-body limitation.
+
+### Fetch adapter and `form-data` package bodies in Node.js
+
+- **Change:** In Node.js, the fetch adapter now sends a `form-data` package object (including the one `postForm()`, `putForm()` and `patchForm()` build) as the buffer from its `getBuffer()`, and rejects one with stream values.
+- **Source:** [PR #11509](https://github.com/axios/axios/pull/11509); the "Fetch adapter - `form-data` bodies in Node.js" entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** README "Fetch adapter" section; `docs/pages/advanced/fetch-adapter.md` (a new limitations or multipart note) and `docs/pages/advanced/multipart-form-data-format.md`, plus the matching `docs/es`, `docs/fr` and `docs/zh` pages.
+- **Required content:** With `adapter: 'fetch'` in Node.js, a `form-data` package body is serialized in memory before it is sent, so the whole form is held as one buffer and `maxBodyLength` and `onUploadProgress` use its full size. A form with stream values, such as `fs.createReadStream()`, rejects with `ERR_NOT_SUPPORT` on the fetch adapter. For streamed uploads, use the HTTP adapter, or, with the fetch adapter, a spec-compliant `FormData` (the global `FormData` in Node.js 18+) whose file values are file-backed `Blob`s from `fs.openAsBlob()`.
+- **Examples:** `await axios.postForm(url, { name: 'x' }, { adapter: 'fetch' })` sends the fields as `multipart/form-data`. A `form-data` object with `form.append('file', fs.createReadStream(path))` rejects with `ERR_NOT_SUPPORT` when sent with `adapter: 'fetch'`.
+- **Notes:** The HTTP adapter and browsers are unchanged. A later change may stream `form-data` objects through the fetch adapter, which would lift the stream-value limitation.

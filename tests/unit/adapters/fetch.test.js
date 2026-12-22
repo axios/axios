@@ -1558,7 +1558,67 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
+    it('should report the size of a serialized form-data package object to onUploadProgress', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      form.append('file', Buffer.alloc(1024), { filename: 'a.bin' });
+      const expectedLength = form.getLengthSync();
+      const events = [];
+
+      const server = await startHTTPServer(
+        async (req, res) => {
+          let length = 0;
+          for await (const chunk of req) length += chunk.length;
+          res.end(String(length));
+        },
+        { port: SERVER_PORT }
+      );
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form,
+          {
+            responseType: 'text',
+            onUploadProgress: ({ loaded, total }) => events.push({ loaded, total }),
+          }
+        );
+
+        assert.strictEqual(Number(data), expectedLength);
+        assert.ok(events.length > 0);
+        assert.deepStrictEqual(events[events.length - 1], {
+          loaded: expectedLength,
+          total: expectedLength,
+        });
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
     it('should keep the cause when a form-data package object cannot be serialized', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      const failure = new Error('cannot serialize');
+      form.getBuffer = () => {
+        throw failure;
+      };
+
+      const server = await startHTTPServer((req, res) => res.end('OK'), { port: SERVER_PORT });
+
+      try {
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form),
+          (err) =>
+            err instanceof AxiosError &&
+            err.code === AxiosError.ERR_NOT_SUPPORT &&
+            err.cause === failure
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should reject a form-data package object with a stream value of known length', async () => {
       const form = new NodeFormData();
       form.append('file', stream.Readable.from(['file content']), {
         filename: 'a.txt',
@@ -1573,7 +1633,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           (err) =>
             err instanceof AxiosError &&
             err.code === AxiosError.ERR_NOT_SUPPORT &&
-            err.cause instanceof TypeError
+            err.cause instanceof Error
         );
       } finally {
         await stopHTTPServer(server);

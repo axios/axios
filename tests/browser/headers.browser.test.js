@@ -237,6 +237,55 @@ describe('headers (vitest browser)', () => {
     await finishRequest(request, promise);
   });
 
+  it("should use a File's type as Content-Type and send the File", async () => {
+    const file = new File(['png'], 'a.png', { type: 'image/png' });
+    const promise = axios.post('/foo/bar', file);
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', 'image/png');
+    expect(request.params).toBe(file);
+
+    await finishRequest(request, promise);
+  });
+
+  it("should use a Blob's type as Content-Type", async () => {
+    const promise = axios.put('/foo/bar', new Blob(['raw'], { type: 'image/png' }));
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', 'image/png');
+
+    await finishRequest(request, promise);
+  });
+
+  it('should use application/octet-stream for a Blob without a type', async () => {
+    const promise = axios.put('/foo/bar', new Blob(['raw']));
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', 'application/octet-stream');
+
+    await finishRequest(request, promise);
+  });
+
+  it("should keep an explicit Content-Type over a Blob's type", async () => {
+    const promise = axios.put('/foo/bar', new Blob(['{}'], { type: 'application/json' }), {
+      headers: { 'Content-Type': 'image/png' },
+    });
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', 'image/png');
+
+    await finishRequest(request, promise);
+  });
+
+  it('should not add a Content-Type for a DELETE with a Blob', async () => {
+    const promise = axios.delete('/foo/bar', { data: new Blob(['raw']) });
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', undefined);
+
+    await finishRequest(request, promise);
+  });
+
   it('should remove content-type if data is empty', async () => {
     const promise = axios.post('/foo');
     const request = getLastRequest();

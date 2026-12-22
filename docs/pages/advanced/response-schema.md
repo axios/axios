@@ -74,7 +74,8 @@ Timing starts immediately before axios invokes the adapter, after request interc
 - For buffered responses, the value includes receiving the response body.
 - For streamed responses (`responseType: "stream"` in the HTTP and fetch adapters), it measures only the time until the stream is available. Consuming the stream later, or the stream failing, does not update the value.
 - It is not a DNS, TCP, TLS, or time-to-first-byte breakdown, and it is not server processing time.
-- The value is approximate wall-clock time measured with `Date.now()`. Backward clock adjustments are clamped to `0`, but forward adjustments can inflate the value.
+- The value is measured with the monotonic `performance.now()` and rounded to whole milliseconds, so system clock adjustments do not affect it. This also keeps axios usable while Next.js prerenders with Cache Components, which rejects reading `Date.now()`.
+- Runtimes without `performance.now()` fall back to `Date.now()`. There, backward clock adjustments are clamped to `0`, but forward adjustments can inflate the value.
 
 axios sets `duration` on every response produced by an adapter, overwriting any `duration` property a custom adapter already set. The property is optional in the TypeScript declarations so custom adapters and manually constructed responses do not need to provide it. Errors that have no response, such as network errors, timeouts, and cancellations, have no duration; see [Error handling](/pages/advanced/error-handling#response-duration-on-errors).
 

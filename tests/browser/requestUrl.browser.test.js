@@ -172,4 +172,34 @@ describe('request url validation (vitest browser)', () => {
       expect(axios.getUri({ baseURL: '/api', params: PARAMS })).toBe('/api?foo=bar');
     });
   });
+
+  describe('slash-only baseURL', () => {
+    const URLS = [
+      '\\\\other.example/users',
+      '/\\other.example/users',
+      '\t/other.example/users',
+      '//other.example/users',
+    ];
+
+    it.each(URLS)('keeps the xhr request for %j on the current origin', async (url) => {
+      await axios.get(url, { baseURL: '/', allowAbsoluteUrls: false });
+
+      expect(opened).toHaveLength(1);
+      expect(new URL(opened[0], window.location.href).origin).toBe(window.location.origin);
+    });
+
+    it.each(URLS)('keeps the fetch request for %j on the current origin', async (url) => {
+      const fetch = vi.fn(async () => new Response('ok'));
+
+      await axios.get(url, {
+        adapter: 'fetch',
+        env: { fetch },
+        baseURL: '/',
+        allowAbsoluteUrls: false,
+      });
+
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(new URL(fetch.mock.calls[0][0].url).origin).toBe(window.location.origin);
+    });
+  });
 });

@@ -3819,21 +3819,36 @@ describe('supports http with nodejs', () => {
 
     const closeServer = (server) => new Promise((resolve) => server.close(() => resolve()));
 
+    // TCP may split the request head across several data events, so buffer
+    // until the blank line that ends it.
+    const onRequestHead = (socket, callback) => {
+      let received = Buffer.alloc(0);
+      const onData = (chunk) => {
+        received = Buffer.concat([received, chunk]);
+        const headEnd = received.indexOf('\r\n\r\n');
+        if (headEnd === -1) return;
+        socket.off('data', onData);
+        socket.pause();
+        callback(received, headEnd + 4);
+      };
+      socket.on('data', onData);
+    };
+
     const startRelayProxy = (sockets) =>
       listenOnLoopback(
         net.createServer((client) => {
           sockets.push(client);
           client.on('error', () => {});
-          client.once('data', (chunk) => {
-            const [method, target] = chunk.toString('latin1').split('\r\n')[0].split(' ');
+          onRequestHead(client, (received, headLength) => {
+            const [method, target] = received.toString('latin1').split('\r\n')[0].split(' ');
             const isConnect = method === 'CONNECT';
             const { hostname, port } = isConnect ? new URL(`http://${target}`) : new URL(target);
             const upstream = net.connect(Number(port), hostname, () => {
               if (isConnect) {
                 client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-              } else {
-                upstream.write(chunk);
               }
+              // The CONNECT head is for the proxy only; relay everything else.
+              upstream.write(isConnect ? received.subarray(headLength) : received);
               upstream.pipe(client);
               client.pipe(upstream);
             });
@@ -3847,7 +3862,7 @@ describe('supports http with nodejs', () => {
       const onConnection = (socket) => {
         sockets.push(socket);
         socket.on('error', () => {});
-        socket.once('data', () => socket.end(MALFORMED_RESPONSE));
+        onRequestHead(socket, () => socket.end(MALFORMED_RESPONSE));
       };
 
       return listenOnLoopback(
@@ -3876,9 +3891,7 @@ describe('supports http with nodejs', () => {
         const origin = await startMalformedOrigin(secure, sockets);
         const proxy = await startRelayProxy(sockets);
         const httpsAgent = secure ? new https.Agent({ rejectUnauthorized: false }) : undefined;
-        const url = secure
-          ? `https://localhost:${origin.address().port}/`
-          : `http://127.0.0.1:${origin.address().port}/`;
+        const url = `${secure ? 'https' : 'http'}://127.0.0.1:${origin.address().port}/`;
         const config = {
           proxy: { host: '127.0.0.1', port: proxy.address().port, protocol: 'http' },
           httpsAgent,

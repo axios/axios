@@ -211,3 +211,8 @@ console.log(
   mergedQuery,
   invalidParamsConfig
 );
+
+const adapterOrder = ['xhr', 'fetch'] as const;
+const resolvedAdapter: axios.AxiosAdapter = axios.getAdapter(adapterOrder);
+// @ts-expect-error -- readonly lists must contain adapters or adapter names
+axios.getAdapter(['xhr', 42] as const);

@@ -799,7 +799,7 @@ declare namespace axios {
      * back to the globals when it is omitted. Other fields are not applied here.
      */
     getAdapter(
-      adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined,
+      adapters: AxiosAdapterConfig | readonly AxiosAdapterConfig[] | undefined,
       config?: AxiosRequestConfig
     ): AxiosAdapter;
     AxiosHeaders: typeof AxiosHeaders;

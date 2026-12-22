@@ -370,6 +370,8 @@ await client.get('http://localhost/pods', { socketPath: '/var/run/kubelet.sock' 
 
 Un array vacío (`allowedSocketPaths: []`) bloquea todas las rutas de socket.
 
+Las rutas se comparan después de resolver los segmentos `.` y `..`, sin seguir enlaces simbólicos, y la solicitud se conecta a esa ruta normalizada. Por ejemplo, `/run/link/../app.sock` se comprueba y se conecta como `/run/app.sock`, aunque `link` sea un directorio enlazado simbólicamente. Un `socketPath` absoluto se conecta a su ruta absoluta normalizada. Un `socketPath` relativo se conecta a su ruta absoluta resuelta. Solo cuando esta supera el límite de 103 bytes para rutas de sockets Unix se conecta en su lugar a la ruta relativa al directorio de trabajo actual, y solo si esa ruta es más corta. Esa ruta relativa se resuelve con el directorio de trabajo vigente al abrir la conexión, así que evita cambiar el directorio de trabajo mientras haya solicitudes de este tipo pendientes. Las tuberías con nombre de Windows y los nombres de sockets abstractos de Linux (con un `\0` inicial) se comparan y se conectan exactamente como se indican. Sin `allowedSocketPaths`, `socketPath` se usa tal como se indica.
+
 ### `transport`
 
 La propiedad `transport` define el transporte a usar para la solicitud. Es útil para hacer solicitudes sobre un protocolo diferente, como `http2`.
@@ -470,7 +472,7 @@ La propiedad `transitional` te permite habilitar o deshabilitar ciertas caracter
   :::
 
 - `forcedJSONParsing`: Fuerza a axios a analizar la cadena de respuesta como JSON incluso si `responseType` no es `'json'`.
-- `clarifyTimeoutError`: Clarifica el mensaje de error cuando una solicitud expira. Es útil cuando depuras problemas de timeout.
+- `clarifyTimeoutError`: Establece esta opción en `true` para usar `ETIMEDOUT` cuando se agota el tiempo de espera en los adaptadores `http` y `xhr`. Por defecto usan `ECONNABORTED`. El adaptador `fetch` usa `ETIMEDOUT` independientemente de esta opción.
 - `validateStatusUndefinedResolves`: Si se establece en `true` _(predeterminado)_, un `validateStatus: undefined` explícito resuelve todos los estados de respuesta por compatibilidad. Establécelo en `false` para tratar `undefined` explícito como si `validateStatus` se hubiera omitido, de modo que axios use el validador configurado/predeterminado. Usa `validateStatus: null` o un validador que devuelva `true` cuando quieras intencionalmente resolver todos los estados.
 - `advertiseZstdAcceptEncoding`: Cuando se establece en `true`, axios añade `zstd` al encabezado `Accept-Encoding` predeterminado cuando el runtime actual de Node.js soporta descompresión zstd. Las respuestas zstd se descomprimen automáticamente cuando son compatibles y `decompress` es `true`.
 - `legacyInterceptorReqResOrdering`: Cuando se establece en `true`, se usará el orden de solicitud/respuesta de interceptores heredado.

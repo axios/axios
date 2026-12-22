@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Fetch adapter mid body disconnect
+
+- **Change:** With `adapter: 'fetch'`, a connection that drops while the response body is being read rejects with `ERR_BAD_RESPONSE` and message `stream has been aborted`, matching the Node HTTP adapter.
+- **Source:** [Issue #11611](https://github.com/axios/axios/issues/11611).
+- **Status:** Pending.
+- **Docs targets:** `docs/pages/advanced/error-handling.md` (`ERR_BAD_RESPONSE` row); `docs/pages/advanced/fetch-adapter.md`; the Spanish, French, and Chinese translations of those pages.
+- **Required content:** Note that a fetch response whose body ends early, for example because the server closed the socket, is an `AxiosError` with `code` `ERR_BAD_RESPONSE`, not a raw `TypeError`. When headers already arrived, `error.response` carries that status.
+- **Examples:** None required.
+- **Notes:** Node reports the underlying failure as `TypeError: terminated`. No public API or type changes.
+
 ### Agents in `AxiosError#toJSON()` snapshots
 
 - **Change:** `AxiosError#toJSON()` replaces Node agents in the config snapshot with a `[ClassName]` label instead of serializing them.

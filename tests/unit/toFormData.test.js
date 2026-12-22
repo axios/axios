@@ -129,6 +129,13 @@ describe('helpers::toFormData', () => {
       ]);
     });
 
+    it('should not send a field for empty objects or arrays', () => {
+      [[], [{}], [[]]].forEach((items) => {
+        assert.deepStrictEqual(serialize({ 'items[]': items }), []);
+        assert.deepStrictEqual(serialize({ items }), []);
+      });
+    });
+
     it('should append an array of objects to a Node FormData', () => {
       const formData = toFormData({ 'users[]': [{ name: 'Ann' }] }, new FormData());
       const body = formData.getBuffer().toString();

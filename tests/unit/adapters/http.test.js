@@ -6476,14 +6476,24 @@ describe('supports http with nodejs', () => {
     });
 
     describe('connection error codes', () => {
+      const getUnusedPort = async () => {
+        const srv = net.createServer();
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        const { port } = srv.address();
+        await new Promise((resolve) => srv.close(resolve));
+        return port;
+      };
+
       for (const protocol of ['http', 'https']) {
         it(`should report ECONNREFUSED for a refused ${protocol} connection`, async () => {
+          const unusedPort = await getUnusedPort();
+
           await assert.rejects(
-            axios.get(`${protocol}://127.0.0.1:1/`, { httpVersion: 2, proxy: false }),
+            axios.get(`${protocol}://127.0.0.1:${unusedPort}/`, { httpVersion: 2, proxy: false }),
             (error) => {
               assert.ok(error instanceof AxiosError);
               assert.strictEqual(error.code, AxiosError.ECONNREFUSED);
-              assert.match(error.message, /connect ECONNREFUSED 127\.0\.0\.1:1/);
+              assert.match(error.message, new RegExp(`connect ECONNREFUSED 127\\.0\\.0\\.1:${unusedPort}`));
               assert.strictEqual(error.cause.code, 'ERR_HTTP2_STREAM_CANCEL');
               return true;
             }

@@ -717,6 +717,10 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           const buffered = await fetchAxios.post(url, body, config);
           assert.strictEqual(buffered.data, String(Buffer.byteLength(body)));
 
+          const file = new File([body], 'upload.txt', { type: 'text/plain' });
+          const uploaded = await fetchAxios.post(url, file, config);
+          assert.strictEqual(uploaded.data, String(file.size));
+
           const streamed = await fetchAxios.post(
             url,
             stream.Readable.from([Buffer.from(body)]),

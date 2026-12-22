@@ -824,6 +824,10 @@ export interface AxiosStatic extends AxiosInstance {
   mergeConfig: typeof mergeConfig;
 }
 
+export const VERSION: AxiosStatic['VERSION'];
+export const Cancel: AxiosStatic['Cancel'];
+export const CancelToken: AxiosStatic['CancelToken'];
+
 declare const axios: AxiosStatic;
 
 export default axios;

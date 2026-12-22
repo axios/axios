@@ -918,6 +918,45 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           }
         }
       );
+
+      it.each([
+        [['gzip'], false],
+        [['identity'], true],
+        [[' Identity '], true],
+        [[''], true],
+      ])(
+        'should accept a content-encoding of %j from a custom fetch',
+        async (contentEncoding, hasTotal) => {
+          const content = 'a'.repeat(1024);
+          const samples = [];
+
+          const { data } = await fetchAxios.get('/array-content-encoding', {
+            maxContentLength: content.length,
+            onDownloadProgress: (event) => samples.push(event),
+            env: {
+              fetch: async () => ({
+                status: 200,
+                statusText: 'OK',
+                headers: {
+                  'content-encoding': contentEncoding,
+                  'content-length': String(content.length),
+                },
+                body: new Response(content).body,
+              }),
+            },
+          });
+
+          await setTimeoutAsync(500);
+
+          assert.strictEqual(data, content);
+
+          const { loaded, total, lengthComputable } = samples[samples.length - 1];
+
+          assert.strictEqual(loaded, content.length);
+          assert.strictEqual(total, hasTotal ? content.length : undefined);
+          assert.strictEqual(lengthComputable, hasTotal);
+        }
+      );
     });
   });
 

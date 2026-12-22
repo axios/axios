@@ -26,6 +26,8 @@
 
 - **Status validation in error handling:** Clarified that, for responses with an HTTP status code, `validateStatus` returns `true` to resolve the response promise and `false` to reject it, and explained the `status < 500` example: a 404 response resolves while a 500 response rejects. Updated the README and the English, Spanish, French, and Chinese error-handling guides. Documentation only; no runtime, default status handling, public API, or type changes. ([#11551](https://github.com/axios/axios/pull/11551), [related discussion #5818](https://github.com/axios/axios/discussions/5818))
 
+- **Network error example:** The sample interceptor now reports an offline connection only when `navigator.onLine` is explicitly false. In Node.js versions that expose `navigator` without `onLine`, HTTP and connection errors now reach their own handlers. This only affects the example, with no changes to the Axios package.
+
 - **README HTTP/2 example:** Consolidated the HTTP/2 guidance into one section and showed how to opt in with `adapter: 'http'` and `httpVersion: 2`. The section now notes that `http2Options` is adapter-specific and that HTTP/2 redirects are not supported, and keeps the notes that HTTP/2 arrived in v1.13.0 and may not work outside Node.js. Documentation only; no API or behavior changes. ([#11552](https://github.com/axios/axios/pull/11552))
 
 - **Interceptor execution order:** Clarified how `transitional.legacyInterceptorReqResOrdering` affects request interceptors and added the missing request to the README example. Response interceptor order is unchanged. Documentation only.

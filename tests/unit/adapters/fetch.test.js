@@ -1364,14 +1364,23 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       ['chunked', {}],
     ]) {
       it(`should reject with ERR_NETWORK for a ${encoding} response`, async () => {
+        let serverResponse;
         const server = await startHTTPServer(
           (req, res) => {
+            serverResponse = res;
             res.writeHead(200, headers);
             res.write('{"items":[1,2,');
-            setTimeout(() => res.destroy(), 20);
           },
           { port: SERVER_PORT }
         );
+        // Drop the connection only once fetch has the headers, so that the body read fails.
+        const env = {
+          async fetch(...args) {
+            const response = await fetch(...args);
+            serverResponse.destroy();
+            return response;
+          },
+        };
 
         try {
           for (const config of [
@@ -1382,7 +1391,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
             { maxContentLength: 1000 },
             { onDownloadProgress() {} },
           ]) {
-            const err = await fetchAxios.get('/', config).catch((error) => error);
+            const err = await fetchAxios.get('/', { ...config, env }).catch((error) => error);
 
             assert.ok(err instanceof AxiosError);
             assert.strictEqual(String(err), 'AxiosError: Network Error');

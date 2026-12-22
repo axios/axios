@@ -96,6 +96,24 @@ describe('helpers::toFormData', () => {
     assert.ok(formData instanceof FormData);
   });
 
+  it('should convert bigint values to strings for the form-data package', () => {
+    const formData = new FormData();
+    formData.setBoundary('test');
+    toFormData({ id: 9007199254740993n, nested: { id: 0n }, ids: [1n, 2n] }, formData);
+
+    const field = (name, value) =>
+      `--test\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+
+    assert.strictEqual(
+      formData.getBuffer().toString(),
+      field('id', '9007199254740993') +
+        field('nested[id]', '0') +
+        field('ids[]', '1') +
+        field('ids[]', '2') +
+        '--test--\r\n'
+    );
+  });
+
   it('should use custom Blob constructor for typed array values', () => {
     class CustomBlob {
       constructor(parts) {

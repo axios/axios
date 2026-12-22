@@ -67,6 +67,23 @@ describe('helpers::buildURL', () => {
     ).toEqual('/foo?foo%5B%5D=bar&foo%5B%5D=baz');
   });
 
+  it('should pass bigint params to custom encode as strings', () => {
+    const values = [];
+    const url = buildURL(
+      '/foo',
+      { id: 9007199254740993n, nested: { id: 0n }, ids: [1n] },
+      {
+        encode(value, defaultEncode) {
+          values.push(value);
+          return defaultEncode(value);
+        },
+      }
+    );
+
+    expect(values).toEqual(['id', '9007199254740993', 'nested[id]', '0', 'ids[]', '1']);
+    expect(url).toEqual('/foo?id=9007199254740993&nested%5Bid%5D=0&ids%5B%5D=1');
+  });
+
   it('should pass the params serializer instance as `this` to custom encode', () => {
     const capturedThis = [];
 

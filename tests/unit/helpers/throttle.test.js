@@ -88,6 +88,9 @@ describe('helpers::throttle', () => {
   it('should skip trailing timers whose ids were dropped by a wrapped setTimeout', () => {
     const listener = vi.fn();
     const [throttled, flush] = throttle(listener, 1);
+    // beforeEach installed Vitest's fake timers, so this is the fake setTimeout:
+    // the wrapper below still schedules on the fake clock, and vi.runAllTimers()
+    // fires the orphan timers synchronously inside this test.
     const originalSetTimeout = globalThis.setTimeout;
     // Third-party wrapper that schedules the callback but drops the timer id,
     // so clearTimeout inside invoke()/flush() cannot cancel the trailing timer

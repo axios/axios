@@ -279,6 +279,42 @@ describe('core::Axios', () => {
     });
   });
 
+  describe.each([false, true])('request interceptor order (synchronous: %s)', (synchronous) => {
+    it.each([
+      [undefined, undefined, 'ba'],
+      [true, undefined, 'ba'],
+      [false, undefined, 'ab'],
+      [true, false, 'ab'],
+      [false, true, 'ba'],
+    ])(
+      'uses instance %s and request %s ordering',
+      async (instanceOrder, requestOrder, expected) => {
+        const instance = axios.create({
+          transitional:
+            instanceOrder === undefined ? {} : { legacyInterceptorReqResOrdering: instanceOrder },
+          adapter: async (config) => ({ config, status: 200, headers: {}, data: 'ok' }),
+        });
+        const calls = [];
+        for (const label of ['a', 'b']) {
+          instance.interceptors.request.use(
+            (config) => {
+              calls.push(label);
+              return config;
+            },
+            null,
+            { synchronous }
+          );
+        }
+
+        await instance.get('/test', {
+          transitional: { legacyInterceptorReqResOrdering: requestOrder },
+        });
+
+        expect(calls.join('')).toBe(expected);
+      }
+    );
+  });
+
   it.each([false, true])(
     'ejects string IDs with synchronous request handlers: %s',
     async (synchronous) => {

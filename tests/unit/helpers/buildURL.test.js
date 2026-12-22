@@ -143,6 +143,29 @@ describe('helpers::buildURL', () => {
     expect(buildURL('/foo', params, customSerializer)).toEqual('/foo?rendered');
   });
 
+  it('should preserve the receiver for a serializer method on a class prototype', () => {
+    class Serializer {
+      #prefix = 'filter';
+
+      serialize(params, options) {
+        expect(options).toBe(this);
+        return this.#prefix + '=' + params.value;
+      }
+    }
+
+    expect(buildURL('/foo', { value: 42 }, new Serializer())).toBe('/foo?filter=42');
+  });
+
+  it('should still invoke standalone serializer callbacks without a receiver', () => {
+    function serialize(params) {
+      expect(this).toBeUndefined();
+      return 'value=' + params.value;
+    }
+
+    expect(buildURL('/foo', { value: 42 }, serialize)).toBe('/foo?value=42');
+    expect(buildURL('/foo', { value: 42 }, { serialize })).toBe('/foo?value=42');
+  });
+
   it('should ignore inherited serializer options', () => {
     let serializeInvoked = false;
     let encodeInvoked = false;

@@ -65,7 +65,7 @@ describe('adapters', () => {
         () => adapters.getAdapter(name),
         (err) => {
           assert.ok(err instanceof AxiosError);
-          assert.match(err.message, /Unknown adapter/);
+          assert.strictEqual(err.message, `Unknown adapter '${name}'`);
           return true;
         }
       );

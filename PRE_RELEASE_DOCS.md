@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Readonly adapter lists in `getAdapter`
+
+- **Change:** The resolver accepts readonly arrays and tuples as well as mutable lists.
+- **Source:** [PR #11608](https://github.com/axios/axios/pull/11608).
+- **Status:** Pending.
+- **Docs targets:** The `getAdapter` signature in `docs/pages/advanced/api-reference.md` and the corresponding French, Spanish and Chinese translations.
+- **Required content:** Use `AxiosAdapterConfig | readonly AxiosAdapterConfig[] | undefined`. A direct call with `undefined` throws an `AxiosError`. An unknown name throws if the resolver reaches it, even if a later entry would work.
+- **Examples:** `const order = ['xhr', 'fetch'] as const;` followed by `axios.getAdapter(order)`.
+- **Notes:** Only the resolver signature changes. Keep the request configuration's `adapter` type unchanged.
+
 ### Agents in `AxiosError#toJSON()` snapshots
 
 - **Change:** `AxiosError#toJSON()` replaces Node agents in the config snapshot with a `[ClassName]` label instead of serializing them.

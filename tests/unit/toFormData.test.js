@@ -1,5 +1,6 @@
 import { describe, it } from 'vitest';
 import assert from 'assert';
+import vm from 'node:vm';
 import FormData from 'form-data';
 import toFormData from '../../lib/helpers/toFormData.js';
 import AxiosError from '../../lib/core/AxiosError.js';
@@ -157,6 +158,7 @@ describe('helpers::toFormData', () => {
   it.each([
     ['Buffer', Buffer.from([104, 101, 121])],
     ['Uint8Array', new Uint8Array([104, 101, 121])],
+    ['cross-realm Uint8Array', vm.runInNewContext('new Uint8Array([104, 101, 121])')],
   ])('should append a %s under a key ending in [] as one value', (_, bytes) => {
     const formData = createRNFormDataSpy();
 
@@ -164,6 +166,7 @@ describe('helpers::toFormData', () => {
 
     assert.strictEqual(formData.calls.length, 1);
     assert.strictEqual(formData.calls[0][0], 'files[]');
+    assert.ok(Buffer.isBuffer(formData.calls[0][1]));
     assert.deepStrictEqual([...formData.calls[0][1]], [104, 101, 121]);
   });
 

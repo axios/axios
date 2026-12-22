@@ -66,10 +66,10 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ### `Buffer` and `Uint8Array` under a key ending in `[]`
 
-- **Change:** `toFormData` sends a `Buffer` or `Uint8Array` under a top-level key ending in `[]` as one value instead of one field per byte.
-- **Source:** [Issue #ISSUE_NUMBER](https://github.com/axios/axios/issues/ISSUE_NUMBER) and the matching entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Change:** `toFormData` sends a `Buffer` or `Uint8Array` under a top-level key ending in `[]` as one value instead of one field per byte, where axios can convert bytes to a `Blob` or `Buffer`. Where it cannot, a `Uint8Array` there rejects with `ERR_NOT_SUPPORT`.
+- **Source:** [Issue #11599](https://github.com/axios/axios/issues/11599), [PR #11600](https://github.com/axios/axios/pull/11600).
 - **Status:** Pending.
 - **Docs targets:** The `[]` ending in the README "Automatic serialization to FormData" section; `docs/pages/advanced/multipart-form-data-format.md` and its Spanish, French, and Chinese translations.
-- **Required content:** Say that `[]` unwraps array-like objects except `Buffer` and `Uint8Array`, which are sent as one value. To send the bytes as a list of numbers, convert them with `Array.from()`.
+- **Required content:** Say that `[]` unwraps array-like objects except `Buffer` and `Uint8Array`, which are sent as one value where axios can convert bytes. Where it cannot, a `Uint8Array` rejects with `ERR_NOT_SUPPORT`: this covers `params` and URL-encoded bodies in browsers and React Native, and React Native `FormData`. To send the bytes as a list of numbers, convert them with `Array.from()`.
 - **Examples:** `{ 'files[]': Buffer.from('hey') }` sends one `files[]` field containing `hey`.
 - **Notes:** Other typed arrays, such as `Uint32Array`, are still unwrapped.

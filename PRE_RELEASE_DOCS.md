@@ -30,6 +30,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Examples:** `new AxiosError('Boom', 'ECODE', { httpAgent: new http.Agent() }).toJSON().config.httpAgent` is `'[Agent]'`.
 - **Notes:** Reason for the change: snapshots that walked an in-use agent grew without bound and could exhaust the heap.
 
+### Cleanup on signals returned by `CancelToken.toAbortSignal()`
+
+- **Change:** TypeScript callers can detach the abort listener from an existing cancel token.
+- **Source:** TypeScript cancellation in the prerelease changelog.
+- **Status:** Pending.
+- **Docs targets:** The CancelToken signature in `docs/pages/advanced/api-reference.md` and its Spanish, French and Chinese translations.
+- **Required content:** Show `toAbortSignal(): AbortSignal & { unsubscribe?(): void }`. Calling the cleanup method detaches this signal from the token. It does not cancel the token or abort other signals.
+- **Examples:** `const signal = source.token.toAbortSignal()` followed by `signal.unsubscribe?.()` when the listener is no longer needed.
+- **Notes:** Custom tokens can still return a plain `AbortSignal`. Keep the deprecation guidance for CancelToken.
+
 ### `serializeErrorResponse` error JSON snapshot
 
 - **Change:** Opt-in `serializeErrorResponse` on `AxiosRequestConfig` includes a cycle-safe `response` snapshot in `AxiosError#toJSON()`.

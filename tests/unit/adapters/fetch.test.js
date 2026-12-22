@@ -1743,7 +1743,8 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       assert.strictEqual(await captureCredentials(undefined), 'same-origin');
     });
 
-    it('should keep omitting credentials for other falsy withCredentials values', async () => {
+    // Legacy behavior kept by the `false` fix, not a contract: XHR treats these like `false`.
+    it('should keep the legacy omit mapping for other falsy withCredentials values', async () => {
       assert.strictEqual(await captureCredentials(null), 'omit');
       assert.strictEqual(await captureCredentials(0), 'omit');
     });

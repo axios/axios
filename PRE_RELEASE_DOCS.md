@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### `[]` key ending with nested values
+
+- **Change:** A top-level `key[]` array that contains plain objects or arrays is serialized with indexes instead of repeating the key.
+- **Source:** The "`key[]` arrays that contain objects or arrays" entry under Bug Fixes in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** The list of special endings (`{}` and `[]`) in the README FormData serialization section; `docs/pages/advanced/multipart-form-data-format.md` and its Spanish, French, and Chinese translations.
+- **Required content:** Say that `[]` unwraps a flat array-like object as separate fields with the same key, and that an array containing plain objects or arrays is serialized with indexes, as it is without the `[]` ending.
+- **Examples:** `{ 'arr[]': [1, 2] }` gives `arr[]: 1`, `arr[]: 2`; `{ 'users[]': [{ name: 'Ann' }] }` gives `users[0][name]: Ann`.
+- **Notes:** Use the `{}` ending to send the whole value as one JSON string instead. In React Native, an array of file descriptors (`{ uri, name, type }`) under `files[]` still repeats `files[]`.
+
 ### Agents in `AxiosError#toJSON()` snapshots
 
 - **Change:** `AxiosError#toJSON()` replaces Node agents in the config snapshot with a `[ClassName]` label instead of serializing them.

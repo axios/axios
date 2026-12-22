@@ -96,6 +96,92 @@ describe('helpers::toFormData', () => {
     assert.ok(formData instanceof FormData);
   });
 
+  describe('top-level keys ending with []', () => {
+    const serialize = (data, options) => {
+      const formData = createRNFormDataSpy();
+      toFormData(data, formData, options);
+      return formData.calls;
+    };
+
+    it('should serialize an array of objects like the unsuffixed key', () => {
+      const users = [{ name: 'Ann' }, { name: 'Bob' }];
+      const expected = [
+        ['users[0][name]', 'Ann'],
+        ['users[1][name]', 'Bob'],
+      ];
+
+      assert.deepStrictEqual(serialize({ users }), expected);
+
+      [false, null, true].forEach((indexes) => {
+        assert.deepStrictEqual(serialize({ 'users[]': users }, { indexes }), expected);
+      });
+    });
+
+    it('should serialize nested and mixed arrays like the unsuffixed key', () => {
+      assert.deepStrictEqual(serialize({ 'm[]': [[1, 2], [3]] }), [
+        ['m[0][0]', 1],
+        ['m[0][1]', 2],
+        ['m[1][0]', 3],
+      ]);
+      assert.deepStrictEqual(serialize({ 'mixed[]': [1, { a: 2 }] }), [
+        ['mixed[0]', 1],
+        ['mixed[1][a]', 2],
+      ]);
+    });
+
+    it('should append an array of objects to a Node FormData', () => {
+      const formData = toFormData({ 'users[]': [{ name: 'Ann' }] }, new FormData());
+      const body = formData.getBuffer().toString();
+
+      assert.ok(body.includes('name="users[0][name]"\r\n\r\nAnn\r\n'), body);
+    });
+
+    it('should keep unwrapping flat arrays and array-likes with the same key', () => {
+      const expected = [
+        ['a[]', 1],
+        ['a[]', 2],
+      ];
+
+      assert.deepStrictEqual(serialize({ 'a[]': [1, 2] }), expected);
+      assert.deepStrictEqual(serialize({ 'a[]': { 0: 1, 1: 2, length: 2 } }), expected);
+    });
+
+    it('should keep the same key for an array of React Native blobs', () => {
+      const a = { uri: 'file:///a.jpg', name: 'a.jpg', type: 'image/jpeg' };
+      const b = { uri: 'file:///b.jpg', name: 'b.jpg', type: 'image/jpeg' };
+
+      [
+        [false, ['files[]', 'files[]']],
+        [null, ['files', 'files']],
+        [true, ['files[0]', 'files[1]']],
+      ].forEach(([indexes, keys]) => {
+        const calls = serialize({ 'files[]': [a, b] }, { indexes });
+
+        assert.deepStrictEqual(
+          calls.map(([key]) => key),
+          keys
+        );
+        assert.strictEqual(calls[0][1], a);
+        assert.strictEqual(calls[1][1], b);
+      });
+    });
+
+    it('should use indexes when React Native blobs are mixed with other objects', () => {
+      const blob = { uri: 'file:///a.jpg', name: 'a.jpg', type: 'image/jpeg' };
+
+      assert.deepStrictEqual(serialize({ 'files[]': [blob, { a: 1 }] }), [
+        ['files[0]', blob],
+        ['files[1][a]', 1],
+      ]);
+    });
+
+    it('should visit objects with a uri property when the form is not React Native', () => {
+      const params = new AxiosURLSearchParams({ 'links[]': [{ uri: '/a' }] });
+
+      assert.strictEqual(decodeURIComponent(params.toString()), 'links[0][uri]=/a');
+    });
+  });
+
   it('should use custom Blob constructor for typed array values', () => {
     class CustomBlob {
       constructor(parts) {

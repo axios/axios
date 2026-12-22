@@ -2608,22 +2608,22 @@ Returns the `Set-Cookie` header values as an array. A single value is wrapped in
 ## Fetch adapter
 
 Axios introduced the fetch adapter in `v1.7.0`. By default, Axios uses it when the `xhr` and `http` adapters are not available in the build or not supported by the environment.
-To use it by default, select it explicitly:
+To select the fetch adapter for a single request, set `adapter` in the request config:
 
 ```js
-const { data } = axios.get(url, {
+const { data } = await axios.get(url, {
   adapter: 'fetch', // by default ['xhr', 'http', 'fetch']
 });
 ```
 
-You can create a separate instance for this:
+To use the fetch adapter by default for all requests on an instance, set `adapter` when creating it:
 
 ```js
 const fetchAxios = axios.create({
   adapter: 'fetch',
 });
 
-const { data } = fetchAxios.get(url);
+const { data } = await fetchAxios.get(url);
 ```
 
 Upload progress requires request stream support and is reported only for methods other than `GET` and `HEAD` with a non-empty request body.

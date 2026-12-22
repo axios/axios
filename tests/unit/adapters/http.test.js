@@ -1,4 +1,4 @@
-import { describe, it } from 'vitest';
+import { describe, it, vi } from 'vitest';
 import assert from 'assert';
 import {
   startHTTPServer,
@@ -7730,6 +7730,181 @@ describe('supports http with nodejs', () => {
       });
 
       assert.strictEqual(result.status, 200);
+    });
+
+    describe('with several copies of the http adapter loaded', () => {
+      // An application can load several copies of axios in one process (nested
+      // node_modules, SDKs that bundle axios, bundles evaluated in their own vm
+      // context), and every copy uses the same pooled sockets of Node's agents.
+      async function loadHttpAdapterCopies(count) {
+        const copies = [];
+
+        for (let i = 0; i < count; i++) {
+          vi.resetModules();
+          const { default: adapter } = await import('../../../lib/adapters/http.js');
+          copies.push(adapter);
+        }
+
+        return copies;
+      }
+
+      function createPooledSocket() {
+        const noop = () => {};
+        const socket = new EventEmitter();
+        socket.setKeepAlive = noop;
+        socket.on('error', noop);
+
+        return socket;
+      }
+
+      // `emitClose: false` mirrors follow-redirects, which emits no 'close' after a
+      // successful response.
+      function createTransport(socket, createdRequests, { respond, emitClose = true }) {
+        return {
+          request(_, cb) {
+            const req = new (class MockRequest extends EventEmitter {
+              constructor() {
+                super();
+                this.destroyed = false;
+              }
+
+              setTimeout() {}
+              write() {}
+
+              end() {
+                this.emit('socket', socket);
+
+                setImmediate(() => {
+                  if (!respond) {
+                    socket.emit('error', Object.assign(new Error('boom'), { code: 'EPIPE' }));
+                    return;
+                  }
+
+                  const response = stream.Readable.from(['ok']);
+                  response.statusCode = 200;
+                  response.headers = {};
+                  cb(response);
+                  emitClose && this.emit('close');
+                  // On a keep-alive socket, Node's ClientRequest then emits 'free' and the
+                  // agent takes the socket back.
+                  socket.emit('free');
+                });
+              }
+
+              destroy(err) {
+                if (this.destroyed) return;
+                this.destroyed = true;
+                err && this.emit('error', err);
+                this.emit('close');
+              }
+            })();
+
+            createdRequests.push(req);
+
+            return req;
+          },
+        };
+      }
+
+      it('should add a single socket error listener across all the copies', async () => {
+        const socket = createPooledSocket();
+        const baseErrorListenerCount = socket.listenerCount('error');
+        const baseFreeListenerCount = socket.listenerCount('free');
+        const transport = createTransport(socket, [], { respond: true });
+        const adapters = [httpAdapter, ...(await loadHttpAdapterCopies(11))];
+
+        assert.strictEqual(
+          new Set(adapters).size,
+          adapters.length,
+          'every adapter should come from a separately evaluated module'
+        );
+
+        for (const adapter of adapters) {
+          const result = await axios.get('http://example.com/', {
+            adapter,
+            transport,
+            maxRedirects: 0,
+          });
+          assert.strictEqual(result.status, 200);
+        }
+
+        assert.strictEqual(
+          socket.listenerCount('error'),
+          baseErrorListenerCount + 1,
+          `expected one axios socket error listener for ${adapters.length} adapter copies, got ${socket.listenerCount('error') - baseErrorListenerCount}`
+        );
+        // The listener that releases the socket owner when the agent frees the socket
+        // is installed with the error listener, so the copies share it too.
+        assert.strictEqual(
+          socket.listenerCount('free'),
+          baseFreeListenerCount + 1,
+          `expected one axios socket free listener for ${adapters.length} adapter copies, got ${socket.listenerCount('free') - baseFreeListenerCount}`
+        );
+      });
+
+      // The listener count is the regression check here. The other assertions guard
+      // the contract between copies: the first copy's listener acts on whichever
+      // copy's request owns the socket.
+      it('should route a socket error to the request of the copy that currently owns the socket', async () => {
+        const socket = createPooledSocket();
+        const baseErrorListenerCount = socket.listenerCount('error');
+        const createdRequests = [];
+        const [otherCopy] = await loadHttpAdapterCopies(1);
+
+        // The first copy installs the socket listener and releases the socket.
+        await axios.get('http://example.com/first', {
+          adapter: httpAdapter,
+          transport: createTransport(socket, createdRequests, { respond: true }),
+          maxRedirects: 0,
+        });
+
+        // The other copy's request owns the socket when the socket fails.
+        const err = await axios
+          .get('http://example.com/second', {
+            adapter: otherCopy,
+            transport: createTransport(socket, createdRequests, { respond: false }),
+            maxRedirects: 0,
+          })
+          .catch((e) => e);
+
+        assert.ok(axios.isAxiosError(err), 'the second request should reject with an AxiosError');
+        assert.strictEqual(err.code, 'EPIPE');
+        assert.strictEqual(createdRequests[0].destroyed, false);
+        assert.strictEqual(createdRequests[1].destroyed, true);
+        assert.strictEqual(socket.listenerCount('error'), baseErrorListenerCount + 1);
+      });
+
+      it("should release another copy's socket ownership when the agent frees the socket", async () => {
+        const socket = createPooledSocket();
+        const baseFreeListenerCount = socket.listenerCount('free');
+        const createdRequests = [];
+        const [otherCopy] = await loadHttpAdapterCopies(1);
+
+        // The first copy installs the socket listeners.
+        await axios.get('http://example.com/first', {
+          adapter: httpAdapter,
+          transport: createTransport(socket, createdRequests, { respond: true }),
+          maxRedirects: 0,
+        });
+
+        // The other copy's request finishes without 'close', so only the first
+        // copy's 'free' listener can release its ownership of the socket.
+        const result = await axios.get('http://example.com/second', {
+          adapter: otherCopy,
+          transport: createTransport(socket, createdRequests, {
+            respond: true,
+            emitClose: false,
+          }),
+          maxRedirects: 0,
+        });
+        assert.strictEqual(result.status, 200);
+
+        // An error on the idle pooled socket must not reach the finished request.
+        socket.emit('error', Object.assign(new Error('idle boom'), { code: 'ECONNRESET' }));
+
+        assert.strictEqual(createdRequests[1].destroyed, false);
+        assert.strictEqual(socket.listenerCount('free'), baseFreeListenerCount + 1);
+      });
     });
 
     // Shared by the keep-alive regression tests below: the slow response must outlast the

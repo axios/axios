@@ -369,7 +369,6 @@
 <div align="center">
 
 [![npm version](https://img.shields.io/npm/v/axios.svg?style=flat-square)](https://www.npmjs.org/package/axios)
-[![Build status](https://img.shields.io/github/actions/workflow/status/axios/axios/ci.yml?branch=v1.x&label=CI&logo=github&style=flat-square)](https://github.com/axios/axios/actions/workflows/ci.yml)
 [![Gitpod Ready-to-Code](https://img.shields.io/badge/Gitpod-Ready--to--Code-blue?logo=gitpod&style=flat-square)](https://gitpod.io/#https://github.com/axios/axios)
 [![install size](https://img.shields.io/badge/dynamic/json?url=https://packagephobia.com/v2/api.json?p=axios&query=$.install.pretty&label=install%20size&style=flat-square)](https://packagephobia.now.sh/result?p=axios)
 [![npm bundle size](https://img.shields.io/bundlephobia/minzip/axios?style=flat-square)](https://bundlephobia.com/package/axios@latest)
@@ -395,6 +394,7 @@
 - [Creating an instance](#creating-an-instance)
 - [Instance methods](#instance-methods)
 - [Request config](#request-config)
+- [HTTP/2 support](#http2-support)
 - [Response schema](#response-schema)
 - [Config defaults](#config-defaults)
   - [Global axios defaults](#global-axios-defaults)
@@ -423,7 +423,6 @@
   - [Custom fetch](#custom-fetch)
     - [Using with Tauri](#using-with-tauri)
     - [Using with SvelteKit](#using-with-sveltekit)
-- [HTTP/2 support](#http2-support)
 - [Semver](#semver)
 - [Promises](#promises)
 - [TypeScript](#typescript)
@@ -731,6 +730,8 @@ The following instance methods are available. Axios merges the specified config 
 
 ##### axios#getUri([config])
 
+Builds the request URL from `baseURL`, `url`, `params`, and `paramsSerializer` without sending the request. Request interceptors do not run, so values they set are not reflected. When `url` is `null` or `undefined` and no `baseURL` is set, axios first resolves the adapter (an unknown adapter name or one unavailable in the environment throws its own error), and a built-in adapter then makes `getUri` throw `AxiosError` with code `ERR_INVALID_URL`, just as the request would be rejected. A custom adapter or a Node.js `socketPath` is exempt from that check, but `getUri` then returns only what `url` and `params` produce, such as `null` or a query string. An empty-string `url` is still accepted, so `axios.getUri({ url: '', params: { q: 1 } })` returns `'?q=1'`.
+
 ## Request config
 
 ### Security notice: decompression-bomb protection is opt-in
@@ -891,6 +892,8 @@ These config options are available for requests. Only `url` is required. Request
   // and strips it on cross-origin redirects.
   // Please note that only HTTP Basic auth is configurable through this parameter.
   // For Bearer tokens and such, use `Authorization` custom headers instead.
+  // For UTF-8 usernames in the XHR and fetch adapters, opt in with
+  // `transitional.encodeBasicAuthUsername: true` (see `transitional` below).
   auth: {
     username: 'janedoe',
     password: 's00pers3cret'
@@ -937,6 +940,12 @@ These config options are available for requests. Only `url` is required. Request
   //
   // Example:
   // axios.get('/user', { withCredentials: true, withXSRFToken: true });
+  //
+  // When the XHR adapter reads the XSRF cookie, it uses the asynchronous
+  // `window.cookieStore` API where the browser supports it and falls back to
+  // `document.cookie` otherwise or when that read fails. The cookie value is
+  // decoded the same way on both paths, the lookup counts toward `timeout`, and
+  // cancellation applies during it. The fetch adapter is unchanged.
 
   // `onUploadProgress` allows handling of progress events for uploads
   // browser & node.js
@@ -1016,8 +1025,18 @@ These config options are available for requests. Only `url` is required. Request
 
   // `allowedSocketPaths` restricts which `socketPath` values are accepted.
   // Accepts a string or array of strings. Entries and the incoming socketPath
-  // are compared after path.resolve(). A mismatch throws AxiosError with code
-  // `ERR_BAD_OPTION_VALUE`. When null/undefined, no restriction is applied.
+  // are compared after resolving `.` and `..` segments (symlinks are not
+  // followed), and the request connects to that normalized path, so
+  // `/run/link/../app.sock` connects to `/run/app.sock` even when `link` is a
+  // symlinked directory. A relative `socketPath` connects to its resolved
+  // absolute path. Only when that exceeds the 103-byte Unix socket path limit
+  // does it use the path relative to the working directory, if shorter; that
+  // path is resolved when the connection opens, so avoid changing the working
+  // directory while such requests are pending. Windows named
+  // pipes and Linux abstract socket names (leading `\0`) are compared and used
+  // exactly as given. A mismatch throws AxiosError with code
+  // `ERR_BAD_OPTION_VALUE`. When null/undefined, no restriction is applied and
+  // `socketPath` is used as given.
   allowedSocketPaths: null, // default
 
   // `transport` determines the transport method for the request.
@@ -1058,7 +1077,11 @@ These config options are available for requests. Only `url` is required. Request
   // so the proxy never sees the URL, headers, or body. Axios forwards
   // `httpsAgent` TLS options such as `ca`, `cert`, `key`, and
   // `rejectUnauthorized` to the generated tunneling agent, so they still apply
-  // to the origin TLS connection.
+  // to the origin TLS connection. Without an `httpsAgent`, the current
+  // `https.globalAgent` TLS options (such as a process-wide custom `ca`) apply
+  // to the tunneled origin instead, matching a request made without a proxy.
+  // An explicit `httpsAgent` takes precedence and is not merged with the
+  // global agent, so it must carry every CA it needs.
   // If you supply an `HttpsProxyAgent`, axios leaves tunneling to that agent.
   // If the proxy server uses HTTPS, then you must set the protocol to `https`.
   // A user-supplied `Host` header in `headers` is preserved when forwarding
@@ -1135,6 +1158,13 @@ These config options are available for requests. Only `url` is required. Request
 
     // use the legacy interceptor request/response ordering
     legacyInterceptorReqResOrdering: true, // default
+
+    // Set to true to send `auth.username` as UTF-8 in the XHR and fetch adapters.
+    // By default XHR sends usernames as Latin-1 and fetch rejects usernames with
+    // characters above U+00FF. A request-level `false` overrides an instance
+    // opt-in. Remove any manual UTF-8 pre-encoding of usernames when opting in.
+    // Has no effect on the Node.js HTTP adapter.
+    encodeBasicAuthUsername: false, // default
   },
 
   env: {
@@ -1188,13 +1218,24 @@ const client = axios.create({
 
 ## HTTP/2 support
 
-Axios has experimental HTTP/2 support in the Node.js HTTP adapter.
+Axios has experimental HTTP/2 support in the Node.js `http` adapter. Set
+`httpVersion: 2` to opt in; the adapter defaults to HTTP/1.1. Use an endpoint
+that supports HTTP/2.
 
-Support depends on the runtime environment and Node.js version. Redirects and some adapter behavior may differ from HTTP/1.1.
+```js
+import axios from 'axios';
 
-Options like `httpVersion` and `http2Options` are adapter-specific and may not work the same way in every environment.
+const { data } = await axios.get('https://example.com', {
+  adapter: 'http',
+  httpVersion: 2,
+});
+```
 
-If you need HTTP/2, check runtime support or use a custom adapter.
+`http2Options` is specific to this adapter. HTTP/2 redirects are not supported.
+
+HTTP/2 support was added in v1.13.0. It relies on Node.js APIs, so it works in
+supported Node.js versions but may not work in other runtimes such as Bun or
+Deno.
 
 ## Response schema
 
@@ -1222,9 +1263,14 @@ The response to a request contains the following information.
   // `request` is the request that generated this response
   // It is the last ClientRequest instance in node.js (in redirects)
   // and an XMLHttpRequest instance in the browser
-  request: {}
+  request: {},
+
+  // `duration` is the elapsed adapter time in milliseconds (see below)
+  duration: 42
 }
 ```
+
+`response.duration` measures only adapter execution: timing starts after request interceptors and `transformRequest` have run, and stops before `transformResponse` and response interceptors. For buffered responses it includes receiving the body; for streamed responses (`responseType: 'stream'` in the HTTP and fetch adapters) it stops when the stream is available. The value is measured with the monotonic `performance.now()` and rounded to whole milliseconds, so system clock changes do not affect it; runtimes without `performance.now()` fall back to `Date.now()`. Axios sets `duration` on every adapter response, replacing any value a custom adapter set. Errors without a response, such as network errors, timeouts, and cancellations, have no duration.
 
 When using `then`, you receive the response like this:
 
@@ -1254,6 +1300,19 @@ axios.defaults.headers.common['Authorization'] = AUTH_TOKEN;
 
 axios.defaults.headers.post['Content-Type'] = 'application/x-www-form-urlencoded';
 ```
+
+`headers.common` applies to every request, and `headers.get`, `headers.post`, and the other lower-case method names apply only to requests with that method. These keys are treated as defaults buckets only when their value is a plain object, a null-prototype object, or an `AxiosHeaders` instance, so a literal header named after a method, such as `Link`, is sent as an ordinary header. If you build defaults with your own class, convert the instance first:
+
+```js
+const instance = axios.create({
+  headers: {
+    post: { ...customDefaults },
+    // or: post: new AxiosHeaders({ ...customDefaults }),
+  },
+});
+```
+
+Otherwise the class instance's string representation is sent as a literal header on every request, including requests with other methods.
 
 ### Custom instance defaults
 
@@ -1332,6 +1391,8 @@ const myInterceptor = instance.interceptors.request.use(function () {
 });
 instance.interceptors.request.eject(myInterceptor);
 ```
+
+The value returned by `use()` is an opaque interceptor ID. Pass it to `eject()` unchanged, and do not use it as an index into the `handlers` array. Prefer `eject()` and `clear()` over editing `handlers` directly. Ejecting an unknown ID, or the same ID twice, does nothing, and a stale ID never removes a different interceptor.
 
 You can also clear all interceptors for requests or responses.
 
@@ -1432,9 +1493,9 @@ axios.interceptors.request.use(
 
 Request and response interceptors use different execution orders.
 
-Request interceptors run in reverse order (LIFO: last in, first out). The last interceptor added runs first.
+By default, request interceptors run in reverse registration order (LIFO). Set `transitional.legacyInterceptorReqResOrdering` to `false` to run them in registration order (FIFO) instead.
 
-Response interceptors run in the order they were added (FIFO: first in, first out). The first interceptor added runs first.
+Response interceptors always run in registration order (FIFO).
 
 Example:
 
@@ -1453,11 +1514,12 @@ instance.interceptors.response.use(interceptor('Response Interceptor 1'));
 instance.interceptors.response.use(interceptor('Response Interceptor 2'));
 instance.interceptors.response.use(interceptor('Response Interceptor 3'));
 
-// Console output:
+await instance.get('/user');
+
+// Console output for a successful request with the default ordering:
 // Request Interceptor 3
 // Request Interceptor 2
 // Request Interceptor 1
-// [HTTP request is made]
 // Response Interceptor 1
 // Response Interceptor 2
 // Response Interceptor 3
@@ -1537,7 +1599,7 @@ Axios rejects an `http:` or `https:` request `url` or `baseURL` that omits `//` 
 
 The error identifies the malformed URL, for example `Invalid URL "https:example.com": missing "//" after protocol`. To keep logs useful without leaking secrets, Axios reports the control-character-normalized URL with credentials, query parameter values, and fragment contents redacted; the scheme, host, path, and query parameter names remain visible.
 
-Use `validateStatus` to override the default condition (`status >= 200 && status < 300`) and choose which HTTP status codes should reject.
+Use `validateStatus` to override the default condition (`status >= 200 && status < 300`). For responses with an HTTP status code, return `true` to resolve the response promise, or `false` to reject it.
 
 ```js
 axios.get('/user/12345', {
@@ -1546,6 +1608,8 @@ axios.get('/user/12345', {
   },
 });
 ```
+
+In this example, a `404` response resolves, while a `500` response rejects.
 
 By default, explicit `validateStatus: undefined` keeps legacy behavior and resolves every response status because `transitional.validateStatusUndefinedResolves` defaults to `true`. Set it to `false` to make explicit `validateStatus: undefined` behave like the option was omitted, so Axios uses the configured/default validator and rejects non-2xx responses by default.
 
@@ -1567,6 +1631,36 @@ axios.get('/user/12345').catch(function (error) {
   console.log(error.toJSON());
 });
 ```
+
+When an error carries a response, such as a non-2xx status, `error.response.duration` holds the elapsed adapter time. Network errors, timeouts, and cancellations have no response and therefore no duration, so check first:
+
+```js
+try {
+  await axios.get('/users');
+} catch (error) {
+  if (axios.isAxiosError(error) && error.response) {
+    console.log(error.response.status, error.response.duration);
+  }
+}
+```
+
+When Axios wraps a lower-level error, such as a Node.js socket or DNS failure, the original error is available as `error.cause`, and `error.stack` also includes the wrapped error's stack after a `Caused by:` line, so error reporters that read only `stack` still see the underlying failure. Use `error.cause` for programmatic access; the `Caused by:` marker is diagnostic text, not a format to parse. Stack strings, including `error.toJSON().stack`, are not sanitized by `redact`.
+
+Use the `HttpStatusCode` constants to compare status codes by name:
+
+```js
+import axios, { HttpStatusCode } from 'axios';
+
+try {
+  await axios.post('/upload', file);
+} catch (error) {
+  if (axios.isAxiosError(error) && error.response?.status === HttpStatusCode.ContentTooLarge) {
+    // 413
+  }
+}
+```
+
+`HttpStatusCode.ContentTooLarge` (413) and `HttpStatusCode.UnprocessableContent` (422) are the preferred RFC 9110 names. `PayloadTooLarge` and `UnprocessableEntity` remain available as deprecated aliases throughout v1.x, and numeric reverse lookups such as `HttpStatusCode[413]` still return the legacy names.
 
 To avoid logging secrets from `error.config`, pass a `redact` array in the request config. Matching config keys are masked case-insensitively at any depth when `AxiosError#toJSON()` is called. Objects other than plain objects and `AxiosHeaders` that have a `toJSON()` method, such as `URL` objects, are serialized as-is and not scanned, and credentials inside URL strings are not matched. List the parent key, such as `auth` or `proxy`, to mask the whole value.
 
@@ -2142,6 +2236,27 @@ const { data } = await axios.post(SERVER_URL, readableStream, {
 > Set `maxRedirects: 0` when uploading streams in node.js.
 > The follow-redirects package buffers the entire stream in RAM and does not follow the "backpressure" algorithm.
 
+In the browser, the XHR adapter passes the native progress event as `axiosProgressEvent.event`. Read the response text received so far through `event.target`, the underlying `XMLHttpRequest`:
+
+```js
+let received = 0;
+
+await axios.get('/api/stream', {
+  responseType: 'text',
+  onDownloadProgress: ({ event }) => {
+    const xhr = event.target;
+    const chunk = xhr.responseText.slice(received);
+    received = xhr.responseText.length;
+
+    if (chunk) {
+      console.log('new data:', chunk);
+    }
+  },
+});
+```
+
+Use `event.target`, not `event.currentTarget`: progress callbacks are throttled, and a delivery that runs after the browser finished dispatching the event has a `null` `currentTarget`. When an XHR download completes successfully, Axios delivers a final download progress event from `loadend` with the complete transfer state, so the last chunk is not lost to throttling.
+
 ## Rate limiting
 
 Download and upload rate limits can only be set for the http adapter (node.js):
@@ -2480,6 +2595,16 @@ The following shortcuts are available:
 
 - `setContentEncoding`, `getContentEncoding`, `hasContentEncoding`
 
+- `setAcceptEncoding`, `getAcceptEncoding`, `hasAcceptEncoding`
+
+- `setAuthorization`, `getAuthorization`, `hasAuthorization`
+
+Each `get` shortcut passes its optional parser argument to `AxiosHeaders#get`.
+
+### AxiosHeaders#getSetCookie()
+
+Returns the `Set-Cookie` header values as an array. A single value is wrapped in an array, and a missing header returns an empty array.
+
 ## Fetch adapter
 
 Axios introduced the fetch adapter in `v1.7.0`. By default, Axios uses it when the `xhr` and `http` adapters are not available in the build or not supported by the environment.
@@ -2574,32 +2699,6 @@ export async function load({ fetch }) {
 
   return { post };
 }
-```
-
-#### HTTP/2 support
-
-Axios supports HTTP/2 through the Node.js `http` adapter, introduced in v1.13.0.
-
-Support depends on the runtime environment. Axios relies on Node.js APIs, so HTTP/2 works in supported Node.js versions but may not work in other environments such as Bun or Deno.
-
-Options like `httpVersion` and `http2Options` are adapter-specific and may not behave the same way in every environment.
-
-Note: HTTP/2 redirects are currently not supported by the HTTP/2 adapter.
-
-```js
-const form = new FormData();
-
-form.append('foo', '123');
-
-const { data, headers, status } = await axios.post('https://httpbin.org/post', form, {
-  onUploadProgress(e) {
-    console.log('upload progress', e);
-  },
-  onDownloadProgress(e) {
-    console.log('download progress', e);
-  },
-  responseType: 'arraybuffer',
-});
 ```
 
 ## Semver
@@ -2790,7 +2889,7 @@ Do not remove `ignore-scripts=true` from `.npmrc` to "fix" this. That reopens th
 
 ## Credits
 
-axios is heavily inspired by the [$http service](https://docs.angularjs.org/api/ng/service/$http) in [AngularJS](https://angularjs.org/). It provides a standalone `$http`-like service for use outside AngularJS.
+axios is heavily inspired by the [$http service](https://docs.angularjs.org/api/ng/service/$http) in [AngularJS](https://docs.angularjs.org/). It provides a standalone `$http`-like service for use outside AngularJS.
 
 ## License
 

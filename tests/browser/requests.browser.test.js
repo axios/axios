@@ -347,6 +347,73 @@ describe('requests (vitest browser)', () => {
     await expect(promise).resolves.toBeDefined();
   });
 
+  describe('XHR implementations with load and loadend events', () => {
+    beforeEach(() => {
+      window.XMLHttpRequest = class extends MockXMLHttpRequest {
+        constructor() {
+          super();
+          this.onload = null;
+        }
+
+        finish() {
+          this.onload && this.onload();
+          super.finish();
+        }
+
+        finishWithoutLoad() {
+          super.finish();
+        }
+      };
+    });
+
+    it.each([200, 206, 500])(
+      'rejects a response with status %s when load never fired',
+      async (status) => {
+        const { request, promise } = startRequest('/foo', { validateStatus: () => true });
+        request.status = status;
+        request.readyState = 4;
+        request.responseText = '{"partial":';
+        request.finishWithoutLoad();
+
+        await expect(promise).rejects.toMatchObject({
+          code: AxiosError.ECONNABORTED,
+          message: 'Request aborted',
+        });
+      }
+    );
+
+    it.each([200, 204])(
+      'resolves a completed response with status %s and no body',
+      async (status) => {
+        const { request, promise } = startRequest('/foo');
+        request.respondWith({ status });
+
+        await expect(promise).resolves.toMatchObject({ status, data: '' });
+      }
+    );
+
+    it('preserves a completed HTTP error response', async () => {
+      const { request, promise } = startRequest('/foo');
+      request.respondWith({ status: 500, responseText: 'failure' });
+
+      await expect(promise).rejects.toMatchObject({
+        code: AxiosError.ERR_BAD_RESPONSE,
+        response: { status: 500, data: 'failure' },
+      });
+    });
+
+    it('preserves a completed file read with status 0', async () => {
+      const { request, promise } = startRequest('file:///example.txt');
+      request.respondWith({
+        status: 0,
+        responseURL: 'file:///example.txt',
+        responseText: 'content',
+      });
+
+      await expect(promise).resolves.toMatchObject({ status: 0, data: 'content' });
+    });
+  });
+
   it('should resolve when validateStatus is null', async () => {
     const { request, promise } = startRequest('/foo', {
       validateStatus: null,

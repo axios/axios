@@ -2213,8 +2213,6 @@ await axios.post(url, data, {
 });
 ```
 
-With the Node.js fetch adapter, `onUploadProgress` wraps the request body in a stream. If the server returns a 307 or 308 redirect, fetch cannot replay that stream. Send the request directly to the final URL when tracking upload progress.
-
 You can also track stream upload/download progress in node.js:
 
 ```js

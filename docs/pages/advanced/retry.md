@@ -95,11 +95,10 @@ When the server responds with `429 Too Many Requests`, it often includes a `Retr
 
 ```js
 const parseRetryAfter = (value) => {
-  const seconds = Number(value);
-  const ms = Number.isNaN(seconds) ? Date.parse(value) - Date.now() : seconds * 1000;
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
 
-  // Default to 1 second if the header is missing or invalid
-  return Number.isNaN(ms) ? 1000 : Math.max(0, ms);
+  // Default to 1 second if the header is missing, invalid, or a date in the past
+  return ms >= 0 ? ms : 1000;
 };
 
 api.interceptors.response.use(

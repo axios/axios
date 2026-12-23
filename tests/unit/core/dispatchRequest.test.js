@@ -229,6 +229,80 @@ describe('core::dispatchRequest', () => {
     });
   });
 
+  describe('response header transforms', () => {
+    for (const status of [200, 400]) {
+      it.each([
+        ['plain headers', () => ({ 'Content-Type': 'application/json', 'X-Remove': 'old' })],
+        [
+          'AxiosHeaders',
+          () => new axios.AxiosHeaders({ 'Content-Type': 'application/json', 'X-Remove': 'old' }),
+        ],
+      ])(`preserves transformed %s for status ${status}`, async (_, createHeaders) => {
+        const originalHeaders = createHeaders();
+        let transformedHeaders;
+        let adapterError;
+
+        const client = axios.create({
+          adapter: async (config) => {
+            const response = {
+              config,
+              data: '{"total":42,"items":["a"]}',
+              headers: originalHeaders,
+              status,
+              statusText: status === 200 ? 'OK' : 'Bad Request',
+            };
+
+            if (status === 400) {
+              adapterError = new AxiosError(
+                'Request failed',
+                AxiosError.ERR_BAD_REQUEST,
+                config,
+                null,
+                response
+              );
+              throw adapterError;
+            }
+
+            return response;
+          },
+          transformResponse: [
+            (data, headers) => {
+              const { total, items } = JSON.parse(data);
+              transformedHeaders = headers;
+              headers.set('X-Total-Count', total);
+              headers.delete('X-Remove');
+              return items;
+            },
+            (data, headers, responseStatus) => {
+              assert.strictEqual(headers, transformedHeaders);
+              assert.strictEqual(headers.get('X-Total-Count'), '42');
+              assert.strictEqual(responseStatus, status);
+              return data;
+            },
+          ],
+        });
+
+        const result = await client.get('/items').catch((error) => error);
+        if (status === 400) {
+          assert.strictEqual(result, adapterError);
+        }
+        const response = status === 400 ? result.response : result;
+        assert.deepStrictEqual(response.data, ['a']);
+        assert.strictEqual(response.headers, transformedHeaders);
+        assert.strictEqual(response.headers.get('x-total-count'), '42');
+        assert.strictEqual(response.headers.getContentType(), 'application/json');
+        assert.strictEqual(response.headers.has('X-Remove'), false);
+
+        if (!(originalHeaders instanceof axios.AxiosHeaders)) {
+          assert.deepStrictEqual(originalHeaders, {
+            'Content-Type': 'application/json',
+            'X-Remove': 'old',
+          });
+        }
+      });
+    }
+  });
+
   describe('JSON FormData transform', () => {
     it('rejects deeply nested field paths before adapter dispatch', async () => {
       const data = new FormData();

@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### `compress` (LZW) response decoding
+
+- **Change:** The Node HTTP adapter decodes `Content-Encoding: compress` and `x-compress` responses (Unix `compress` LZW) instead of failing, and decodes gzip bodies sent as `Content-Encoding: deflate`.
+- **Source:** PRE_RELEASE_CHANGELOG.md entries "Node HTTP adapter - `compress` responses" and "Node HTTP adapter - gzip bodies labelled `deflate`".
+- **Status:** Pending.
+- **Docs targets:** the `decompress` comment in the README request config block; the `decompress` section of `docs/pages/advanced/request-config.md` and its Spanish, French, and Chinese translations, which list the supported encodings; the decompression-bomb paragraph of `docs/pages/misc/security.md` and its translations, which lists gzip/deflate/brotli/zstd.
+- **Required content:** Add `compress` (LZW) to the list of encodings the Node HTTP adapter decodes when `decompress` is `true`; it needs no zlib support from the runtime. In the security page, include `compress` among the encodings a small body can expand from, and note that LZW can expand further than gzip, so `maxContentLength` matters at least as much there.
+- **Examples:** None needed.
+- **Notes:** Browser adapters are unaffected; the browser decodes content codings itself.
+
 ### Agents in `AxiosError#toJSON()` snapshots
 
 - **Change:** `AxiosError#toJSON()` replaces Node agents in the config snapshot with a `[ClassName]` label instead of serializing them.

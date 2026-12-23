@@ -8,6 +8,7 @@ import {
   setTimeoutAsync,
   generateReadable,
 } from '../../setup/server.js';
+import { lzwCompress } from '../../setup/lzw.js';
 import axios from '../../../index.js';
 import AxiosError from '../../../lib/core/AxiosError.js';
 import httpAdapter, {
@@ -1372,12 +1373,15 @@ describe('supports http with nodejs', () => {
         gzip: gzip(responseBody),
         GZIP: gzip(responseBody),
         compress: gzip(responseBody),
+        'compress-lzw': Promise.resolve(lzwCompress(responseBody)),
+        'x-compress-lzw': Promise.resolve(lzwCompress(responseBody, { maxBits: 12 })),
         deflate: deflate(responseBody),
+        'deflate-gzip': gzip(responseBody),
         'deflate-raw': deflateRaw(responseBody),
         br: brotliCompress(responseBody),
         ...(isZstdSupported ? { zstd: zstdCompress(responseBody) } : {}),
       })) {
-        const type = typeName.split('-')[0];
+        const type = typeName.startsWith('x-') ? 'x-compress' : typeName.split('-')[0];
 
         describe(`${typeName} decompression`, () => {
           it('should support decompression', async () => {
@@ -1490,6 +1494,84 @@ describe('supports http with nodejs', () => {
               await stopHTTPServer(server);
             }
           });
+        });
+      }
+
+      it('should decompress a gzip body labelled deflate when its first byte arrives alone', async () => {
+        const zipped = zlib.gzipSync(responseBody);
+
+        const server = await startHTTPServer(
+          async (req, res) => {
+            res.setHeader('Content-Encoding', 'deflate');
+            res.flushHeaders();
+            await new Promise((resolve) => res.write(zipped.subarray(0, 1), resolve));
+            await setTimeoutAsync(50);
+            res.end(zipped.subarray(1));
+          },
+          { port: SERVER_PORT }
+        );
+
+        try {
+          const { data } = await axios.get(`http://localhost:${server.address().port}`);
+          assert.strictEqual(data, responseBody);
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
+      it('should reject a corrupt compress body with ERR_BAD_RESPONSE', async () => {
+        const server = await startHTTPServer(
+          (req, res) => {
+            res.setHeader('Content-Encoding', 'compress');
+            res.end(Buffer.from([0x1f, 0x9d, 0x90, 0x01, 0x01]));
+          },
+          { port: SERVER_PORT }
+        );
+
+        try {
+          await assert.rejects(
+            axios.get(`http://localhost:${server.address().port}`),
+            (err) =>
+              err.code === AxiosError.ERR_BAD_RESPONSE && err.message === 'LZW data is corrupt'
+          );
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
+      for (const responseType of ['text', 'stream']) {
+        it(`should enforce maxContentLength on a compress body (${responseType})`, async () => {
+          // about 18 KiB of LZW that decodes to 64 MiB
+          const bomb = lzwCompress(Buffer.alloc(64 * 1024 * 1024));
+
+          const server = await startHTTPServer(
+            (req, res) => {
+              res.setHeader('Content-Encoding', 'compress');
+              res.end(bomb);
+            },
+            { port: SERVER_PORT }
+          );
+
+          try {
+            await assert.rejects(
+              (async () => {
+                const { data } = await axios.get(`http://localhost:${server.address().port}`, {
+                  maxContentLength: 1024 * 1024,
+                  responseType,
+                });
+                if (responseType === 'stream') {
+                  for await (const chunk of data) {
+                    assert.ok(chunk.length);
+                  }
+                }
+              })(),
+              (err) =>
+                err.code === AxiosError.ERR_BAD_RESPONSE &&
+                /maxContentLength size of 1048576 exceeded/.test(err.message)
+            );
+          } finally {
+            await stopHTTPServer(server);
+          }
         });
       }
     });

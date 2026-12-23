@@ -77,7 +77,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### `formToJSON()` and FormData without `entries()`
 
 - **Change:** `axios.formToJSON()` throws `AxiosError` with `ERR_NOT_SUPPORT` for a FormData without an `entries()` method, such as a `form-data` package object, instead of returning `null`; sending such an object with `Content-Type: application/json` rejects the same way instead of sending `null`.
-- **Source:** the "`formToJSON()` and JSON bodies with `form-data` objects" entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Source:** [PR #11625](https://github.com/axios/axios/pull/11625); the "`formToJSON()` and JSON bodies with `form-data` objects" entry in `PRE_RELEASE_CHANGELOG.md`.
 - **Status:** Pending.
 - **Docs targets:** README "Converting FormData to JSON" section and the `ERR_NOT_SUPPORT` row of the error code table; `docs/pages/advanced/multipart-form-data-format.md` ("Converting FormData back to JSON"), plus the matching `docs/es`, `docs/fr` and `docs/zh` pages.
 - **Required content:** `formToJSON()` reads a FormData through its `entries()` method, so it works with spec-compliant `FormData` and HTML forms but not with `form-data` package objects, which have no way to list their fields. For those it throws `ERR_NOT_SUPPORT`; build the JSON object from the source data instead. Values that are not a FormData still return `null`.
@@ -87,7 +87,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### Fetch adapter and legacy stream bodies
 
 - **Change:** The fetch adapter sends legacy Node.js stream bodies (with `pipe()` and events but no async iterator) by wrapping them in a `ReadableStream`.
-- **Source:** the "Fetch adapter - legacy stream bodies" entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Source:** [PR #11625](https://github.com/axios/axios/pull/11625); the "Fetch adapter - legacy stream bodies" entry in `PRE_RELEASE_CHANGELOG.md`.
 - **Status:** Pending.
 - **Docs targets:** `docs/pages/advanced/fetch-adapter.md` (request body types), plus the matching `docs/es`, `docs/fr` and `docs/zh` pages.
 - **Required content:** With `adapter: 'fetch'`, request bodies can be strings, binary data, `Blob`s, `FormData`, `URLSearchParams`, web `ReadableStream`s, Node.js `Readable` streams, and legacy Node.js streams such as `stream.Stream` or `combined-stream` objects. Stream bodies follow the runtime's support for request streams: on runtimes without it (Bun and Deno, as detected by axios), `maxBodyLength` with a stream body rejects with `ERR_NOT_SUPPORT`.

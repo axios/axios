@@ -73,3 +73,23 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Required content:** With `adapter: 'fetch'`, a `form-data` package body, including stream values such as `fs.createReadStream()`, is read completely into memory before the request is sent, so very large uploads use as much memory as the form's size. The Node HTTP adapter streams the same form instead. `maxBodyLength` is checked against the form's declared length before reading and against the bytes as they are read. `onUploadProgress` reports the form's size on Node.js, and on runtimes without request streams (Bun, Deno) it reports no events, as for any body. Reading consumes the form, so a `form-data` object cannot be sent twice, as with the HTTP adapter. For large streamed uploads, use the HTTP adapter, or, with the fetch adapter, a spec-compliant `FormData` (the global `FormData`) whose file values are file-backed `Blob`s from `fs.openAsBlob()` (Node.js 19.8+).
 - **Examples:** `await axios.postForm(url, { name: 'x' }, { adapter: 'fetch' })` sends the fields as `multipart/form-data`. A `form-data` object with `form.append('file', fs.createReadStream(path))` sent with `adapter: 'fetch'` uploads the file after reading it into memory.
 - **Notes:** The HTTP adapter and spec-compliant `FormData` bodies are unchanged. A later change may stream `form-data` objects through the fetch adapter where the runtime supports request streams, instead of reading them into memory first.
+
+### `formToJSON()` and FormData without `entries()`
+
+- **Change:** `axios.formToJSON()` throws `AxiosError` with `ERR_NOT_SUPPORT` for a FormData without an `entries()` method, such as a `form-data` package object, instead of returning `null`; sending such an object with `Content-Type: application/json` rejects the same way instead of sending `null`.
+- **Source:** the "`formToJSON()` and JSON bodies with `form-data` objects" entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** README "Converting FormData to JSON" section and the `ERR_NOT_SUPPORT` row of the error code table; `docs/pages/advanced/multipart-form-data-format.md` ("Converting FormData back to JSON"), plus the matching `docs/es`, `docs/fr` and `docs/zh` pages.
+- **Required content:** `formToJSON()` reads a FormData through its `entries()` method, so it works with spec-compliant `FormData` and HTML forms but not with `form-data` package objects, which have no way to list their fields. For those it throws `ERR_NOT_SUPPORT`; build the JSON object from the source data instead. Values that are not a FormData still return `null`.
+- **Examples:** `axios.formToJSON(new FormData(document.querySelector('form')))` returns an object; `axios.formToJSON(new (require('form-data'))())` throws `ERR_NOT_SUPPORT`.
+- **Notes:** None.
+
+### Fetch adapter and legacy stream bodies
+
+- **Change:** The fetch adapter sends legacy Node.js stream bodies (with `pipe()` and events but no async iterator) by wrapping them in a `ReadableStream`.
+- **Source:** the "Fetch adapter - legacy stream bodies" entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** `docs/pages/advanced/fetch-adapter.md` (request body types), plus the matching `docs/es`, `docs/fr` and `docs/zh` pages.
+- **Required content:** With `adapter: 'fetch'`, request bodies can be strings, binary data, `Blob`s, `FormData`, `URLSearchParams`, web `ReadableStream`s, Node.js `Readable` streams, and legacy Node.js streams such as `stream.Stream` or `combined-stream` objects. Stream bodies follow the runtime's support for request streams: on runtimes without it (Bun and Deno, as detected by axios), `maxBodyLength` with a stream body rejects with `ERR_NOT_SUPPORT`.
+- **Examples:** None needed.
+- **Notes:** None.

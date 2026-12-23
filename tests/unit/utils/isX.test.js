@@ -153,6 +153,59 @@ describe('utils::isX', () => {
     expect(calls).toEqual(1);
   });
 
+  it('should find class methods past copies of Object.prototype members', () => {
+    class Source {
+      method() {}
+    }
+
+    Object.prototype.method = function objectMethod() {};
+
+    try {
+      const copied = new Source();
+      copied.method = Object.prototype.method;
+      const shadowed = new Source();
+      shadowed.method = 'not a function';
+
+      expect(utils.findMethod(copied, 'method')).toBe(Source.prototype.method);
+      expect(utils.findMethod(new Source(), 'method')).toBe(Source.prototype.method);
+      expect(utils.findMethod({}, 'method')).toEqual(undefined);
+      expect(utils.findMethod(shadowed, 'method')).toEqual(undefined);
+    } finally {
+      delete Object.prototype.method;
+    }
+
+    expect(utils.findMethod(null, 'method')).toEqual(undefined);
+    expect(utils.findMethod({}, 'toString')).toEqual(undefined);
+  });
+
+  it('should read accessor methods with the original receiver', () => {
+    const source = {
+      get method() {
+        return this === source ? () => 'ok' : undefined;
+      },
+    };
+
+    expect(utils.findMethod(Object.create(source), 'method')).toEqual(undefined);
+    expect(utils.findMethod(source, 'method')()).toEqual('ok');
+  });
+
+  it('should stop method lookups on cyclic Proxy prototypes', () => {
+    let calls = 0;
+    let proxy;
+    proxy = new Proxy({}, {
+      getPrototypeOf() {
+        calls += 1;
+        if (calls > 5) {
+          throw new Error('cycled');
+        }
+        return proxy;
+      }
+    });
+
+    expect(utils.findMethod(proxy, 'missing')).toEqual(undefined);
+    expect(calls).toBeLessThanOrEqual(2);
+  });
+
   it('should preserve null-prototype sources but exclude terminal templates', () => {
     const root = Object.create(null);
     root.own = 'preserved';

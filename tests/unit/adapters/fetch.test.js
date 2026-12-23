@@ -1796,15 +1796,41 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
-    it('should not use a resume() method inherited from Object.prototype on a form-data object', async () => {
+    it('should read a form-data object when Object.prototype has resume() and getHeaders() methods', async () => {
       const server = await startFormServer();
 
       Object.prototype.resume = () => {};
+      Object.prototype.getHeaders = () => ({
+        'content-type': 'multipart/form-data; boundary=other',
+      });
 
       try {
+        // The form-data constructor copies these onto the instance; its own methods are used.
         const form = new NodeFormData();
         form.append('foo', 'bar');
 
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form,
+          { timeout: 5000 }
+        );
+
+        assert.deepStrictEqual(data.fields, { foo: 'bar' });
+      } finally {
+        delete Object.prototype.resume;
+        delete Object.prototype.getHeaders;
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should reject a form-data object that cannot be read', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      form.on = undefined;
+
+      const server = await startFormServer();
+
+      try {
         await assert.rejects(
           fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
             timeout: 5000,
@@ -1812,7 +1838,116 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           (err) => err instanceof AxiosError && err.code === AxiosError.ERR_NOT_SUPPORT
         );
       } finally {
-        delete Object.prototype.resume;
+        await stopHTTPServer(server);
+      }
+    });
+
+    // A stream.Stream with pipe() and events but no async iterator, which emits the given
+    // chunks and then ends or fails.
+    const makeLegacyStream = (chunks, error) => {
+      const source = new stream.Stream();
+      source.readable = true;
+      setTimeout(() => {
+        chunks.forEach((chunk) => source.emit('data', chunk));
+        error ? source.emit('error', error) : source.emit('end');
+      }, 10);
+      return source;
+    };
+
+    const startEchoServer = () =>
+      startHTTPServer(
+        async (req, res) => {
+          const chunks = [];
+          try {
+            for await (const chunk of req) chunks.push(chunk);
+          } catch (err) {
+            return;
+          }
+          res.end(Buffer.concat(chunks));
+        },
+        { port: SERVER_PORT }
+      );
+
+    it('should send a legacy stream body', async () => {
+      const server = await startEchoServer();
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/`,
+          makeLegacyStream(['hello ', Buffer.from('world')]),
+          { headers: { 'Content-Type': 'text/plain' }, responseType: 'text' }
+        );
+
+        assert.strictEqual(data, 'hello world');
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should enforce maxBodyLength on a legacy stream body', async () => {
+      const server = await startEchoServer();
+
+      try {
+        await assert.rejects(
+          fetchAxios.post(
+            `http://localhost:${server.address().port}/`,
+            makeLegacyStream(['x'.repeat(100)]),
+            { maxBodyLength: 50 }
+          ),
+          (err) => err instanceof AxiosError && err.code === AxiosError.ERR_BAD_REQUEST
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should keep the cause when a legacy stream body fails', async () => {
+      const failure = new Error('read failed');
+      const server = await startEchoServer();
+
+      try {
+        await assert.rejects(
+          fetchAxios.post(
+            `http://localhost:${server.address().port}/`,
+            makeLegacyStream(['partial'], failure)
+          ),
+          (err) => err instanceof AxiosError && err.cause === failure
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should pause a legacy stream body while the request stream is full', async () => {
+      const source = new stream.Stream();
+      source.readable = true;
+      let pauses = 0;
+      let resumes = 0;
+      source.pause = () => pauses++;
+      source.resume = () => {
+        resumes++;
+        if (resumes === 1) {
+          // Emit more than the queue holds before fetch pulls, then end on a later pull.
+          for (let i = 0; i < 5; i++) source.emit('data', 'chunk ');
+        } else if (resumes === 2) {
+          source.emit('end');
+        }
+      };
+
+      const server = await startEchoServer();
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/`,
+          source,
+          {
+            responseType: 'text',
+          }
+        );
+
+        assert.strictEqual(data, 'chunk '.repeat(5));
+        assert.ok(pauses > 0);
+      } finally {
         await stopHTTPServer(server);
       }
     });

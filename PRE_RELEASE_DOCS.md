@@ -33,7 +33,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### Cleanup on signals returned by `CancelToken.toAbortSignal()`
 
 - **Change:** TypeScript callers can detach the abort listener from an existing cancel token.
-- **Source:** TypeScript cancellation in the prerelease changelog.
+- **Source:** [#11627](https://github.com/axios/axios/pull/11627).
 - **Status:** Pending.
 - **Docs targets:** The CancelToken signature in `docs/pages/advanced/api-reference.md` and its Spanish, French and Chinese translations.
 - **Required content:** Show `toAbortSignal(): AbortSignal & { unsubscribe?(): void }`. Calling the cleanup method detaches this signal from the token. It does not cancel the token or abort other signals.

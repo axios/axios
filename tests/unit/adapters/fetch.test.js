@@ -782,6 +782,25 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         }
       }, 15000);
 
+      it('preserves known byte lengths for tracked uploads without guessing stream sizes', async () => {
+        const lengths = [];
+        const config = {
+          onUploadProgress() {},
+          env: {
+            fetch: async (request) => {
+              lengths.push(request.headers.get('content-length'));
+              await request.arrayBuffer();
+              return new Response('OK');
+            },
+          },
+        };
+
+        await fetchAxios.post('/', 'café', config);
+        await fetchAxios.post('/', new Blob(['hello!']), config);
+        await fetchAxios.post('/', new Response('stream').body, config);
+        assert.deepStrictEqual(lengths, ['5', '6', null]);
+      });
+
       it('should not fail with get method', async () => {
         const server = await startHTTPServer((req, res) => res.end('OK'), { port: SERVER_PORT });
 

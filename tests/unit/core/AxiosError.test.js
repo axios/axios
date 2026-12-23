@@ -997,6 +997,31 @@ describe('core::AxiosError', () => {
   });
 
   describe('AxiosError.from', () => {
+    it.each([undefined, null])(
+      'wraps the nullish rejection %s without losing its cause',
+      (reason) => {
+        const error = AxiosError.from(reason, AxiosError.ERR_NETWORK);
+
+        expect(axios.isAxiosError(error)).toBe(true);
+        expect(error.name).toBe('AxiosError');
+        expect(error.message).toBe(String(reason));
+        expect(error.code).toBe(AxiosError.ERR_NETWORK);
+        expect(error.cause).toBe(reason);
+        expect(Object.getOwnPropertyDescriptor(error, 'cause').enumerable).toBe(false);
+      }
+    );
+
+    it('keeps the request config when a custom fetch rejects without a reason', async () => {
+      const url = 'https://example.test/without-reason';
+      await expect(
+        axios.get(url, { adapter: 'fetch', env: { fetch: () => Promise.reject() } })
+      ).rejects.toMatchObject({
+        name: 'AxiosError',
+        isAxiosError: true,
+        config: { url },
+      });
+    });
+
     it('adds config, code, request and response to the wrapped error', () => {
       const error = new Error('Boom!');
       const request = { path: '/foo' };

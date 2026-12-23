@@ -56,7 +56,7 @@ We release the fix separately from the advisory, but we do not delay the advisor
 Exceptions and extensions:
 
 - If a reporter requests a shorter embargo (e.g. they plan to present findings at a conference), we accommodate where possible.
-- If a fix requires a breaking change, coordinating with major downstream consumers, or a `follow-redirects` / `form-data` / `proxy-from-env` upstream release, we may extend beyond 60 days. Any extension is disclosed publicly at day 60 via the advisory, with a revised ETA and the reason.
+- If a fix requires a breaking change, coordinating with major downstream consumers, or a `follow-redirects` / `form-data` upstream release, we may extend beyond 60 days. Any extension is disclosed publicly at day 60 via the advisory, with a revised ETA and the reason.
 - If a report turns out to be out of scope (e.g. falls under an explicit non-goal in [THREATMODEL.md §2.6](THREATMODEL.md)), we close it with an explanation to the reporter within the triage window (≤ 3 days). Out-of-scope reports do not enter the 60-day queue.
 - Actively exploited vulnerabilities are treated as incidents. The fix and advisory ship as soon as a patch is validated, not on the 60-day schedule.
 

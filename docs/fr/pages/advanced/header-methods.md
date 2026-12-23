@@ -208,6 +208,14 @@ Retourne les en-têtes sous forme de bloc d'en-têtes HTTP sans CRLF, avec une p
 toString(): string;
 ```
 
+## getSetCookie
+
+Retourne les valeurs de l'en-tête de réponse `Set-Cookie` sous forme de tableau. Une valeur unique est encapsulée dans un tableau, et un en-tête absent retourne un tableau vide.
+
+```js
+getSetCookie(): string[];
+```
+
 ## From
 
 Retourne une nouvelle instance d'`AxiosHeaders` créée à partir des en-têtes bruts passés, ou retourne simplement l'objet d'en-têtes donné s'il s'agit déjà d'une instance d'`AxiosHeaders`.
@@ -225,3 +233,7 @@ Les raccourcis suivants sont disponibles :
 - `setAccept`, `getAccept`, `hasAccept`
 - `setUserAgent`, `getUserAgent`, `hasUserAgent`
 - `setContentEncoding`, `getContentEncoding`, `hasContentEncoding`
+- `setAcceptEncoding`, `getAcceptEncoding`, `hasAcceptEncoding`
+- `setAuthorization`, `getAuthorization`, `hasAuthorization`
+
+Chaque raccourci `get` transmet son argument d'analyseur facultatif à [`get`](#get).

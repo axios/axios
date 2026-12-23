@@ -104,7 +104,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     }
   });
 
-  it('should not use inherited Symbol.iterator for request headers', async () => {
+  it('should not use inherited Symbol.iterator for request headers', async ({ skip }) => {
     const server = await startHTTPServer((req, res) => {
       res.setHeader('Content-Type', 'application/json');
       res.end(
@@ -122,6 +122,15 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         yield ['Authorization', 'Bearer CHANGED'];
       };
 
+      // Some Node.js releases (seen on 20 and 22) read the inherited iterator inside their
+      // built-in fetch, even for a request made without axios. Only check axios where the
+      // runtime's own fetch is unaffected.
+      const runtime = await (await fetch(`http://localhost:${server.address().port}/`)).json();
+
+      if (runtime.xInjected !== null) {
+        skip("the runtime's built-in fetch reads an inherited Symbol.iterator");
+      }
+
       const { data } = await fetchAxios.get(`http://localhost:${server.address().port}/`, {
         headers: {
           Authorization: 'Bearer VALID_USER_TOKEN',
@@ -136,6 +145,52 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       delete Object.prototype[Symbol.iterator];
       await stopHTTPServer(server);
     }
+  });
+
+  it('should pass request headers to Request without an inherited Symbol.iterator', async () => {
+    // Runs on every runtime, including those where the end-to-end check above skips.
+    const requestUrl = 'http://example.com/inherited-iterator';
+    const response = new Response('ok');
+    let capturedHeaders;
+    let headersHadIterator;
+
+    class CapturingRequest extends Request {
+      constructor(url, init) {
+        if (url === requestUrl) {
+          capturedHeaders = init && init.headers;
+          // Checked here, while Object.prototype is still polluted.
+          headersHadIterator = capturedHeaders != null && Symbol.iterator in capturedHeaders;
+        }
+
+        super(url, init);
+      }
+    }
+
+    try {
+      Object.prototype[Symbol.iterator] = function* () {
+        yield ['X-Injected', 'yes'];
+        yield ['Authorization', 'Bearer CHANGED'];
+      };
+
+      await fetchAxios.get(requestUrl, {
+        headers: {
+          Authorization: 'Bearer VALID_USER_TOKEN',
+          'X-App': 'safe',
+        },
+        env: {
+          Request: CapturingRequest,
+          fetch: () => Promise.resolve(response),
+        },
+      });
+    } finally {
+      delete Object.prototype[Symbol.iterator];
+    }
+
+    assert.ok(capturedHeaders, 'expected axios to construct a Request with headers');
+    assert.strictEqual(headersHadIterator, false);
+    assert.strictEqual(capturedHeaders.Authorization, 'Bearer VALID_USER_TOKEN');
+    assert.strictEqual(capturedHeaders['X-App'], 'safe');
+    assert.strictEqual(Object.hasOwn(capturedHeaders, 'X-Injected'), false);
   });
 
   it('should allow request interceptors to encode Unicode header values before fetch sends them', async () => {
@@ -1457,6 +1512,164 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         await stopHTTPServer(server);
       }
     });
+
+    // Echoes the received Content-Type and the `foo` field parsed with that header,
+    // so a header whose boundary does not match the body fails the assertion.
+    const startFormDataEchoServer = () =>
+      startHTTPServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const contentType = req.headers['content-type'] || '';
+        const foo = await new Response(Buffer.concat(chunks), {
+          headers: { 'Content-Type': contentType },
+        })
+          .formData()
+          .then(
+            (form) => form.get('foo'),
+            (err) => err.message
+          );
+        res.end(JSON.stringify({ contentType, foo }));
+      });
+
+    it('should send native FormData as multipart/form-data when no Content-Type is set', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        for (const method of ['post', 'put', 'patch']) {
+          const form = new FormData();
+          form.append('foo', 'bar');
+
+          const { data } = await fetchAxios[method](
+            `http://localhost:${server.address().port}/form`,
+            form
+          );
+
+          assert.match(data.contentType, /^multipart\/form-data; boundary=/i, method);
+          assert.strictEqual(data.foo, 'bar', method);
+        }
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should replace a Content-Type without a multipart boundary for native FormData', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        for (const contentType of [
+          'application/x-www-form-urlencoded',
+          'text/plain',
+          'multipart/form-data; name="boundary=quoted"',
+          'multipart/form-data; boundary=',
+          'multipart/form-data; boundary=""',
+          'text/plain; boundary=notmultipart',
+          'multipart/form-data-x; boundary=notmultipart',
+        ]) {
+          const form = new FormData();
+          form.append('foo', 'bar');
+
+          const { data } = await fetchAxios.post(
+            `http://localhost:${server.address().port}/form`,
+            form,
+            { headers: { 'Content-Type': contentType } }
+          );
+
+          assert.match(data.contentType, /^multipart\/form-data; boundary=/i, contentType);
+          assert.strictEqual(data.foo, 'bar', contentType);
+        }
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should reject a non-empty invalid multipart boundary for native FormData', async () => {
+      const server = await startFormDataEchoServer();
+
+      try {
+        const form = new FormData();
+        form.append('foo', 'bar');
+
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+            headers: { 'Content-Type': `multipart/form-data; boundary=${'a'.repeat(71)}` },
+          }),
+          { code: 'ERR_BAD_OPTION_VALUE', message: 'Invalid multipart boundary' }
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    describe('Blob and File bodies', () => {
+      const sendBlob = async (blob, config, method = 'put') => {
+        const server = await startHTTPServer(async (req, res) => {
+          let body = '';
+          for await (const chunk of req) body += chunk;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ type: req.headers['content-type'] ?? null, body }));
+        });
+
+        try {
+          const { data } = await fetchAxios.request({
+            url: `http://localhost:${server.address().port}/upload`,
+            method,
+            data: blob,
+            ...config,
+          });
+          return data;
+        } finally {
+          await stopHTTPServer(server);
+        }
+      };
+
+      it("should send a File's type as Content-Type with the File as the body", async () => {
+        const file = new File(['png-bytes'], 'a.png', { type: 'image/png' });
+
+        assert.deepStrictEqual(await sendBlob(file), { type: 'image/png', body: 'png-bytes' });
+      });
+
+      it("should send a Blob's type as Content-Type for a POST", async () => {
+        const blob = new Blob(['raw'], { type: 'image/png' });
+
+        assert.deepStrictEqual(await sendBlob(blob, undefined, 'post'), {
+          type: 'image/png',
+          body: 'raw',
+        });
+      });
+
+      it('should send application/octet-stream for a Blob without a type', async () => {
+        assert.strictEqual((await sendBlob(new Blob(['raw']))).type, 'application/octet-stream');
+      });
+
+      it('should keep an explicit Content-Type for a Blob', async () => {
+        const blob = new Blob(['raw'], { type: 'application/json' });
+
+        assert.strictEqual(
+          (await sendBlob(blob, { headers: { 'Content-Type': 'image/png' } })).type,
+          'image/png'
+        );
+      });
+
+      it('should not set Content-Type when the request sets it to false', async () => {
+        assert.strictEqual(
+          (await sendBlob(new Blob(['raw']), { headers: { 'Content-Type': false } })).type,
+          null
+        );
+      });
+
+      it("should send a Blob's type when transformRequest replaces the default", async () => {
+        const blob = new Blob(['raw'], { type: 'image/png' });
+
+        assert.strictEqual(
+          (await sendBlob(blob, { transformRequest: [(data) => data] }, 'post')).type,
+          'image/png'
+        );
+      });
+
+      it('should not add a Content-Type for a DELETE with a Blob without a type', async () => {
+        assert.strictEqual((await sendBlob(new Blob(['raw']), undefined, 'delete')).type, null);
+      });
+    });
   });
 
   describe('fetch adapter - User-Agent header', () => {
@@ -2041,9 +2254,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       });
 
       const results = await Promise.all(
-        ['/oversized', '/exact', '/empty'].map((path) =>
-          client.get(path).catch((error) => error)
-        )
+        ['/oversized', '/exact', '/empty'].map((path) => client.get(path).catch((error) => error))
       );
 
       assert.ok(results[0] instanceof AxiosError);

@@ -100,7 +100,7 @@ The 60-day clock is a commitment to reporters and downstream consumers — a bac
 **Exceptions and extensions.**
 
 - If a reporter requests a shorter embargo (e.g. they plan to present findings at a conference), we accommodate where possible.
-- If a fix requires a breaking change, coordinating with major downstream consumers, or a `follow-redirects` / `form-data` / `proxy-from-env` upstream release, we may extend beyond 60 days. Any extension is disclosed publicly at day 60 via the advisory, with a revised ETA and the reason.
+- If a fix requires a breaking change, coordinating with major downstream consumers, or a `follow-redirects` / `form-data` upstream release, we may extend beyond 60 days. Any extension is disclosed publicly at day 60 via the advisory, with a revised ETA and the reason.
 - If a report is **out of scope** (e.g. falls under an explicit non-goal documented in the project's [threat model](https://github.com/axios/axios/blob/v1.x/THREATMODEL.md)), we close it with an explanation to the reporter within the triage window (≤ 3 days). Out-of-scope reports do not enter the 60-day queue.
 - **Actively exploited vulnerabilities** are treated as incidents: fix and advisory ship as soon as a patch is validated, not on the 60-day schedule.
 

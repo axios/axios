@@ -6116,6 +6116,7 @@ describe('supports http with nodejs', () => {
       await withEchoServer(
         async (client) => {
           client.interceptors.response.use(null, (error) => {
+            if (attempts > 1) throw error;
             error.config.data = JSON.stringify({ attempt: 2, note: 'retry' });
             return client.request(error.config);
           });

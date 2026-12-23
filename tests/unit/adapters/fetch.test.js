@@ -15,6 +15,7 @@ import { getFetch } from '../../../lib/adapters/fetch.js';
 import stream from 'stream';
 import { AbortController } from 'abortcontroller-polyfill/dist/cjs-ponyfill.js';
 import util from 'util';
+import { getEventListeners } from 'events';
 import NodeFormData from 'form-data';
 import { VERSION } from '../../../lib/env/data.js';
 
@@ -1537,54 +1538,126 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
-    it('should check maxBodyLength before serializing a form-data package object', async () => {
+    // Responds with the received byte count and the parsed multipart fields, with file
+    // fields as { name, text }.
+    const startFormServer = () =>
+      startHTTPServer(
+        async (req, res) => {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const body = Buffer.concat(chunks);
+          try {
+            const received = await new Response(body, {
+              headers: { 'Content-Type': req.headers['content-type'] },
+            }).formData();
+            const fields = {};
+            for (const [key, value] of received) {
+              fields[key] =
+                typeof value === 'string' ? value : { name: value.name, text: await value.text() };
+            }
+            res.end(JSON.stringify({ length: body.length, fields }));
+          } catch (err) {
+            res.end(JSON.stringify({ length: body.length, error: err.message }));
+          }
+        },
+        { port: SERVER_PORT }
+      );
+
+    it('should check the declared length against maxBodyLength before reading a form-data package object', async () => {
       const form = new NodeFormData();
-      form.append('foo', 'x'.repeat(100));
-      form.getBuffer = () => {
-        throw new Error('getBuffer should not be called');
+      form.append('foo', 'x'.repeat(200));
+      let read = false;
+      form.resume = () => {
+        read = true;
       };
 
-      const server = await startHTTPServer((req, res) => res.end('OK'), { port: SERVER_PORT });
+      const server = await startFormServer();
 
       try {
         await assert.rejects(
           fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
-            maxBodyLength: 10,
+            maxBodyLength: 50,
+            timeout: 5000,
           }),
-          (err) => err instanceof AxiosError && err.code === AxiosError.ERR_BAD_REQUEST
+          (err) =>
+            err instanceof AxiosError &&
+            err.code === AxiosError.ERR_BAD_REQUEST &&
+            /maxBodyLength/.test(err.message)
         );
+        assert.strictEqual(read, false);
       } finally {
         await stopHTTPServer(server);
       }
     });
 
-    it('should report the size of a serialized form-data package object to onUploadProgress', async () => {
+    it('should count the bytes read from a form-data package object against maxBodyLength', async () => {
+      const form = new NodeFormData();
+      // The value never ends, so only the count kept while reading can reject the request.
+      const value = new stream.PassThrough();
+      value.write('x'.repeat(500));
+      form.append('file', value, { filename: 'a.txt' });
+      let formErrors = 0;
+      form.on('error', () => formErrors++);
+
+      const server = await startFormServer();
+
+      try {
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+            maxBodyLength: 300,
+            timeout: 5000,
+          }),
+          (err) =>
+            err instanceof AxiosError &&
+            err.code === AxiosError.ERR_BAD_REQUEST &&
+            /maxBodyLength/.test(err.message)
+        );
+        // getLengthSync() reports an error on a form with unknown lengths, so it must not run.
+        assert.strictEqual(formErrors, 0);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should send a form-data package object whose length equals maxBodyLength', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      const length = form.getLengthSync();
+
+      const server = await startFormServer();
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form,
+          { maxBodyLength: length }
+        );
+
+        assert.deepStrictEqual(data, { length, fields: { foo: 'bar' } });
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should report the size of a form-data package object to onUploadProgress', async () => {
       const form = new NodeFormData();
       form.append('foo', 'bar');
       form.append('file', Buffer.alloc(1024), { filename: 'a.bin' });
       const expectedLength = form.getLengthSync();
       const events = [];
 
-      const server = await startHTTPServer(
-        async (req, res) => {
-          let length = 0;
-          for await (const chunk of req) length += chunk.length;
-          res.end(String(length));
-        },
-        { port: SERVER_PORT }
-      );
+      const server = await startFormServer();
 
       try {
         const { data } = await fetchAxios.post(
           `http://localhost:${server.address().port}/form`,
           form,
           {
-            responseType: 'text',
             onUploadProgress: ({ loaded, total }) => events.push({ loaded, total }),
           }
         );
 
-        assert.strictEqual(Number(data), expectedLength);
+        assert.strictEqual(data.length, expectedLength);
         assert.ok(events.length > 0);
         assert.deepStrictEqual(events[events.length - 1], {
           loaded: expectedLength,
@@ -1595,63 +1668,151 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
-    it('should keep the cause when a form-data package object cannot be serialized', async () => {
+    it('should send stream values of a form-data package object', async () => {
       const form = new NodeFormData();
-      form.append('foo', 'bar');
-      const failure = new Error('cannot serialize');
-      form.getBuffer = () => {
-        throw failure;
-      };
-
-      const server = await startHTTPServer((req, res) => res.end('OK'), { port: SERVER_PORT });
-
-      try {
-        await assert.rejects(
-          fetchAxios.post(`http://localhost:${server.address().port}/form`, form),
-          (err) =>
-            err instanceof AxiosError &&
-            err.code === AxiosError.ERR_NOT_SUPPORT &&
-            err.cause === failure
-        );
-      } finally {
-        await stopHTTPServer(server);
-      }
-    });
-
-    it('should reject a form-data package object with a stream value of known length', async () => {
-      const form = new NodeFormData();
-      form.append('file', stream.Readable.from(['file content']), {
-        filename: 'a.txt',
+      form.append('first', stream.Readable.from(['unknown length']), { filename: 'a.txt' });
+      form.append('second', stream.Readable.from(['known length']), {
+        filename: 'b.txt',
         knownLength: 12,
       });
 
-      const server = await startHTTPServer((req, res) => res.end('OK'), { port: SERVER_PORT });
+      const server = await startFormServer();
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form
+        );
+
+        assert.deepStrictEqual(data.fields, {
+          first: { name: 'a.txt', text: 'unknown length' },
+          second: { name: 'b.txt', text: 'known length' },
+        });
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should pass the bytes of a form-data package object to a custom fetch', async () => {
+      const form = new NodeFormData();
+      form.append('file', stream.Readable.from(['file content']), { filename: 'a.txt' });
+      let body;
+
+      const server = await startFormServer();
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form,
+          {
+            env: {
+              fetch: (url, options) => {
+                body = options.body;
+                return fetch(url, options);
+              },
+              Request: null,
+            },
+          }
+        );
+
+        assert.ok(body instanceof Uint8Array);
+        assert.deepStrictEqual(data.fields, { file: { name: 'a.txt', text: 'file content' } });
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should keep the cause when a stream value of a form-data package object fails', async () => {
+      const failure = new Error('read failed');
+      const form = new NodeFormData();
+      form.append(
+        'file',
+        new stream.Readable({
+          read() {
+            this.destroy(failure);
+          },
+        }),
+        { filename: 'a.txt' }
+      );
+
+      const server = await startFormServer();
 
       try {
         await assert.rejects(
           fetchAxios.post(`http://localhost:${server.address().port}/form`, form),
-          (err) =>
-            err instanceof AxiosError &&
-            err.code === AxiosError.ERR_NOT_SUPPORT &&
-            err.cause instanceof Error
+          (err) => err instanceof AxiosError && err.cause === failure
         );
       } finally {
         await stopHTTPServer(server);
       }
     });
 
-    it('should reject a form-data package object with stream values', async () => {
+    it('should stop reading a form-data package object when the request is aborted', async () => {
       const form = new NodeFormData();
-      form.append('file', stream.Readable.from(['file content']), { filename: 'a.txt' });
+      form.append('file', new stream.PassThrough(), { filename: 'a.txt' });
+      const controller = new globalThis.AbortController();
 
-      const server = await startHTTPServer((req, res) => res.end('OK'), { port: SERVER_PORT });
+      const server = await startFormServer();
+
+      try {
+        const request = fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+          signal: controller.signal,
+          timeout: 5000,
+        });
+        setTimeout(() => controller.abort(), 50);
+
+        await assert.rejects(
+          request,
+          (err) => err instanceof AxiosError && err.code === AxiosError.ERR_CANCELED
+        );
+        assert.strictEqual(getEventListeners(controller.signal, 'abort').length, 0);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should not read a form-data package object for a GET request', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      let read = false;
+      form.resume = () => {
+        read = true;
+      };
+
+      const server = await startFormServer();
 
       try {
         await assert.rejects(
-          fetchAxios.post(`http://localhost:${server.address().port}/form`, form),
+          fetchAxios.request({
+            url: `http://localhost:${server.address().port}/form`,
+            method: 'get',
+            data: form,
+            timeout: 5000,
+          })
+        );
+        assert.strictEqual(read, false);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should not use a resume() method inherited from Object.prototype on a form-data object', async () => {
+      const server = await startFormServer();
+
+      Object.prototype.resume = () => {};
+
+      try {
+        const form = new NodeFormData();
+        form.append('foo', 'bar');
+
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+            timeout: 5000,
+          }),
           (err) => err instanceof AxiosError && err.code === AxiosError.ERR_NOT_SUPPORT
         );
       } finally {
+        delete Object.prototype.resume;
         await stopHTTPServer(server);
       }
     });

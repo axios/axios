@@ -290,8 +290,8 @@ describe('core::Axios', () => {
       'uses instance %s and request %s ordering',
       async (instanceOrder, requestOrder, expected) => {
         const instance = axios.create({
-          transitional:
-            instanceOrder === undefined ? {} : { legacyInterceptorReqResOrdering: instanceOrder },
+          // An empty object would inherit true from the global defaults.
+          transitional: { legacyInterceptorReqResOrdering: instanceOrder },
           adapter: async (config) => ({ config, status: 200, headers: {}, data: 'ok' }),
         });
         const calls = [];

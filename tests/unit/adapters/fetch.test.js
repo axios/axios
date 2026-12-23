@@ -2387,14 +2387,20 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       // No ':' or '@' after '://', so only the maxContentLength check parses this URL.
       const url = 'http://exa mple.com/';
       const rejectionFor = async (config) => {
-        let fetchCalls = 0;
+        const fetchCalls = [];
         const spyFetch = (...args) => {
-          fetchCalls++;
-          return fetch(...args);
+          fetchCalls.push(args[0]);
+          return Promise.reject(new Error('fetch rejected the URL'));
         };
 
         const err = await axios
-          .get(url, { adapter: 'fetch', env: { fetch: spyFetch }, ...config })
+          .get(url, {
+            adapter: 'fetch',
+            // Disable Request so the URL reaches the injected fetch instead of
+            // being rejected before the fetch invocation.
+            env: { Request: null, fetch: spyFetch },
+            ...config,
+          })
           .then(
             () => assert.fail('expected the request to reject'),
             (e) => e
@@ -2408,6 +2414,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
 
       assert.notStrictEqual(limited.code, AxiosError.ERR_BAD_RESPONSE);
       assert.deepStrictEqual(limited, unlimited);
+      assert.deepStrictEqual(limited.fetchCalls, [url]);
     });
 
     it('should allow a response at or below maxContentLength', async () => {

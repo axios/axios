@@ -26,9 +26,9 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Source:** [Issue #11611](https://github.com/axios/axios/issues/11611).
 - **Status:** Pending.
 - **Docs targets:** `docs/pages/advanced/error-handling.md` (`ERR_BAD_RESPONSE` row); `docs/pages/advanced/fetch-adapter.md`; the Spanish, French, and Chinese translations of those pages.
-- **Required content:** Note that a fetch response whose body ends early, for example because the server closed the socket, is an `AxiosError` with `code` `ERR_BAD_RESPONSE`, not a raw `TypeError`. When headers already arrived, `error.response` carries that status.
+- **Required content:** Note that in Node's fetch implementation, a response whose body ends early with the underlying `TypeError: terminated`, for example because the server closed the socket, is an `AxiosError` with `code` `ERR_BAD_RESPONSE`, not the raw `TypeError`. When headers already arrived, `error.response` carries that status. This mapping applies when the fetch adapter itself reads the body. With `responseType: 'stream'`, axios returns the body before that read, so a later stream error is unchanged.
 - **Examples:** None required.
-- **Notes:** Node reports the underlying failure as `TypeError: terminated`. No public API or type changes.
+- **Notes:** Node reports the underlying failure as `TypeError: terminated`. Browser fetch failures are not promised this code. No public API or type changes.
 
 ### Agents in `AxiosError#toJSON()` snapshots
 

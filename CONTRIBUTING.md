@@ -46,16 +46,27 @@ Run the examples:
 # Open 127.0.0.1:3000
 ```
 
-Run the browser sandbox:
+## Running the sandbox
+
+From the repository root, run `npm ci --ignore-scripts` if you haven't installed dependencies yet.
+Stop the examples server if it's running. Both servers use port 3000.
+
+### Browser
+
+The sandbox page loads `dist/axios.js`. Build it before starting the server and rebuild it after changing the source.
 
 ```bash
-> npm start
-# Open 127.0.0.1:3000
+npm run build
+npm start
 ```
 
-Run the terminal sandbox:
+Open `http://127.0.0.1:3000` in your browser.
+
+### Terminal
+
+The terminal client imports Axios from source, so you can skip the build.
+Run `npm start` if the sandbox server isn't already running. Leave it running and use a second terminal in the repository root to run the client.
 
 ```bash
-> npm start
-> node ./sandbox/client
+node ./sandbox/client.js
 ```

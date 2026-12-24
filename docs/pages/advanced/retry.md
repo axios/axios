@@ -18,6 +18,11 @@ api.interceptors.response.use(
   async (error) => {
     const config = error.config;
 
+    // Canceled requests have no response either, so check for them first
+    if (axios.isCancel(error)) {
+      return Promise.reject(error);
+    }
+
     // Only retry on network errors or 5xx server errors
     const shouldRetry =
       !error.response || (error.response.status >= 500 && error.response.status < 600);
@@ -40,15 +45,28 @@ api.interceptors.response.use(
 
 ## Exponential backoff
 
-Retrying immediately after a failure can overload an already-struggling server. Exponential backoff waits progressively longer between each attempt:
+Retrying immediately after a failure can overload an already-struggling server. Exponential backoff waits progressively longer between each attempt. The `delay` helper also stops waiting when the request's `signal` is aborted:
 
 ```js
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const delay = (ms, signal) =>
+  new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done);
+    if (signal?.aborted) done();
+  });
 
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const config = error.config;
+
+    if (axios.isCancel(error)) return Promise.reject(error);
 
     const shouldRetry =
       !error.response || (error.response.status >= 500 && error.response.status < 600);
@@ -63,8 +81,9 @@ api.interceptors.response.use(
 
     // Wait 200ms, 400ms, 800ms, ... before each retry
     const backoff = 100 * 2 ** config._retryCount;
-    await delay(backoff);
+    await delay(backoff, config.signal);
 
+    // If the signal was aborted during the delay, this rejects without sending a request
     return api(config);
   }
 );
@@ -72,9 +91,16 @@ api.interceptors.response.use(
 
 ## Retrying on 429 (rate limit) with Retry-After
 
-When the server responds with `429 Too Many Requests`, it often includes a `Retry-After` header telling you exactly how long to wait:
+When the server responds with `429 Too Many Requests`, it often includes a `Retry-After` header telling you how long to wait. The value is either a number of seconds or an [HTTP date](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After), so handle both. This example reuses the `delay` helper from [Exponential backoff](#exponential-backoff):
 
 ```js
+const parseRetryAfter = (value) => {
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+
+  // Default to 1 second if the header is missing, invalid, or a date in the past
+  return ms >= 0 ? ms : 1000;
+};
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -87,12 +113,7 @@ api.interceptors.response.use(
 
     config._retryCount += 1;
 
-    const retryAfterHeader = error.response.headers["retry-after"];
-    const waitMs = retryAfterHeader
-      ? parseFloat(retryAfterHeader) * 1000  // header is in seconds
-      : 1000;                                // default to 1 second
-
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    await delay(parseRetryAfter(error.response.headers["retry-after"]), config.signal);
     return api(config);
   }
 );
@@ -112,10 +133,13 @@ await api.post("/payments/charge", body, { _noRetry: true });
 
 ## Combining retry with cancellation
 
-Use an `AbortController` to cancel a request that is waiting for a backoff delay:
+The interceptors above never retry a canceled request, and `delay` ends early when the signal is aborted. This means that an `AbortController` cancels both a request in flight and a pending retry delay:
 
 ```js
 const controller = new AbortController();
+
+// Cancel the request (and any pending retry delay) from elsewhere:
+cancelButton.addEventListener("click", () => controller.abort());
 
 try {
   await api.get("/api/data", { signal: controller.signal });
@@ -124,7 +148,8 @@ try {
     console.log("Request aborted by user");
   }
 }
-
-// Cancel the request (and any pending retry delay) from elsewhere:
-controller.abort();
 ```
+
+::: warning
+A canceled request has no `error.response`, the same as a network error. Without the `axios.isCancel()` check, the interceptor treats the cancellation as a failure and goes through every backoff delay before your `catch` block runs.
+:::

@@ -63,3 +63,13 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
   - **pino:** pino's default `err` serializer copies the error's enumerable properties and never calls `toJSON()`, so `serializeErrorResponse` and `redact` do not apply there and pino logs the raw `response`; pass a custom `err` serializer that calls `error.toJSON()` to use them.
 - **Examples:** `catch (error) { console.log(error.toJSON()); }` with `serializeErrorResponse: true` and optional `redact: ['Authorization', 'set-cookie']`. For pino: `pino({ serializers: { err: (err) => (axios.isAxiosError(err) ? err.toJSON() : pino.stdSerializers.err(err)) } })`.
 - **Notes:** The security page `redact` row currently describes config redaction only; extend it to cover the response snapshot and the string-body limitation.
+
+### Retry guide translations
+
+- **Change:** The English retry guide's interceptors skip canceled requests, end a retry delay when the request's `signal` is aborted, and accept both `Retry-After` formats.
+- **Source:** `docs/pages/advanced/retry.md`.
+- **Status:** Pending.
+- **Docs targets:** `docs/es/pages/advanced/retry.md`, `docs/fr/pages/advanced/retry.md`, and `docs/zh/pages/advanced/retry.md`.
+- **Required content:** Copy the updated code samples from the English page and translate the changed prose: the `delay` helper sentence, the two `Retry-After` formats, and the "Combining retry with cancellation" section with its warning.
+- **Examples:** Use the samples in the English page unchanged, apart from translated comments.
+- **Notes:** The translated pages still contain the old samples, which delay cancellation until every backoff has passed and retry immediately when `Retry-After` is an HTTP date.

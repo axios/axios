@@ -2214,4 +2214,26 @@ describe('Prototype Pollution Protection', () => {
       assert.strictEqual(response.request.res.responseUrl, origin(server) + '/a/3');
     });
   });
+
+  describe('utils.toFlatObject', () => {
+    it('should not let an own __proto__ key change the destination prototype', () => {
+      const payload = JSON.parse('{"__proto__":{"polluted":true},"a":2}');
+      const dest = utils.toFlatObject(payload, {});
+
+      assert.strictEqual(dest.a, 2);
+      assert.strictEqual(Object.getPrototypeOf(dest), Object.prototype);
+      assert.strictEqual(dest.polluted, undefined);
+      assert.strictEqual({}.polluted, undefined);
+      // The own `__proto__` key must be retained as a plain data property,
+      // not silently dropped: asserting only the prototype above would
+      // still pass if a regression skipped the key altogether.
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(dest, '__proto__'), true);
+      assert.deepStrictEqual(Object.getOwnPropertyDescriptor(dest, '__proto__'), {
+        value: { polluted: true },
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    });
+  });
 });

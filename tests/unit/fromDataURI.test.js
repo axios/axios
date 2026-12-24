@@ -142,6 +142,27 @@ describe('helpers::fromDataURI', () => {
     }
   );
 
+  it.each([
+    ['data:image/svg+xml;utf8,<svg/>', 'image/svg+xml', '<svg/>'],
+    ['data:image/svg+xml;charset=utf-8;utf8,<svg/>', 'image/svg+xml;charset=utf-8', '<svg/>'],
+    ['data:image/svg+xml;utf8;charset=utf-8,<svg/>', 'image/svg+xml;charset=utf-8', '<svg/>'],
+    ['data:text/plain;utf8;base64,aGk=', 'text/plain', 'hi'],
+    ['data:text/plain;base64x,aGk=', 'text/plain', 'aGk='],
+  ])('should ignore a media type parameter without a value in %s', async (uri, type, body) => {
+    assert.strictEqual(fromDataURI(uri, false).toString(), body);
+
+    const blob = fromDataURI(uri, true, { Blob });
+    assert.strictEqual(blob.type, type);
+    assert.strictEqual(await blob.text(), body);
+  });
+
+  it.each(['data:text/plain;,x', 'data:text/plain;;utf8,x', 'data:text/plain;=utf8,x'])(
+    'should reject the empty media type parameter in %s',
+    (uri) => {
+      assert.throws(() => fromDataURI(uri, false), { code: 'ERR_INVALID_URL' });
+    }
+  );
+
   it('should reject a base64 marker followed by a media type parameter', () => {
     assert.throws(() => fromDataURI('data:text/plain;BASE64;charset=utf-8,SGVsbG8=', false), {
       code: 'ERR_INVALID_URL',
@@ -183,4 +204,14 @@ describe('helpers::fromDataURI', () => {
       (err) => err.code === 'ERR_INVALID_URL'
     );
   }, 1000);
+
+  it.each([';a', ';a=b', ';base64', ';'])(
+    'should reject a long run of %s parameters within the test timeout',
+    (parameter) => {
+      assert.throws(() => fromDataURI(`data:text/plain${parameter.repeat(50000)}`, false), {
+        code: 'ERR_INVALID_URL',
+      });
+    },
+    1000
+  );
 });

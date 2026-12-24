@@ -103,11 +103,14 @@ isAxiosError: boolean;
 status?: number;
 
 // Helper method to convert the error to a JSON object.
+// Includes `stack`, which can contain a wrapped `Caused by:` section.
 toJSON: () => object;
 
-// Error cause.
+// Error cause: the original error wrapped by `AxiosError.from()`.
 cause?: Error;
 ```
+
+When `AxiosError.from()` wraps an error with a usable stack, `stack` also includes that stack after a `Caused by:` line. `cause` remains the supported programmatic link to the original error. See [Wrapped error stacks](/pages/advanced/error-handling#wrapped-error-stacks).
 
 ### `AxiosHeaders`
 
@@ -339,8 +342,13 @@ console.log(obj);
 Resolves and returns an adapter function by name or by passing an array of candidate names. axios uses this internally to select the best available adapter for the current environment.
 
 ```ts
-getAdapter(adapters: string | string[]): AxiosAdapter;
+getAdapter(
+  adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined,
+  config?: AxiosRequestConfig
+): AxiosAdapter;
 ```
+
+`adapters` can be an adapter name, an adapter function, or an array of either. The optional `config` is passed to the adapter getters. The built-in `fetch` adapter reads `env.fetch`, `env.Request`, `env.Response`, and `env.Blob` from it, and uses the global implementation for each one that `config.env` does not set, or for all of them when `config` is omitted. Other request fields are not used while resolving the built-in `fetch` adapter; they take effect when the returned adapter is called with a request config. Custom adapter getters may inspect any forwarded field. The declaration accepts `undefined`, but at runtime `undefined` and unknown adapter names throw an `AxiosError` (`Unknown adapter`).
 
 ```js
 import { getAdapter } from 'axios';
@@ -350,7 +358,14 @@ const fetchAdapter = getAdapter('fetch');
 
 // Get the best available adapter from a priority list
 const adapter = getAdapter(['fetch', 'xhr', 'http']);
+
+// Get a fetch adapter bound to a custom fetch implementation
+const customFetchAdapter = getAdapter('fetch', { env: { fetch: customFetch } });
 ```
+
+::: tip
+axios creates and caches a fetch adapter for each distinct combination of `env.fetch`, `env.Request`, `env.Response`, and `env.Blob`, so reuse the same `customFetch` reference instead of passing a new function on every call.
+:::
 
 ### `mergeConfig`
 
@@ -394,6 +409,18 @@ try {
   }
 }
 ```
+
+For statuses 413 and 422, prefer the RFC 9110 names `ContentTooLarge` and `UnprocessableContent`:
+
+```js
+if (error.response?.status === HttpStatusCode.ContentTooLarge) {
+  console.error('Upload is too large'); // 413
+} else if (error.response?.status === HttpStatusCode.UnprocessableContent) {
+  console.error('Validation failed'); // 422
+}
+```
+
+The older names `PayloadTooLarge` and `UnprocessableEntity` remain available as deprecated aliases throughout v1.x. Numeric reverse lookups still return the legacy names for backward compatibility, so `HttpStatusCode[413]` is `'PayloadTooLarge'` and `HttpStatusCode[422]` is `'UnprocessableEntity'`.
 
 ## Miscellaneous
 

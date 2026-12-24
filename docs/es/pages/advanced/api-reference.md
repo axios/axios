@@ -4,7 +4,7 @@ A continuación se presenta una lista de todas las funciones y clases disponible
 
 ## Instancia
 
-La instancia `axios` es el objeto principal que usarás para realizar solicitudes HTTP. Es una función de fábrica que crea una nueva instancia de la clase `Axios`. La instancia `axios` cuenta con una serie de métodos para hacer solicitudes HTTP, los cuales están documentados en la [sección de alias de solicitud](/pages/advanced/request-method-aliases) de la documentación.
+La instancia `axios` es el objeto principal que usarás para realizar solicitudes HTTP. Es una función de fábrica que crea una nueva instancia de la clase `Axios`. La instancia `axios` cuenta con una serie de métodos para hacer solicitudes HTTP, los cuales están documentados en la [sección de alias de solicitud](/es/pages/advanced/request-method-aliases) de la documentación.
 
 ## Tipos de solicitud de TypeScript
 
@@ -31,7 +31,7 @@ Los métodos de solicitud usan el orden genérico `<T, R, D, P>`, con `P` al fin
 
 ### `Axios`
 
-La clase `Axios` es la clase principal que usarás para realizar solicitudes HTTP. Es una función de fábrica que crea una nueva instancia de la clase `Axios`. La clase `Axios` cuenta con una serie de métodos para hacer solicitudes HTTP, los cuales están documentados en la [sección de alias de solicitud](/pages/advanced/request-method-aliases) de la documentación.
+La clase `Axios` es la clase principal que usarás para realizar solicitudes HTTP. Es una función de fábrica que crea una nueva instancia de la clase `Axios`. La clase `Axios` cuenta con una serie de métodos para hacer solicitudes HTTP, los cuales están documentados en la [sección de alias de solicitud](/es/pages/advanced/request-method-aliases) de la documentación.
 
 #### `constructor`
 
@@ -103,11 +103,14 @@ isAxiosError: boolean;
 status?: number;
 
 // Método auxiliar para convertir el error a un objeto JSON.
+// Incluye `stack`, que puede contener una sección `Caused by:` del error envuelto.
 toJSON: () => object;
 
-// Causa del error.
+// Causa del error: el error original envuelto por `AxiosError.from()`.
 cause?: Error;
 ```
+
+Cuando `AxiosError.from()` envuelve un error con una pila utilizable, `stack` también incluye esa pila después de una línea `Caused by:`. `cause` sigue siendo el enlace programático admitido al error original. Consulta [Pilas de errores envueltos](/es/pages/advanced/error-handling#pilas-de-errores-envueltos).
 
 ### `AxiosHeaders`
 
@@ -339,8 +342,13 @@ console.log(obj);
 Resuelve y devuelve una función de adaptador por nombre o pasando un arreglo de nombres candidatos. axios usa esto internamente para seleccionar el mejor adaptador disponible para el entorno actual.
 
 ```ts
-getAdapter(adapters: string | string[]): AxiosAdapter;
+getAdapter(
+  adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined,
+  config?: AxiosRequestConfig
+): AxiosAdapter;
 ```
+
+`adapters` puede ser un nombre de adaptador, una función de adaptador o un arreglo de cualquiera de ellos. El `config` opcional se pasa a los getters de los adaptadores. El adaptador `fetch` integrado lee `env.fetch`, `env.Request`, `env.Response` y `env.Blob` de él, y usa la implementación global para cada uno que `config.env` no establezca, o para todos cuando se omite `config`. Los demás campos de la solicitud no se usan al resolver el adaptador `fetch` integrado; surten efecto cuando el adaptador devuelto se llama con una configuración de solicitud. Los getters de adaptadores personalizados pueden inspeccionar cualquier campo reenviado. La declaración acepta `undefined`, pero en tiempo de ejecución `undefined` y los nombres de adaptador desconocidos lanzan un `AxiosError` (`Unknown adapter`).
 
 ```js
 import { getAdapter } from 'axios';
@@ -350,7 +358,14 @@ const fetchAdapter = getAdapter('fetch');
 
 // Get the best available adapter from a priority list
 const adapter = getAdapter(['fetch', 'xhr', 'http']);
+
+// Get a fetch adapter bound to a custom fetch implementation
+const customFetchAdapter = getAdapter('fetch', { env: { fetch: customFetch } });
 ```
+
+::: tip
+axios crea y almacena en caché un adaptador fetch para cada combinación distinta de `env.fetch`, `env.Request`, `env.Response` y `env.Blob`, así que reutiliza la misma referencia `customFetch` en lugar de pasar una función nueva en cada llamada.
+:::
 
 ### `mergeConfig`
 
@@ -394,6 +409,18 @@ try {
   }
 }
 ```
+
+Para los estados 413 y 422, prefiere los nombres de la RFC 9110 `ContentTooLarge` y `UnprocessableContent`:
+
+```js
+if (error.response?.status === HttpStatusCode.ContentTooLarge) {
+  console.error('Upload is too large'); // 413
+} else if (error.response?.status === HttpStatusCode.UnprocessableContent) {
+  console.error('Validation failed'); // 422
+}
+```
+
+Los nombres anteriores `PayloadTooLarge` y `UnprocessableEntity` siguen disponibles como alias obsoletos durante toda la v1.x. Las búsquedas inversas numéricas siguen devolviendo los nombres heredados por compatibilidad, por lo que `HttpStatusCode[413]` es `'PayloadTooLarge'` y `HttpStatusCode[422]` es `'UnprocessableEntity'`.
 
 ## Miscelánea
 

@@ -78,22 +78,22 @@ CI runs after a PR is opened. Inspect the actual GitHub Actions checks for the l
 - Throw `AxiosError` for axios-originated failures; never raw `Error`. Pass `(message, code, config, request, response)` so consumers can introspect.
 - Wrap third-party errors with `AxiosError.from(error, code, config, request, response)`.
 - Canonical code list lives in `lib/core/AxiosError.js`; current codes include `ERR_BAD_OPTION_VALUE`, `ERR_BAD_OPTION`, `ECONNABORTED`, `ETIMEDOUT`, `ECONNREFUSED`, `ERR_NETWORK`, `ERR_FR_TOO_MANY_REDIRECTS`, `ERR_DEPRECATED`, `ERR_BAD_RESPONSE`, `ERR_BAD_REQUEST`, `ERR_CANCELED`, `ERR_NOT_SUPPORT`, `ERR_INVALID_URL`, `ERR_FORM_DATA_DEPTH_EXCEEDED`.
-- Validate config options through the `validator` helper; do not invent ad-hoc validation paths.
+- In `Axios#request`, validate the type and shape of config options through the `validator` helper (`validator.assertOptions`) rather than with ad-hoc checks. That validation runs before request interceptors, checks only the options listed in each schema, and skips options whose value is `undefined`. A check that needs the final config after interceptors, an option that may be `undefined`, or the adapter chosen for the request belongs on the request path where that information exists, such as `dispatchRequest` or the adapter, and throws `AxiosError` with a specific code such as `ERR_INVALID_URL`. Keep request-only checks out of shared helpers such as `buildURL` and `buildFullPath`, which `axios.getUri()` also uses.
 
 ## Interceptor Execution Order
 
-- Request interceptors run **last-registered-first** (LIFO).
+- Request interceptors run **last-registered-first** (LIFO) by default. Setting `transitional.legacyInterceptorReqResOrdering: false` switches them to **first-registered-first** (FIFO).
 - Response interceptors run **first-registered-first** (FIFO).
-- Both support `synchronous: true` (avoids Promise wrapping when no async handler is in the chain) and `runWhen: (config) => boolean` for conditional execution.
+- Only request interceptors support `synchronous: true` (avoids Promise wrapping when no async request handler is in the chain) and `runWhen: (config) => boolean` for conditional execution. Response interceptors run through the Promise chain and do not use these options.
 - Order matters for both behavior and tests; document it when adding new built-in interceptors.
 
 ## Request Lifecycle
 
 1. User calls `axios()` or a method alias.
 2. Merge instance defaults with request config via `mergeConfig`.
-3. Run request interceptors (LIFO).
-4. Select adapter via `lib/adapters/adapters.js` capability check.
-5. Apply `transformRequest` functions.
+3. Run request interceptors (LIFO by default; FIFO with `transitional.legacyInterceptorReqResOrdering: false`).
+4. Apply `transformRequest` functions.
+5. Select adapter via `lib/adapters/adapters.js` capability check.
 6. Adapter performs the HTTP request.
 7. Apply `transformResponse` functions.
 8. Run response interceptors (FIFO).

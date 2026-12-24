@@ -4,7 +4,7 @@
 
 ## 实例
 
-`axios` 实例是你用于发起 HTTP 请求的主要对象，它是一个创建 `Axios` 类新实例的工厂函数。`axios` 实例提供了多个请求方法，详见文档的[请求别名](/pages/advanced/request-method-aliases)章节。
+`axios` 实例是你用于发起 HTTP 请求的主要对象，它是一个创建 `Axios` 类新实例的工厂函数。`axios` 实例提供了多个请求方法，详见文档的[请求别名](/zh/pages/advanced/request-method-aliases)章节。
 
 ## TypeScript 请求类型
 
@@ -31,7 +31,7 @@ CanceledError<T, D = any, P = any>
 
 ### `Axios`
 
-`Axios` 类是发起 HTTP 请求的核心类，是一个创建 `Axios` 类新实例的工厂函数。该类提供多个 HTTP 请求方法，详见文档的[请求别名](/pages/advanced/request-method-aliases)章节。
+`Axios` 类是发起 HTTP 请求的核心类，是一个创建 `Axios` 类新实例的工厂函数。该类提供多个 HTTP 请求方法，详见文档的[请求别名](/zh/pages/advanced/request-method-aliases)章节。
 
 #### `constructor`
 
@@ -103,11 +103,14 @@ isAxiosError: boolean;
 status?: number;
 
 // 将错误转换为 JSON 对象的辅助方法。
+// 包含 `stack`，其中可能带有包装的 `Caused by:` 部分。
 toJSON: () => object;
 
-// 错误原因。
+// 错误原因：由 `AxiosError.from()` 包装的原始错误。
 cause?: Error;
 ```
+
+当 `AxiosError.from()` 包装一个具有可用堆栈的错误时，`stack` 还会在 `Caused by:` 行之后包含该堆栈。`cause` 仍是以编程方式访问原始错误的受支持方式。参阅[包装的错误堆栈](/zh/pages/advanced/error-handling#包装的错误堆栈)。
 
 ### `AxiosHeaders`
 
@@ -339,8 +342,13 @@ console.log(obj);
 通过名称或名称数组解析并返回一个适配器函数。axios 在内部使用此函数为当前环境选择最合适的适配器。
 
 ```ts
-getAdapter(adapters: string | string[]): AxiosAdapter;
+getAdapter(
+  adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined,
+  config?: AxiosRequestConfig
+): AxiosAdapter;
 ```
+
+`adapters` 可以是适配器名称、适配器函数，或由二者组成的数组。可选的 `config` 会传给适配器的获取函数。内置的 `fetch` 适配器会从中读取 `env.fetch`、`env.Request`、`env.Response` 和 `env.Blob`；`config.env` 未设置的项会使用对应的全局实现，省略 `config` 时则全部使用全局实现。解析内置 `fetch` 适配器时不会使用其他请求字段，这些字段会在使用请求配置调用返回的适配器时生效。自定义适配器的获取函数可以检查传入的任意字段。类型声明接受 `undefined`，但在运行时，`undefined` 和未知的适配器名称都会抛出 `AxiosError`（`Unknown adapter`）。
 
 ```js
 import { getAdapter } from 'axios';
@@ -350,7 +358,14 @@ const fetchAdapter = getAdapter('fetch');
 
 // 按优先级列表获取最合适的适配器
 const adapter = getAdapter(['fetch', 'xhr', 'http']);
+
+// 获取绑定到自定义 fetch 实现的 fetch 适配器
+const customFetchAdapter = getAdapter('fetch', { env: { fetch: customFetch } });
 ```
+
+::: tip
+axios 会为 `env.fetch`、`env.Request`、`env.Response` 和 `env.Blob` 的每一种不同组合创建并缓存一个 fetch 适配器，因此请复用同一个 `customFetch` 引用，而不要在每次调用时传入新的函数。
+:::
 
 ### `mergeConfig`
 
@@ -394,6 +409,18 @@ try {
   }
 }
 ```
+
+对于状态码 413 和 422，建议使用 RFC 9110 中的名称 `ContentTooLarge` 和 `UnprocessableContent`：
+
+```js
+if (error.response?.status === HttpStatusCode.ContentTooLarge) {
+  console.error('Upload is too large'); // 413
+} else if (error.response?.status === HttpStatusCode.UnprocessableContent) {
+  console.error('Validation failed'); // 422
+}
+```
+
+旧名称 `PayloadTooLarge` 和 `UnprocessableEntity` 在整个 v1.x 中仍可作为已废弃的别名使用。为保持向后兼容，按数字反向查找仍会返回旧名称，因此 `HttpStatusCode[413]` 为 `'PayloadTooLarge'`，`HttpStatusCode[422]` 为 `'UnprocessableEntity'`。
 
 ## 其他
 

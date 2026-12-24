@@ -1,5 +1,198 @@
 # Changelog
 
+## v1.22.0 - December 2, 2026
+
+This release fixes several request-validation and adapter edge cases (nullish URLs, negative timeouts, fetch stream cleanup), ports five recent v0.x fixes to v1.x, removes `proxy-from-env` as a runtime dependency, and includes documentation updates and routine dependency bumps.
+
+## 🐛 Bug Fixes
+
+* **Nullish Request URL:** Built-in adapters now reject a request whose `url` is `null` or `undefined` with `AxiosError` / `ERR_INVALID_URL` before anything is sent. Previously `axios.get(null, { params })` built a query-only URL that browsers resolved against the current page, XHR requested `./null`, and the Node HTTP adapter threw a native `TypeError`. `axios.getUri()` now applies the same check and throws for configs the request would reject. A `baseURL`, a `socketPath` handled by the Node HTTP adapter, a custom adapter, or an empty-string URL behave as before. (**[#11237](https://github.com/axios/axios/pull/11237)**, **[#11453](https://github.com/axios/axios/pull/11453)**)
+* **Node HTTP Adapter, Negative Timeouts:** A negative `timeout` (including fractional values such as `-0.5`) now fails as a standard timeout error (`ECONNABORTED`, or `ETIMEDOUT` with `clarifyTimeoutError`) before a connection is opened. Previously it could throw an uncaught `ERR_OUT_OF_RANGE` that crashed the process. The timeout is converted once, and a value that overflows to `Infinity` now rejects with `ERR_BAD_OPTION_VALUE`. (**[#11246](https://github.com/axios/axios/pull/11246)**)
+* **Fetch Adapter, Stream Cleanup:** Size-limit errors (`maxBodyLength` / `maxContentLength`) now cancel the source stream instead of leaving it open until garbage collection. The response-stream capability probe also cancels its throwaway body, which removes async-leak reports on Node.js 22 and older (for example from Vitest's `--detect-async-leaks`). (**[#11239](https://github.com/axios/axios/pull/11239)**, **[#11241](https://github.com/axios/axios/pull/11241)**)
+* **Header Encoding Shortcuts:** `setContentEncoding`, `getContentEncoding`, and `hasContentEncoding` now exist at runtime, as already documented and typed. The existing `Accept-Encoding` shortcuts are now declared in `index.d.ts` and `index.d.cts`. TypeScript users may need to adjust code that relied on the old, incorrect `getContentEncoding()` return type. (**[#11436](https://github.com/axios/axios/pull/11436)**)
+* **Ported v0.x Fixes:** Five fixes from v0.x are now in v1.x. Interceptor `synchronous` / `runWhen` options inherited only from `Object.prototype` are ignored. A slash-only `baseURL` (such as `'/'`) always gives a root path on the current origin. Proxy environment lookup ignores names inherited from `Object.prototype`. With `allowedSocketPaths` set, the adapter connects to the same normalized `socketPath` it checked. `follow-redirects` gets explicit values for the redirect options it reads. The proxy lookup now lives in `lib/helpers/proxyFromEnv.js`, so `proxy-from-env` is no longer a runtime dependency. (**[#11517](https://github.com/axios/axios/pull/11517)**)
+
+## 🔧 Maintenance & Chores
+
+* **Documentation:** Explained which timeout error code each adapter reports (`fetch` always uses `ETIMEDOUT`) and what fetch adapter progress support depends on. Added vlt to the install instructions, added `@hyper-fetch/axios` to `ECOSYSTEM.md`, removed SAP from the README sponsors, and pointed the MDN CORS link to the canonical English URL. (**[#11507](https://github.com/axios/axios/pull/11507)**, **[#11504](https://github.com/axios/axios/pull/11504)**, **[#11500](https://github.com/axios/axios/pull/11500)**, **[#11488](https://github.com/axios/axios/pull/11488)**, **[#11478](https://github.com/axios/axios/pull/11478)**)
+* **Contributor Guidance:** In `AGENTS.md`, the `validator` rule now covers only option type and shape checks in `Axios#request`. Checks that need the final config or the selected adapter belong on the request path. (**[#11439](https://github.com/axios/axios/pull/11439)**)
+* **Dependencies:** Bumped the runtime dependency `follow-redirects` to 1.16.3. Updated `vitest`, `@vitest/browser`, `@vitest/browser-playwright`, `eslint`, `globals`, `rollup`, `@babel/core`, `@babel/preset-env`, `playwright`, `prettier`, and `lint-staged` in development dependencies, plus `zizmorcore/zizmor-action` and `peter-evans/create-pull-request` in GitHub Actions. (**[#11467](https://github.com/axios/axios/pull/11467)**, **[#11437](https://github.com/axios/axios/pull/11437)**, **[#11438](https://github.com/axios/axios/pull/11438)**, **[#11469](https://github.com/axios/axios/pull/11469)**, **[#11468](https://github.com/axios/axios/pull/11468)**, **[#11502](https://github.com/axios/axios/pull/11502)**, **[#11503](https://github.com/axios/axios/pull/11503)**)
+* **Release Preparation:** Bumped the version metadata for 1.22.0. (**[#11520](https://github.com/axios/axios/pull/11520)**)
+
+## 🌟 New Contributors
+
+We are thrilled to welcome our new contributors. Thank you for helping improve axios:
+
+* **@PerryLink** (**[#11436](https://github.com/axios/axios/pull/11436)**)
+* **@OMD-123** (**[#11237](https://github.com/axios/axios/pull/11237)**)
+* **@pentaoa** (**[#11239](https://github.com/axios/axios/pull/11239)**)
+* **@bdcarr** (**[#11241](https://github.com/axios/axios/pull/11241)**)
+* **@koreahghg** (**[#11246](https://github.com/axios/axios/pull/11246)**)
+* **@prc5** (**[#11500](https://github.com/axios/axios/pull/11500)**)
+* **@Dani-Google** (**[#11488](https://github.com/axios/axios/pull/11488)**)
+* **@ruyadorno** (**[#11504](https://github.com/axios/axios/pull/11504)**)
+* **@ZainnQureshii** (**[#11507](https://github.com/axios/axios/pull/11507)**)
+* **@prateeknitcse** (**[#11478](https://github.com/axios/axios/pull/11478)**)
+
+[Full Changelog](https://github.com/axios/axios/compare/v1.21.1...v1.22.0)
+
+## v1.21.1 - November 9, 2026
+
+This release raises the minimum `follow-redirects` version to fix a published CVE, fixes a Next.js prerendering failure caused by the response duration timer, corrects the `getAdapter` typings, and includes documentation corrections, new test coverage, CI runner changes and dependency updates.
+
+## 🔒 Security Fixes
+
+* **follow-redirects:** Raised the `follow-redirects` range from `^1.16.0` to `^1.16.2` to fix CVE-2026-116689 (GHSA-mrwp-f3q8-3g9p). In the vulnerable versions, `sensitiveHeaders` arrays from another realm were ignored and custom credentials could follow redirects. Only the Node.js HTTP adapter is affected, and there are no API changes. (**[#11410](https://github.com/axios/axios/pull/11410)**)
+
+## 🐛 Bug Fixes
+
+* **Response Duration:** `dispatchRequest` now measures `response.duration` with `performance.now()` and uses `Date.now()` only when `performance.now()` isn't available. In v1.21.0, any axios request from a Server Component failed Next.js production builds with Cache Components (`cacheComponents: true`), because Next.js rejects `Date.now()` while prerendering. The duration is still a whole number of milliseconds, and system clock changes no longer affect it. (**[#11411](https://github.com/axios/axios/pull/11411)**)
+* **TypeScript:** `getAdapter` now accepts an optional `config?: AxiosRequestConfig` in `index.d.ts` and `index.d.cts`, matching what it does at runtime. You can now call `getAdapter('fetch', { env: { fetch: myFetch } })` without a cast. (**[#11404](https://github.com/axios/axios/pull/11404)**)
+
+## 🔧 Maintenance & Chores
+
+* **Documentation Corrections:** Brought the README and docs site in line with how axios actually behaves:
+  * `transformRequest` runs for every method, and transformers receive `(data, headers, status)`.
+  * `responseType` and `Content-Type` have no default value.
+  * `AxiosHeaders#get` and `#normalize` are described correctly.
+  * Errors should be identified with `axios.isAxiosError()`, not by `name`.
+  * The error tables now list `ECONNREFUSED` and `ERR_FORM_DATA_DEPTH_EXCEEDED`, and note that FormData parsing has a fixed depth limit that `maxDepth` doesn't change.
+  * New notes cover what `redact` doesn't scan, which adapters enforce `maxContentLength` / `maxBodyLength`, and how `formToJSON()` handles field name collisions.
+
+  (**[#11374](https://github.com/axios/axios/pull/11374)**, **[#11373](https://github.com/axios/axios/pull/11373)**, **[#11389](https://github.com/axios/axios/pull/11389)**, **[#11419](https://github.com/axios/axios/pull/11419)**, **[#11429](https://github.com/axios/axios/pull/11429)**, **[#11430](https://github.com/axios/axios/pull/11430)**)
+* **Docs Site:** Added a Partners page, a shared card design for sponsors and partners, a Namespace sponsor badge, and a blog whose first post announces HeroDevs Never-Ending Support for Axios v0. Also applied the v1.20.0/v1.21.0 release notes to the docs, and fixed internal links in the es, fr and zh translations so they keep their locale prefix. (**[#11390](https://github.com/axios/axios/pull/11390)**, **[#11399](https://github.com/axios/axios/pull/11399)**, **[#11400](https://github.com/axios/axios/pull/11400)**, **[#11412](https://github.com/axios/axios/pull/11412)**, **[#11401](https://github.com/axios/axios/pull/11401)**)
+* **Test Coverage:** Added cancellation tests across the HTTP, fetch and XHR adapters. They cover `AbortSignal`, `CancelToken`, cancelling while a request interceptor is pending, and timeout precedence. Also added tests for `no_proxy` edge cases in `shouldBypassProxy`, such as internationalized domain names, malformed CIDR and IPv4 entries, and port-qualified entries. Neither changes runtime behavior. (**[#11376](https://github.com/axios/axios/pull/11376)**, **[#11431](https://github.com/axios/axios/pull/11431)**)
+* **CI:** GitHub Actions jobs now run on Namespace runners. The npm publish job stays on GitHub-hosted runners, because npm provenance and trusted publishing (OIDC) only work there. (**[#11396](https://github.com/axios/axios/pull/11396)**)
+* **Dependencies:** Updated development and tooling dependencies, including `vitest` and `@vitest/*` (to 5.x at the root), `typescript` (7.x at the root), `vite`, `rollup`, `eslint`, `playwright`, `@commitlint/*`, `@rollup/plugin-alias`, `@rollup/plugin-terser`, `body-parser`, `multer`, `serialize-javascript`, `fast-uri`, `qs`, `zizmorcore/zizmor-action`, and `follow-redirects` in `/docs`. (**[#11383](https://github.com/axios/axios/pull/11383)**, **[#11375](https://github.com/axios/axios/pull/11375)**, **[#11372](https://github.com/axios/axios/pull/11372)**, **[#11345](https://github.com/axios/axios/pull/11345)**, **[#11392](https://github.com/axios/axios/pull/11392)**, **[#11387](https://github.com/axios/axios/pull/11387)**, **[#11386](https://github.com/axios/axios/pull/11386)**, **[#11385](https://github.com/axios/axios/pull/11385)**, **[#11391](https://github.com/axios/axios/pull/11391)**, **[#11388](https://github.com/axios/axios/pull/11388)**, **[#11395](https://github.com/axios/axios/pull/11395)**, **[#11421](https://github.com/axios/axios/pull/11421)**, **[#11422](https://github.com/axios/axios/pull/11422)**, **[#11426](https://github.com/axios/axios/pull/11426)**)
+* **Release:** Prepared the 1.21.1 release. (**[#11435](https://github.com/axios/axios/pull/11435)**)
+
+## 🌟 New Contributors
+
+We are thrilled to welcome our new contributors. Thank you for helping improve axios:
+
+* **@Ghoscro** (**[#11374](https://github.com/axios/axios/pull/11374)**)
+* **@pei711** (**[#11373](https://github.com/axios/axios/pull/11373)**)
+* **@ivanhapaz** (**[#11399](https://github.com/axios/axios/pull/11399)**)
+* **@aelmanaa** (**[#11404](https://github.com/axios/axios/pull/11404)**)
+* **@Aryapatel-007** (**[#11429](https://github.com/axios/axios/pull/11429)**, **[#11430](https://github.com/axios/axios/pull/11430)**)
+* **@umair-ghafoor-ai** (**[#11376](https://github.com/axios/axios/pull/11376)**)
+* **@yxshee** (**[#11389](https://github.com/axios/axios/pull/11389)**)
+* **@malinele** (**[#11401](https://github.com/axios/axios/pull/11401)**)
+* **@AnantDuhan** (**[#11431](https://github.com/axios/axios/pull/11431)**)
+
+[Full Changelog](https://github.com/axios/axios/compare/v1.21.0...v1.21.1)
+
+## v1.21.0 — October 21, 2026
+
+This release adds response timing and opt-in UTF-8 Basic authentication, improves request handling across runtimes, and changes how header defaults are recognized.
+
+## ⚠️ Breaking Changes & Deprecations
+
+* **Header Defaults:** Only plain objects, null-prototype maps, and compatible `AxiosHeaders` instances are treated as common or method-specific defaults; literal headers such as `Link` are now preserved. Applications using custom class instances as defaults must convert them to plain maps, for example `{ post: { ...customDefaults } }`, or compatible `AxiosHeaders`. Otherwise, those instances become literal header values, including on requests using other methods. (**[#11156](https://github.com/axios/axios/pull/11156)**)
+
+## 🚀 New Features
+
+* **Response Timing:** Added `response.duration`, in milliseconds, including on `error.response` when present. Timing measures adapter execution and excludes interceptors and transforms; streamed responses stop timing when the stream becomes available. Axios replaces any existing `duration` value supplied by a custom adapter. (**[#11214](https://github.com/axios/axios/pull/11214)**)
+* **UTF-8 Basic Authentication:** Added `transitional.encodeBasicAuthUsername: true` to support Unicode usernames in XHR and Fetch requests. The option defaults to `false`, preserving existing authentication behavior; applications opting in should supply the original Unicode username and remove manual pre-encoding workarounds. (**[#11159](https://github.com/axios/axios/pull/11159)**)
+
+## 🐛 Bug Fixes
+
+* **Fetch Compatibility:** Restored requests in runtimes such as Cloudflare Workers that reject the implicit `cache: 'default'`, while preserving explicit caller settings. Response-size failures now retain their original `ERR_BAD_RESPONSE` and request context when runtime wrappers replace the underlying stream error. (**[#11194](https://github.com/axios/axios/pull/11194)**, **[#11179](https://github.com/axios/axios/pull/11179)**)
+* **Runtime Consistency:** Aligned encoded-byte size accounting, multipart uploads, proxy routing, same-origin resolution, parameter merging, and form serialization across adapters. Circular parameters now reject with `ERR_BAD_OPTION_VALUE`, and sparse or non-index numeric form fields serialize as keyed objects. With `proxy: false`, native `proxyEnv` agents using unsupported pool-management or TLS-session lifecycle overrides now reject with `ERR_BAD_OPTION_VALUE`; construct those agents without `proxyEnv`. (**[#11242](https://github.com/axios/axios/pull/11242)**)
+* **Header Handling:** Preserved headers named **`__proto__`** using safe casing without changing the `AxiosHeaders` instance prototype. Function matchers in `has()`, `delete()`, and `clear()` now receive the headers instance as `this`, matching their declared contract. (**[#11134](https://github.com/axios/axios/pull/11134)**, **[#11216](https://github.com/axios/axios/pull/11216)**)
+* **URL and Data URL Parsing:** Accepted case-insensitive supported URL schemes and Base64 markers, and corrected decoding of percent-encoded Base64 data URLs. Node data URL allocation estimates remain aligned with decoding so configured size limits apply before allocation. (**[#11138](https://github.com/axios/axios/pull/11138)**, **[#11163](https://github.com/axios/axios/pull/11163)**, **[#11294](https://github.com/axios/axios/pull/11294)**)
+* **Error Diagnostics:** Preserved short reconstructed request stacks and appended wrapped error stacks under `Caused by:` so tooling that reads only `error.stack` retains the original failure context. (**[#11132](https://github.com/axios/axios/pull/11132)**, **[#11142](https://github.com/axios/axios/pull/11142)**)
+* **Interceptor Removal:** Restored removal through canonical numeric-string interceptor IDs, including after registry compaction. (**[#11139](https://github.com/axios/axios/pull/11139)**)
+* **Proxy TLS:** HTTPS CONNECT tunnels now apply current origin TLS options from an explicit `httpsAgent`, or from `https.globalAgent` when no explicit agent is supplied. This preserves process-wide custom CA settings through proxy tunnels. (**[#11178](https://github.com/axios/axios/pull/11178)**)
+* **XHR Lifecycle:** Used asynchronous Cookie Store reads for XSRF tokens where supported, preserving cookie fallback, timeout accounting, and cancellation. Upload and download progress listeners are now removed on completion, failure, timeout, and cancellation. (**[#11166](https://github.com/axios/axios/pull/11166)**, **[#11225](https://github.com/axios/axios/pull/11225)**)
+* **HTTP/2 Sessions:** Stopped reusing sessions immediately after GOAWAY and prevented draining sessions from scheduling idle timers that could delay process exit. (**[#11210](https://github.com/axios/axios/pull/11210)**)
+* **TypeScript Declarations:** Exposed the response-default marker as a public type to resolve `TS2527` when consumers emit declarations involving unresolved response generics, covering both ESM and CommonJS. (**[#11125](https://github.com/axios/axios/pull/11125)**)
+
+## 🔧 Maintenance & Chores
+
+* **Configuration Performance:** Reduced request configuration merge overhead, particularly for requests with many headers, while preserving merge semantics and prototype-pollution guards. (**[#11208](https://github.com/axios/axios/pull/11208)**)
+* **Same-Origin Checks:** Removed obsolete Internet Explorer detection without changing origin decisions in supported environments. (**[#11174](https://github.com/axios/axios/pull/11174)**)
+* **Dependencies:** Updated `follow-redirects` to 1.16.1 and refreshed development, documentation, test, and GitHub Actions dependencies. Removed unused `dayjs` from the docs package, root `chalk`, and `chai` from CJS module tests. (**[#11169](https://github.com/axios/axios/pull/11169)**, **[#11188](https://github.com/axios/axios/pull/11188)**, **[#11189](https://github.com/axios/axios/pull/11189)**, **[#11195](https://github.com/axios/axios/pull/11195)**, **[#11212](https://github.com/axios/axios/pull/11212)**, **[#11213](https://github.com/axios/axios/pull/11213)**, **[#11218](https://github.com/axios/axios/pull/11218)**, **[#11220](https://github.com/axios/axios/pull/11220)**, **[#11221](https://github.com/axios/axios/pull/11221)**, **[#11230](https://github.com/axios/axios/pull/11230)**, **[#11234](https://github.com/axios/axios/pull/11234)**, **[#11244](https://github.com/axios/axios/pull/11244)**, **[#11245](https://github.com/axios/axios/pull/11245)**, **[#11266](https://github.com/axios/axios/pull/11266)**, **[#11267](https://github.com/axios/axios/pull/11267)**, **[#11268](https://github.com/axios/axios/pull/11268)**, **[#11269](https://github.com/axios/axios/pull/11269)**, **[#11270](https://github.com/axios/axios/pull/11270)**, **[#11271](https://github.com/axios/axios/pull/11271)**, **[#11272](https://github.com/axios/axios/pull/11272)**, **[#11298](https://github.com/axios/axios/pull/11298)**, **[#11302](https://github.com/axios/axios/pull/11302)**, **[#11303](https://github.com/axios/axios/pull/11303)**, **[#11304](https://github.com/axios/axios/pull/11304)**, **[#11305](https://github.com/axios/axios/pull/11305)**, **[#11306](https://github.com/axios/axios/pull/11306)**, **[#11313](https://github.com/axios/axios/pull/11313)**, **[#11321](https://github.com/axios/axios/pull/11321)**, **[#11322](https://github.com/axios/axios/pull/11322)**, **[#11323](https://github.com/axios/axios/pull/11323)**, **[#11342](https://github.com/axios/axios/pull/11342)**)
+* **Documentation:** Fixed interceptor test links, updated README CDN examples to the published 1.20.0 bundle, and corrected guidance on interceptor options and request lifecycle ordering. (**[#11228](https://github.com/axios/axios/pull/11228)**, **[#11149](https://github.com/axios/axios/pull/11149)**, **[#11335](https://github.com/axios/axios/pull/11335)**)
+* **Contributor Workflow:** Consolidated agent instructions in `AGENTS.md`, standardized PR labels, required prerelease notes and validation evidence, and clarified that `npm test` requires installed Playwright browsers. (**[#11238](https://github.com/axios/axios/pull/11238)**, **[#11273](https://github.com/axios/axios/pull/11273)**, **[#11223](https://github.com/axios/axios/pull/11223)**, **[#11284](https://github.com/axios/axios/pull/11284)**)
+* **Sponsors and Support:** Added HeroDevs, Code for Japan, and Sweepico sponsor listings, refreshed sponsor data, and documented extended security support for Axios v0. (**[#11222](https://github.com/axios/axios/pull/11222)**, **[#11249](https://github.com/axios/axios/pull/11249)**, **[#11252](https://github.com/axios/axios/pull/11252)**, **[#11341](https://github.com/axios/axios/pull/11341)**)
+* **Proxy Regression Coverage:** Added a long dotted request-hostname test for `NO_PROXY` handling, extending coverage of an existing denial-of-service fix. (**[#11235](https://github.com/axios/axios/pull/11235)**)
+* **Release Preparation:** Updated package version metadata for 1.21.0. (**[#11346](https://github.com/axios/axios/pull/11346)**)
+
+## 🌟 New Contributors
+
+Welcome to our 24 new contributors. Thank you for helping improve Axios:
+
+* **@lazerg** (**[#11194](https://github.com/axios/axios/pull/11194)**)
+* **@QIU-Guanzong** (**[#11228](https://github.com/axios/axios/pull/11228)**)
+* **@Iams4kura** (**[#11125](https://github.com/axios/axios/pull/11125)**)
+* **@vjymisal0** (**[#11179](https://github.com/axios/axios/pull/11179)**)
+* **@jarrensj** (**[#11238](https://github.com/axios/axios/pull/11238)**)
+* **@LineGu** (**[#11132](https://github.com/axios/axios/pull/11132)**)
+* **@luantaraschi** (**[#11134](https://github.com/axios/axios/pull/11134)**)
+* **@Cyberhet** (**[#11284](https://github.com/axios/axios/pull/11284)**)
+* **@nyxst4ck** (**[#11138](https://github.com/axios/axios/pull/11138)**)
+* **@windcrestai** (**[#11163](https://github.com/axios/axios/pull/11163)**)
+* **@kazuki-netizen** (**[#11294](https://github.com/axios/axios/pull/11294)**)
+* **@bilashcse** (**[#11139](https://github.com/axios/axios/pull/11139)**)
+* **@JiuYue0820** (**[#11149](https://github.com/axios/axios/pull/11149)**)
+* **@official-burak** (**[#11156](https://github.com/axios/axios/pull/11156)**)
+* **@contactjawad** (**[#11159](https://github.com/axios/axios/pull/11159)**)
+* **@wittachai-as** (**[#11174](https://github.com/axios/axios/pull/11174)**)
+* **@yiheng-kkk** (**[#11166](https://github.com/axios/axios/pull/11166)**)
+* **@ShikeChen01** (**[#11208](https://github.com/axios/axios/pull/11208)**)
+* **@cuishuang** (**[#11210](https://github.com/axios/axios/pull/11210)**)
+* **@Truenocancion** (**[#11225](https://github.com/axios/axios/pull/11225)**)
+* **@jakezwang** (**[#11216](https://github.com/axios/axios/pull/11216)**)
+* **@Adityagarg2712** (**[#11214](https://github.com/axios/axios/pull/11214)**)
+* **@Zandereins** (**[#11235](https://github.com/axios/axios/pull/11235)**)
+* **@Plastic-time** (**[#11335](https://github.com/axios/axios/pull/11335)**)
+
+[Full Changelog](https://github.com/axios/axios/compare/v1.20.0...v1.21.0)
+
+## v1.20.0 - August 19, 2026
+
+This release hardens runtime option handling, adds RFC 9110 status-code aliases, fixes Node.js and XHR reliability issues, and refreshes project tooling and documentation.
+
+## ⚠️ Breaking Changes & Deprecations
+
+* **HTTP Status Naming:** Added ContentTooLarge (413) and UnprocessableContent (422), while retaining PayloadTooLarge and UnprocessableEntity as backward-compatible deprecated aliases. (**[#11082](https://github.com/axios/axios/pull/11082)**)
+
+## 🔒 Security Fixes
+
+* **Runtime Option Handling:** Hardened behavioral configuration reads against shared and foreign prototype pollution and normalized unsafe interceptor replacement objects. This also clarifies Fetch redirect and custom implementation behavior, HTTP/2 DNS and proxy handling, CIDR-based NO_PROXY matching, and malformed data URI rejection; see the PR for documented compatibility effects. (**[#11141](https://github.com/axios/axios/pull/11141)**)
+
+## 🐛 Bug Fixes
+
+* **Interceptor Lifecycle:** Prevented unbounded handler-array growth by trimming trailing ejected interceptors without changing iteration semantics, and kept interceptor operations safe when the public handlers field is nullish. (**[#11087](https://github.com/axios/axios/pull/11087)**, **[#11118](https://github.com/axios/axios/pull/11118)**)
+* **Request Error Preservation:** Prevented custom Error.prepareStackTrace implementations that return non-string values from replacing the original request failure with an unrelated TypeError. (**[#11109](https://github.com/axios/axios/pull/11109)**)
+* **XHR Reliability:** Navigation-canceled requests now reject with ECONNABORTED instead of resolving with status 0, while successful downloads flush their final progress callback during the live loadend dispatch. (**[#11094](https://github.com/axios/axios/pull/11094)**, **[#11121](https://github.com/axios/axios/pull/11121)**)
+* **Node.js Socket Memory:** Removed request-context retention from per-socket error listeners, preventing completed response data from being pinned for the lifetime of pooled keep-alive sockets. (**[#11091](https://github.com/axios/axios/pull/11091)**)
+* **Core Methods and HTTP Errors:** Prevented structural method-header buckets from leaking into outgoing headers, standardized invalid DNS lookup and httpVersion failures as AxiosError.ERR_BAD_OPTION_VALUE, and corrected the timeoutErrorMessage merge strategy. (**[#11096](https://github.com/axios/axios/pull/11096)**)
+
+## 🔧 Maintenance & Chores
+
+* **Dependencies:** Updated fast-uri, postcss, js-yaml, mocha, development-tooling groups, and GitHub Actions dependencies. (**[#11092](https://github.com/axios/axios/pull/11092)**, **[#11098](https://github.com/axios/axios/pull/11098)**, **[#11099](https://github.com/axios/axios/pull/11099)**, **[#11106](https://github.com/axios/axios/pull/11106)**, **[#11107](https://github.com/axios/axios/pull/11107)**, **[#11122](https://github.com/axios/axios/pull/11122)**, **[#11123](https://github.com/axios/axios/pull/11123)**, **[#11126](https://github.com/axios/axios/pull/11126)**, **[#11127](https://github.com/axios/axios/pull/11127)**, **[#11133](https://github.com/axios/axios/pull/11133)**, **[#11140](https://github.com/axios/axios/pull/11140)**, **[#11143](https://github.com/axios/axios/pull/11143)**, **[#11144](https://github.com/axios/axios/pull/11144)**)
+* **Documentation:** Applied the v1.19.0 documentation updates, added the missing fs import to the README stream example, introduced localized global search, and repaired the interceptor test link. (**[#11101](https://github.com/axios/axios/pull/11101)**, **[#11113](https://github.com/axios/axios/pull/11113)**, **[#11097](https://github.com/axios/axios/pull/11097)**, **[#11119](https://github.com/axios/axios/pull/11119)**)
+* **Sponsorship:** Updated sponsorship links and data and added ScrapingBee as a sponsor. (**[#11124](https://github.com/axios/axios/pull/11124)**, **[#11136](https://github.com/axios/axios/pull/11136)**, **[#11137](https://github.com/axios/axios/pull/11137)**)
+* **CI and Release:** Switched ESM smoke tests to locked dependencies and synchronized package and runtime version metadata for v1.20.0. (**[#11128](https://github.com/axios/axios/pull/11128)**, **[#11152](https://github.com/axios/axios/pull/11152)**)
+
+## 🌟 New Contributors
+
+We are thrilled to welcome our new contributors. Thank you for helping improve axios:
+
+* **@yens1** (**[#11109](https://github.com/axios/axios/pull/11109)**)
+* **@Sasireddy001** (**[#11113](https://github.com/axios/axios/pull/11113)**)
+* **@ari-token-security** (**[#11094](https://github.com/axios/axios/pull/11094)**)
+* **@timothyokooboh** (**[#11097](https://github.com/axios/axios/pull/11097)**)
+* **@gi9439041-png** (**[#11119](https://github.com/axios/axios/pull/11119)**)
+* **@Hashim1999164** (**[#11082](https://github.com/axios/axios/pull/11082)**)
+* **@v-dev-cl** (**[#11091](https://github.com/axios/axios/pull/11091)**)
+* **@r0h1tb** (**[#11118](https://github.com/axios/axios/pull/11118)**)
+* **@ostapondo** (**[#11121](https://github.com/axios/axios/pull/11121)**)
+
+[Full Changelog](https://github.com/axios/axios/compare/v1.19.0...v1.20.0)
+
 ## v1.19.0 — July 22, 2026
 
 This release raises the form-data security floor, adds configuration and type-system capabilities, and fixes NO_PROXY matching, interceptor errors, progress reporting, and serialization edge cases.
@@ -61,6 +254,34 @@ We are thrilled to welcome our new contributors. Thank you for helping improve A
 
 [Full Changelog](https://github.com/axios/axios/compare/v1.18.1...v1.19.0)
 
+
+## v1.18.1 - June 21, 2026
+
+This release focuses on Node HTTP adapter fixes, safer AxiosError serialisation, runtime/type correctness fixes, documentation updates, and dependency maintenance.
+
+## 🐛 Bug Fixes
+
+* **AxiosError Serialisation:** Made AxiosError#cause non-enumerable to prevent circular JSON serialisation failures when errors include nested causes. (**[#10913](https://github.com/axios/axios/pull/10913)**)
+* **Node HTTP Adapter:** Guarded socket.setKeepAlive for proxy agent streams, accepted path-only URLs when socketPath is configured, deferred environment proxy handling to Node, and explicitly passed maxBodyLength through to follow-redirects. (**[#10917](https://github.com/axios/axios/pull/10917)**, **[#10930](https://github.com/axios/axios/pull/10930)**, **[#10942](https://github.com/axios/axios/pull/10942)**, **[#10993](https://github.com/axios/axios/pull/10993)**)
+* **Runtime and Type Correctness:** Fixed several runtime crashes, type definition mismatches, and incorrect error handling paths. (**[#10959](https://github.com/axios/axios/pull/10959)**, **[#11021](https://github.com/axios/axios/pull/11021)**)
+* **AxiosURLSearchParams:** Switched the encoder callback to an arrow function so `encoder.call(this)` receives the `AxiosURLSearchParams` instance correctly. (**[#11019](https://github.com/axios/axios/pull/11019)**)
+
+## 🔧 Maintenance & Chores
+
+* **Documentation:** Documented sensitive headers and status transition behaviour, prepared cleaned-up docs, added Deno install instructions, and clarified that request data is request-specific (**[#11007](https://github.com/axios/axios/pull/11007)**, **[#11010](https://github.com/axios/axios/pull/11010)**, **[#11023](https://github.com/axios/axios/pull/11023)**, **[#11025](https://github.com/axios/axios/pull/11025)**)
+
+* **Dependencies:** Bumped vite, rollup, form-data, js-yaml, and multer across the root project, docs, smoke tests, and module test workspaces. (**[#11011](https://github.com/axios/axios/pull/11011)**, **[#11012](https://github.com/axios/axios/pull/11012)**, **[#11013](https://github.com/axios/axios/pull/11013)**, **[#11014](https://github.com/axios/axios/pull/11014)**, **[#11015](https://github.com/axios/axios/pull/11015)**, **[#11016](https://github.com/axios/axios/pull/11016)**, **[#11017](https://github.com/axios/axios/pull/11017)**, **[#11026](https://github.com/axios/axios/pull/11026)**)
+
+## 🌟 New Contributors
+
+We are thrilled to welcome our new contributors. Thank you for helping improve axios:
+
+* **@webdevelopersrinu** (**[#10913](https://github.com/axios/axios/pull/10913)**)
+* **@sijie-Z** (**[#10993](https://github.com/axios/axios/pull/10993)**)
+* **@bartlomieju** (**[#11023](https://github.com/axios/axios/pull/11023)**)
+* **@JSap0914** (**[#11019](https://github.com/axios/axios/pull/11019)**)
+
+[Full Changelog](https://github.com/axios/axios/compare/v1.18.0...v1.18.1)
 
 ## v1.18.0 — June 13, 2026
 

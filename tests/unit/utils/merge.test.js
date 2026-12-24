@@ -113,6 +113,33 @@ describe('utils::merge', () => {
     expect(merged.nested).not.toBe(second.nested);
   });
 
+  it('should skip non-enumerable string keys', () => {
+    const source = { a: 1 };
+
+    Object.defineProperty(source, 'hidden', {
+      value: 2,
+      enumerable: false,
+    });
+
+    const merged = merge({}, source);
+
+    expect(merged).toEqual({ a: 1 });
+    expect(Object.getOwnPropertyNames(merged)).toEqual(['a']);
+  });
+
+  it('should read each source getter once', () => {
+    let reads = 0;
+    const source = {
+      get a() {
+        reads++;
+        return 1;
+      },
+    };
+
+    expect(merge({}, source)).toEqual({ a: 1 });
+    expect(reads).toBe(1);
+  });
+
   it('should skip non-enumerable symbol keys', () => {
     const key = Symbol('key');
     const source = {};
@@ -167,5 +194,57 @@ describe('utils::merge', () => {
     const merged = merge.call({ skipUndefined: true }, { [key]: 'first' }, { [key]: undefined });
 
     expect(merged[key]).toBe('first');
+  });
+
+  it('should keep the first spelling of a caseless key across many sources', () => {
+    const merged = merge.call(
+      { caseless: true },
+      { 'Content-Type': 'a', Accept: 'x' },
+      { 'content-type': 'b' },
+      { 'CONTENT-TYPE': 'c', accept: 'y' }
+    );
+
+    expect(merged).toEqual({ 'Content-Type': 'c', Accept: 'y' });
+    expect(Object.keys(merged)).toEqual(['Content-Type', 'Accept']);
+  });
+
+  it('should coalesce differently cased keys within one source', () => {
+    const merged = merge.call({ caseless: true }, { foo: 1, FOO: 2, bar: 3 });
+
+    expect(merged).toEqual({ foo: 2, bar: 3 });
+  });
+
+  it('should merge nested objects case-sensitively under a caseless top level', () => {
+    const merged = merge.call(
+      { caseless: true },
+      { headers: { Accept: 'a' } },
+      { HEADERS: { accept: 'b' } }
+    );
+
+    expect(merged).toEqual({ headers: { Accept: 'a', accept: 'b' } });
+  });
+
+  it('should let a later spelling win when skipUndefined dropped the earlier caseless key', () => {
+    const merged = merge.call(
+      { caseless: true, skipUndefined: true },
+      { 'X-Token': undefined },
+      { 'x-token': 'set' }
+    );
+
+    expect(merged).toEqual({ 'x-token': 'set' });
+    expect(merged['X-Token']).toBeUndefined();
+  });
+
+  it('should filter exact unsafe keys and preserve differently cased keys in caseless mode', () => {
+    const merged = merge.call(
+      { caseless: true },
+      JSON.parse('{"__proto__": {"polluted": true}, "Constructor": 1, "PROTOTYPE": 2, "safe": 3}')
+    );
+
+    expect(merged.safe).toBe(3);
+    expect(merged.Constructor).toBe(1);
+    expect(merged.PROTOTYPE).toBe(2);
+    expect(Object.prototype.polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(merged)).toBe(Object.prototype);
   });
 });

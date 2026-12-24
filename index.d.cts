@@ -42,6 +42,8 @@ type BrowserProgressEvent = any;
 declare class AxiosHeaders {
   constructor(headers?: axios.RawAxiosHeaders | AxiosHeaders | string);
 
+  [key: string]: any;
+
   set(
     headerName?: string,
     value?: axios.AxiosHeaderValue,
@@ -110,9 +112,19 @@ declare class AxiosHeaders {
     value: axios.AxiosHeaderValue,
     rewrite?: boolean | AxiosHeaderMatcher
   ): AxiosHeaders;
-  getContentEncoding(parser?: RegExp): RegExpExecArray | null;
-  getContentEncoding(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
+  getContentEncoding(parser: typeof AxiosHeaders.parseParameters): axios.AxiosHeaderParameters;
+  getContentEncoding(parser: RegExp): RegExpExecArray | null;
+  getContentEncoding(matcher?: true | AxiosHeaderParser): axios.AxiosHeaderValue;
   hasContentEncoding(matcher?: AxiosHeaderMatcher): boolean;
+
+  setAcceptEncoding(
+    value: axios.AxiosHeaderValue,
+    rewrite?: boolean | AxiosHeaderMatcher
+  ): AxiosHeaders;
+  getAcceptEncoding(parser: typeof AxiosHeaders.parseParameters): axios.AxiosHeaderParameters;
+  getAcceptEncoding(parser: RegExp): RegExpExecArray | null;
+  getAcceptEncoding(matcher?: true | AxiosHeaderParser): axios.AxiosHeaderValue;
+  hasAcceptEncoding(matcher?: AxiosHeaderMatcher): boolean;
 
   setAuthorization(
     value: axios.AxiosHeaderValue,
@@ -432,6 +444,8 @@ declare namespace axios {
     legacyInterceptorReqResOrdering?: boolean;
     advertiseZstdAcceptEncoding?: boolean;
     validateStatusUndefinedResolves?: boolean;
+    /** Opt in to UTF-8 Basic auth usernames in XHR/Fetch config resolution. Defaults to false. */
+    encodeBasicAuthUsername?: boolean;
   }
 
   interface GenericAbortSignal {
@@ -606,6 +620,16 @@ declare namespace axios {
     };
     formDataHeaderPolicy?: 'legacy' | 'content-only';
     redact?: string[];
+    /**
+     * When true, {@link AxiosError.toJSON} includes a `response` snapshot
+     * (status, statusText, headers, data) without circular `config` / `request`
+     * references. Keys listed in `redact` are redacted inside the snapshot.
+     * Response headers such as `set-cookie` and the body are included unless
+     * listed in `redact`, so check what the snapshot contains before logging it.
+     * Stream and binary bodies, nested axios errors, cyclic back-edges and values
+     * nested more than 100 levels deep are omitted.
+     */
+    serializeErrorResponse?: boolean;
     sensitiveHeaders?: string[];
   }
 
@@ -646,6 +670,12 @@ declare namespace axios {
     data: T;
     status: number;
     statusText: string;
+    /**
+     * Whole milliseconds from adapter invocation to settlement, clamped at zero. Measured with
+     * `performance.now()` when available, otherwise `Date.now()`.
+     * Excludes interceptors and request/response transforms. Stream consumption is not included.
+     */
+    duration?: number;
     headers: (H & RawAxiosResponseHeaders) | AxiosResponseHeaders;
     config: InternalAxiosRequestConfig<D, P>;
     request?: any;
@@ -762,7 +792,16 @@ declare namespace axios {
       options?: FormSerializerOptions
     ): GenericFormData;
     formToJSON(form: GenericFormData | GenericHTMLFormElement): object;
-    getAdapter(adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined): AxiosAdapter;
+    /**
+     * Resolves an adapter by name, adapter function, or priority list.
+     * @param config Request config forwarded to adapter getters. The built-in `fetch`
+     * adapter reads `env.fetch`, `env.Request`, and `env.Response` from it and falls
+     * back to the globals when it is omitted. Other fields are not applied here.
+     */
+    getAdapter(
+      adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined,
+      config?: AxiosRequestConfig
+    ): AxiosAdapter;
     AxiosHeaders: typeof AxiosHeaders;
     mergeConfig<D = any, P = any>(
       config1: AxiosRequestConfig<D, P>,

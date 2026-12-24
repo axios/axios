@@ -1,4 +1,4 @@
-import { describe, it } from 'vitest';
+import { describe, it, vi } from 'vitest';
 import assert from 'assert';
 import {
   startHTTPServer,
@@ -21,6 +21,8 @@ import https from 'https';
 import net from 'net';
 import stream from 'stream';
 import zlib from 'zlib';
+import v8 from 'v8';
+import vm from 'vm';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -35,11 +37,31 @@ import bodyParser from 'body-parser';
 import { AbortController } from 'abortcontroller-polyfill/dist/cjs-ponyfill.js';
 import { lookup } from 'dns';
 import { EventEmitter } from 'events';
+import followRedirects from 'follow-redirects';
 
 const OPEN_WEB_PORT = 80;
 const SERVER_PORT = 8020;
 const PROXY_PORT = 8030;
 const ALTERNATE_SERVER_PORT = 8040;
+
+// Returns a function that forces garbage collection, or undefined when the runtime cannot provide
+// one. Without --expose-gc, the flag is enabled only long enough to read gc from a new context and
+// then turned off again, so it does not change global.gc or leak to later tests in the worker.
+function getGC() {
+  if (typeof global.gc === 'function') {
+    return global.gc;
+  }
+
+  try {
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc');
+    return typeof gc === 'function' ? gc : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    v8.setFlagsFromString('--no-expose-gc');
+  }
+}
 
 describe('supports http with nodejs', () => {
   const adaptersTestsDir = path.join(process.cwd(), 'tests/unit/adapters');
@@ -157,6 +179,243 @@ describe('supports http with nodejs', () => {
           return true;
         }
       );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should reject a negative timeout as an immediate timeout instead of crashing', async () => {
+    let requests = 0;
+    let connections = 0;
+    const server = await startHTTPServer((req, res) => {
+      requests++;
+      res.end('ok');
+    });
+    server.on('connection', () => connections++);
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      for (const [timeout, maxRedirects] of [
+        [-1, undefined],
+        [-1, 0],
+        [-0.5, undefined],
+        [-0.5, 0],
+        ['-1', undefined],
+        ['-1', 0],
+        [-1n, undefined],
+        [-Infinity, undefined],
+        [-Infinity, 0],
+        ['-1e-324', undefined],
+        ['-1e-324', 0],
+        ['-1e-7', undefined],
+        ['-1e-7', 0],
+      ]) {
+        await assert.rejects(
+          axios.get(url, { timeout, maxRedirects }),
+          (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+            assert.strictEqual(error.message, `timeout of ${timeout}ms exceeded`);
+            return true;
+          },
+          `timeout ${String(timeout)} with maxRedirects ${maxRedirects}`
+        );
+      }
+
+      await assert.rejects(
+        axios.get(url, {
+          timeout: -1,
+          transitional: { clarifyTimeoutError: true },
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ETIMEDOUT);
+          return true;
+        }
+      );
+
+      await assert.rejects(
+        axios.get(url, { timeout: -1, timeoutErrorMessage: 'deadline passed' }),
+        (error) => {
+          assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+          assert.strictEqual(error.message, 'deadline passed');
+          return true;
+        }
+      );
+
+      // Give any socket that was opened time to reach the server before counting.
+      await setTimeoutAsync(50);
+
+      assert.strictEqual(requests, 0);
+      assert.strictEqual(connections, 0);
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should report other config errors before a negative timeout', async () => {
+    const server = await startHTTPServer((req, res) => res.end('ok'));
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      await assert.rejects(
+        axios.post(url, 'x'.repeat(100), { timeout: -1, maxBodyLength: 10 }),
+        (error) => {
+          assert.strictEqual(error.code, AxiosError.ERR_BAD_REQUEST);
+          return true;
+        }
+      );
+
+      await assert.rejects(axios.get(url, { timeout: -1, socketPath: 123 }), (error) => {
+        assert.strictEqual(error.code, AxiosError.ERR_BAD_OPTION_VALUE);
+        return true;
+      });
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should convert the timeout once, so the checked value is the applied value', async () => {
+    let requests = 0;
+    const server = await startHTTPServer((req, res) => {
+      requests++;
+      setTimeout(() => res.end('ok'), 300);
+    });
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      for (const maxRedirects of [undefined, 0]) {
+        let conversions = 0;
+        // Valid on the first conversion and negative afterwards: converting again would either
+        // fail the request early or hand -1 to req.setTimeout and crash.
+        const timeout = { toString: () => (conversions++ === 0 ? '50' : '-1') };
+
+        await assert.rejects(
+          axios.get(url, { timeout, maxRedirects }),
+          (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+            assert.strictEqual(error.message, 'timeout of 50ms exceeded');
+            return true;
+          },
+          `maxRedirects ${maxRedirects}`
+        );
+      }
+
+      assert.strictEqual(requests, 2);
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not start reading an upload body when the config is rejected', async () => {
+    const server = await startHTTPServer((req, res) => res.end('ok'));
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      for (const [name, config, code] of [
+        ['negative timeout', { timeout: -1 }, AxiosError.ECONNABORTED],
+        [
+          'throwing paramsSerializer',
+          {
+            params: { a: 1 },
+            paramsSerializer: () => {
+              throw new Error('bad params');
+            },
+          },
+          AxiosError.ERR_BAD_REQUEST,
+        ],
+      ]) {
+        for (const upload of [{ onUploadProgress: () => {} }, { maxRate: [1024, 0] }]) {
+          let reads = 0;
+          const body = new stream.Readable({
+            read() {
+              reads++;
+              this.push('x'.repeat(1024));
+            },
+          });
+
+          await assert.rejects(
+            axios.post(url, body, { ...config, ...upload }),
+            (error) => {
+              assert.strictEqual(error.code, code);
+              return true;
+            },
+            `${name} with ${Object.keys(upload)[0]}`
+          );
+
+          await setTimeoutAsync(20);
+
+          assert.strictEqual(reads, 0, `${name} with ${Object.keys(upload)[0]}`);
+          body.destroy();
+        }
+      }
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should reject a timeout that converts to Infinity as unparsable', async () => {
+    // parseInt returns Infinity for very long digit strings, which Node rejects like a negative.
+    const server = await startHTTPServer((req, res) => res.end('ok'));
+    const url = `http://localhost:${server.address().port}`;
+
+    try {
+      for (const timeout of ['9'.repeat(400), 10n ** 400n]) {
+        for (const maxRedirects of [undefined, 0]) {
+          await assert.rejects(
+            axios.get(url, { timeout, maxRedirects }),
+            (error) => {
+              assert.ok(error instanceof AxiosError);
+              assert.strictEqual(error.code, AxiosError.ERR_BAD_OPTION_VALUE);
+              assert.strictEqual(error.message, 'error trying to parse `config.timeout` to int');
+              return true;
+            },
+            `${typeof timeout} timeout with maxRedirects ${maxRedirects}`
+          );
+        }
+      }
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not apply a negative timeout to data: URLs', async () => {
+    // data: URLs are decoded locally and never apply a timeout, so a negative one is ignored.
+    for (const timeout of [-1, -0.5, '-1']) {
+      const response = await axios.get('data:text/plain;base64,aGk=', {
+        timeout,
+        responseType: 'text',
+      });
+
+      assert.strictEqual(response.data, 'hi');
+    }
+  });
+
+  it('should keep integer truncation for exponent-form string timeouts', async () => {
+    // The sign check uses parseFloat, but the applied timeout is still the base-10 integer
+    // prefix, so these keep timing out after 1ms instead of 1000ms, never, or ~24.8 days.
+    const server = await startHTTPServer((req, res) => {
+      setTimeout(() => res.end('ok'), 150);
+    });
+
+    try {
+      for (const timeout of ['1e3', '1e-7', 1e21]) {
+        for (const maxRedirects of [undefined, 0]) {
+          await assert.rejects(
+            axios.get(`http://localhost:${server.address().port}`, {
+              timeout,
+              maxRedirects,
+            }),
+            (error) => {
+              assert.ok(error instanceof AxiosError);
+              assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+              return true;
+            },
+            `timeout ${String(timeout)} with maxRedirects ${maxRedirects}`
+          );
+        }
+      }
     } finally {
       await stopHTTPServer(server);
     }
@@ -2432,6 +2691,191 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  describe('CONNECT origin TLS options', () => {
+    const tlsOptions = {
+      key: fs.readFileSync(path.join(adaptersTestsDir, 'key.pem')),
+      cert: fs.readFileSync(path.join(adaptersTestsDir, 'cert.pem')),
+    };
+    const untrustedCertificate = { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' };
+
+    async function withTunnel(test, secureProxy = false) {
+      const originalAgent = https.globalAgent;
+      const agents = [];
+      const servers = [];
+      const sockets = new Set();
+      const captured = { plaintext: 0, connectTargets: [], originRequests: 0 };
+      const createAgent = (options = {}) => {
+        const agent = new https.Agent({ rejectUnauthorized: true, ...options });
+        agents.push(agent);
+        return agent;
+      };
+      const trackSocket = (socket) => {
+        sockets.add(socket);
+        socket.on('close', () => sockets.delete(socket));
+      };
+      const startHTTPS = async (handler) => {
+        const server = https.createServer(tlsOptions, handler);
+        servers.push(server);
+        server.on('connection', trackSocket);
+        await new Promise((resolve, reject) => {
+          server.once('error', reject);
+          server.listen(0, 'localhost', resolve);
+        });
+        return server;
+      };
+
+      try {
+        const origin = await startHTTPS((_req, res) => {
+          captured.originRequests += 1;
+          res.end('trusted-through-tunnel');
+        });
+        const onPlaintext = (_req, res) => {
+          captured.plaintext += 1;
+          res.writeHead(500).end('expected CONNECT');
+        };
+        const proxy = secureProxy
+          ? await startHTTPS(onPlaintext)
+          : await startHTTPServer(onPlaintext);
+        if (!secureProxy) {
+          servers.push(proxy);
+          proxy.on('connection', trackSocket);
+        }
+        proxy.on('connect', (req, clientSocket, head) => {
+          captured.connectTargets.push(req.url);
+          const upstream = net.connect(origin.address().port, 'localhost', () => {
+            clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+            if (head.length) upstream.write(head);
+            upstream.pipe(clientSocket);
+            clientSocket.pipe(upstream);
+          });
+          trackSocket(upstream);
+          trackSocket(clientSocket);
+          upstream.on('error', () => clientSocket.destroy());
+          clientSocket.on('error', () => upstream.destroy());
+          upstream.on('close', () => clientSocket.destroy());
+          clientSocket.on('close', () => upstream.destroy());
+        });
+
+        const globalAgent = (https.globalAgent = createAgent());
+        const target = `localhost:${origin.address().port}`;
+        const request = (config = {}) =>
+          axios.get(`https://${target}/`, {
+            proxy: {
+              protocol: secureProxy ? 'https' : 'http',
+              host: 'localhost',
+              port: proxy.address().port,
+            },
+            timeout: 2000,
+            ...config,
+          });
+
+        await test({ request, globalAgent, createAgent, captured, cert: tlsOptions.cert });
+        assert.strictEqual(
+          captured.plaintext,
+          0,
+          'proxy must not receive a plaintext origin request'
+        );
+        for (const connectTarget of captured.connectTargets) {
+          assert.strictEqual(connectTarget, target, 'CONNECT must target the origin');
+        }
+      } finally {
+        https.globalAgent = originalAgent;
+        for (const agent of agents) agent.destroy();
+        for (const socket of sockets) socket.destroy();
+        await Promise.all(servers.map((server) => stopHTTPServer(server)));
+      }
+    }
+
+    it('applies https.globalAgent TLS options to the tunneled origin', async () => {
+      await withTunnel(async ({ request, globalAgent, captured, cert }) => {
+        globalAgent.options.ca = cert;
+        assert.strictEqual((await request()).data, 'trusted-through-tunnel');
+        assert.strictEqual(captured.connectTargets.length, 1);
+      });
+    });
+
+    it('observes global CA installation and removal after tunnel caching', async () => {
+      await withTunnel(async ({ request, globalAgent, captured, cert }) => {
+        await assert.rejects(request(), untrustedCertificate);
+        globalAgent.options.ca = cert;
+        assert.strictEqual((await request()).status, 200);
+        delete globalAgent.options.ca;
+        await assert.rejects(request(), untrustedCertificate);
+        assert.strictEqual(captured.connectTargets.length, 3);
+        assert.strictEqual(captured.originRequests, 1);
+      });
+    });
+
+    it('observes a replacement global agent after tunnel caching', async () => {
+      await withTunnel(async ({ request, createAgent, captured, cert }) => {
+        await assert.rejects(request(), untrustedCertificate);
+        https.globalAgent = createAgent({ ca: cert });
+        assert.strictEqual((await request()).status, 200);
+        assert.strictEqual(captured.connectTargets.length, 2);
+      });
+    });
+
+    it('preserves explicit CA arrays independently of global trust', async () => {
+      await withTunnel(async ({ request, createAgent, cert }) => {
+        assert.strictEqual(
+          (await request({ httpsAgent: createAgent({ ca: [cert] }) })).status,
+          200
+        );
+      });
+    });
+
+    it('does not merge global trust into an explicit agent', async () => {
+      await withTunnel(async ({ request, globalAgent, createAgent, captured, cert }) => {
+        globalAgent.options.ca = cert;
+        const httpsAgent = createAgent();
+        await assert.rejects(request({ httpsAgent }), untrustedCertificate);
+        globalAgent.options.rejectUnauthorized = false;
+        await assert.rejects(request({ httpsAgent }), untrustedCertificate);
+        assert.strictEqual(captured.originRequests, 0);
+      });
+    });
+
+    it('observes explicit-agent CA changes after tunnel caching', async () => {
+      await withTunnel(async ({ request, createAgent, captured, cert }) => {
+        const httpsAgent = createAgent();
+        await assert.rejects(request({ httpsAgent }), untrustedCertificate);
+        httpsAgent.options.ca = cert;
+        assert.strictEqual((await request({ httpsAgent })).status, 200);
+        delete httpsAgent.options.ca;
+        await assert.rejects(request({ httpsAgent }), untrustedCertificate);
+        assert.strictEqual(captured.originRequests, 1);
+      });
+    });
+
+    it('preserves the global certificate identity check', async () => {
+      await withTunnel(async ({ request, globalAgent, captured, cert }) => {
+        globalAgent.options.ca = cert;
+        globalAgent.options.checkServerIdentity = () =>
+          Object.assign(new Error('test identity rejection'), { code: 'TEST_IDENTITY_REJECT' });
+        await assert.rejects(request(), { code: 'TEST_IDENTITY_REJECT' });
+        assert.strictEqual(captured.originRequests, 0);
+      });
+    });
+
+    for (const option of ['ca', 'rejectUnauthorized']) {
+      it(`does not apply global ${option} to the HTTPS proxy connection`, async () => {
+        await withTunnel(async ({ request, globalAgent, captured, cert }) => {
+          globalAgent.options[option] = option === 'ca' ? cert : false;
+          await assert.rejects(request(), untrustedCertificate);
+          assert.strictEqual(captured.connectTargets.length, 0);
+          assert.strictEqual(captured.originRequests, 0);
+        }, true);
+      });
+    }
+
+    it('preserves explicit TLS options for an HTTPS proxy and its origin', async () => {
+      await withTunnel(async ({ request, createAgent, captured, cert }) => {
+        assert.strictEqual((await request({ httpsAgent: createAgent({ ca: cert }) })).status, 200);
+        assert.strictEqual(captured.connectTargets.length, 1);
+      }, true);
+    });
+  });
+
   it('should surface a CONNECT 407 from the proxy as an AxiosError (issue #6320)', async () => {
     const proxy = await new Promise((resolve, reject) => {
       const p = http.createServer();
@@ -4170,6 +4614,252 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it('should report a timeout while the response body is downloading', async () => {
+    const gzipped = zlib.gzipSync('x'.repeat(64 * 1024));
+    const server = await startHTTPServer((req, res) => {
+      if (req.url === '/redirect') {
+        res.writeHead(302, { Location: '/slow-body' });
+        res.end();
+        return;
+      }
+
+      if (req.url === '/slow-gzip') {
+        // Send half of a gzipped body, then stall.
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Encoding': 'gzip' });
+        res.write(gzipped.subarray(0, gzipped.length >> 1));
+      } else {
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.write('chunk 1');
+      }
+
+      const timer = setTimeout(() => {
+        if (!res.destroyed) {
+          res.end(req.url === '/slow-gzip' ? gzipped.subarray(gzipped.length >> 1) : 'chunk 2');
+        }
+      }, 500);
+      res.once('close', () => clearTimeout(timer));
+    });
+
+    const baseURL = `http://localhost:${server.address().port}`;
+    const cases = [
+      { path: '/slow-body', config: {} },
+      { path: '/slow-body', config: { maxRedirects: 0 } },
+      { path: '/redirect', config: {} },
+      { path: '/slow-gzip', config: {} },
+      { path: '/slow-body', config: { onDownloadProgress: () => {} } },
+    ];
+
+    try {
+      for (const { path, config } of cases) {
+        await assert.rejects(
+          axios.get(path, {
+            baseURL,
+            timeout: 100,
+            timeoutErrorMessage: 'custom timeout',
+            ...config,
+          }),
+          (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+            assert.strictEqual(error.message, 'custom timeout');
+            assert.strictEqual(error.response, undefined);
+
+            return true;
+          },
+          `${path} ${JSON.stringify(config)}`
+        );
+      }
+
+      await assert.rejects(
+        axios.get('/slow-body', {
+          baseURL,
+          timeout: 100,
+          transitional: { clarifyTimeoutError: true },
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ETIMEDOUT);
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should report a timeout on a stalled streamed response body', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.write('chunk 1');
+
+      const timer = setTimeout(() => {
+        if (!res.destroyed) {
+          res.end('chunk 2');
+        }
+      }, 500);
+      res.once('close', () => clearTimeout(timer));
+    });
+
+    const url = `http://localhost:${server.address().port}/slow-stream`;
+
+    try {
+      const response = await axios.get(url, {
+        responseType: 'stream',
+        timeout: 100,
+        timeoutErrorMessage: 'custom timeout',
+      });
+
+      await assert.rejects(
+        new Promise((resolve, reject) => {
+          response.data.on('error', reject);
+          response.data.on('end', () => resolve('ended'));
+          response.data.resume();
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+          assert.strictEqual(error.message, 'custom timeout');
+
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not leave response timeout listeners on a reused keep-alive socket', async () => {
+    // A general guard against leaking the response timeout listener onto a
+    // pooled socket. On the Node.js versions this suite runs on, the response
+    // emits 'close' before the socket is reused, so this does not distinguish
+    // removing the listener on 'close' from removing it when the response
+    // finishes; it fails if the listener is not removed at all.
+    //
+    // A short server keep-alive hint makes newer Node.js agents drop pooled
+    // sockets right away, so give the socket long enough to be reused.
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end('ok');
+      },
+      { keepAlive: 10000 }
+    );
+
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const sockets = [];
+    const createConnection = agent.createConnection;
+    agent.createConnection = (...args) => {
+      const socket = createConnection.apply(agent, args);
+      sockets.push(socket);
+      return socket;
+    };
+    const url = `http://localhost:${server.address().port}/keep-alive`;
+    const warnings = [];
+    const onWarning = (warning) => warnings.push(warning);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+    process.on('warning', onWarning);
+
+    try {
+      const first = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+      assert.strictEqual(first.data, 'ok');
+      await settle();
+
+      assert.strictEqual(sockets.length, 1);
+      const [socket] = sockets;
+      const baseline = socket.listenerCount('timeout');
+
+      for (let i = 0; i < 12; i++) {
+        const response = await axios.get(url, { httpAgent: agent, timeout: 1000 });
+        assert.strictEqual(response.data, 'ok');
+      }
+      await settle();
+
+      assert.strictEqual(sockets.length, 1, 'the keep-alive socket should be reused');
+      assert.strictEqual(socket.listenerCount('timeout'), baseline);
+      assert.deepStrictEqual(
+        warnings.filter((warning) => warning.name === 'MaxListenersExceededWarning'),
+        []
+      );
+    } finally {
+      process.off('warning', onWarning);
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not time out a streamed response that is read after the body has arrived', async () => {
+    // The body arrives in full right away, but the consumer starts reading it
+    // only after the timeout. The idle keep-alive socket then times out, which
+    // must not destroy a response that has already been received.
+    const body = 'x'.repeat(1000);
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end(body);
+      },
+      { keepAlive: 10000 }
+    );
+    const agent = new http.Agent({ keepAlive: true });
+
+    try {
+      const response = await axios.get(`http://localhost:${server.address().port}/late-read`, {
+        httpAgent: agent,
+        responseType: 'stream',
+        timeout: 100,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      const data = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('stream did not end')), 2000);
+        let received = '';
+        response.data.on('data', (chunk) => {
+          received += chunk;
+        });
+        response.data.on('error', (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+        response.data.on('end', () => {
+          clearTimeout(timer);
+          resolve(received);
+        });
+      });
+
+      assert.strictEqual(data, body);
+    } finally {
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
+  it('should not time out a throttled response after the body has arrived', async () => {
+    // maxRate delivers the body to axios more slowly than the server sends
+    // it, so the socket goes idle while the throttled stream is still being
+    // read. That idle time is not a stalled server.
+    const body = 'x'.repeat(64 * 1024);
+    const server = await startHTTPServer(
+      (req, res) => {
+        res.end(body);
+      },
+      { keepAlive: 10000 }
+    );
+    const agent = new http.Agent({ keepAlive: true });
+
+    try {
+      const response = await axios.get(`http://localhost:${server.address().port}/throttled`, {
+        httpAgent: agent,
+        timeout: 300,
+        maxRate: [Infinity, 64 * 1024],
+      });
+
+      assert.strictEqual(response.data, body);
+    } finally {
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should able to cancel multiple requests with CancelToken', async () => {
     const server = await startHTTPServer(
       (req, res) => {
@@ -4697,6 +5387,79 @@ describe('supports http with nodejs', () => {
       } finally {
         await stopHTTPServer(server);
       }
+    });
+
+    describe('Blob Content-Type', () => {
+      const sendBlob = async (blob, config, method = 'post') => {
+        const server = await startHTTPServer((req, res) =>
+          res.end(String(req.headers['content-type']))
+        );
+
+        try {
+          const { data } = await axios.request({
+            url: `http://localhost:${server.address().port}`,
+            method,
+            data: blob,
+            maxRedirects: 0,
+            ...config,
+          });
+          return data;
+        } finally {
+          await stopHTTPServer(server);
+        }
+      };
+
+      it("should send an empty Blob's type as Content-Type", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant([], { type: 'image/jpeg' })),
+          'image/jpeg'
+        );
+      });
+
+      it("should send an empty File's type as Content-Type", async () => {
+        assert.strictEqual(
+          await sendBlob(new File([], 'a.png', { type: 'image/png' })),
+          'image/png'
+        );
+      });
+
+      it('should send application/octet-stream for an empty Blob without a type', async () => {
+        assert.strictEqual(await sendBlob(new BlobSpecCompliant([])), 'application/octet-stream');
+      });
+
+      it("should send an empty Blob's type when transformRequest replaces the default", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant([], { type: 'image/jpeg' }), {
+            transformRequest: [(data) => data],
+          }),
+          'image/jpeg'
+        );
+      });
+
+      it('should not add a Content-Type for a GET with an empty Blob', async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant([]), undefined, 'get'),
+          'undefined'
+        );
+      });
+
+      it("should replace an explicit Content-Type with a non-empty Blob's type", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant(['raw'], { type: 'image/png' }), {
+            headers: { 'Content-Type': 'text/csv' },
+          }),
+          'image/png'
+        );
+      });
+
+      it("should keep 'Content-Type': false for a non-empty Blob", async () => {
+        assert.strictEqual(
+          await sendBlob(new BlobSpecCompliant(['raw'], { type: 'image/png' }), {
+            headers: { 'Content-Type': false },
+          }),
+          'undefined'
+        );
+      });
     });
   });
 
@@ -6416,6 +7179,60 @@ describe('supports http with nodejs', () => {
       }
     }, 30000);
 
+    it('should not keep a finished follow-redirects request reachable from a pooled keep-alive socket', async (ctx) => {
+      // follow-redirects never emits 'close' on its request after a successful response, so the
+      // socket ownership has to be released when the agent takes the socket back instead.
+      const gc = getGC();
+      if (!gc) {
+        ctx.skip();
+        return;
+      }
+
+      const server = await startHTTPServer(
+        (req, res) => {
+          req.resume();
+          req.on('end', () => res.end('ok'));
+        },
+        // Node does not pool a socket when the server's keep-alive hint is 1 second or less.
+        { keepAlive: 10000 }
+      );
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        const request = await (async () => {
+          // The default maxRedirects sends the request through follow-redirects.
+          const response = await axios.post(`${baseURL}/`, Buffer.alloc(1024 * 1024), {
+            httpAgent: agent,
+          });
+          assert.strictEqual(response.data, 'ok');
+          return new WeakRef(response.request._redirectable);
+        })();
+
+        assert.ok(request.deref(), 'the follow-redirects request should be reachable at first');
+
+        // Let the agent take the socket back, then collect.
+        await setTimeoutAsync(0);
+        assert.strictEqual([].concat(...Object.values(agent.freeSockets)).length, 1);
+
+        // Do not call deref() in the same job as gc(): it keeps the target alive until the job ends.
+        for (let i = 0; i < 3; i++) {
+          gc();
+          await setTimeoutAsync(10);
+        }
+
+        assert.strictEqual(
+          request.deref(),
+          undefined,
+          'the pooled socket should not keep the finished request reachable'
+        );
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
     it('should not fail with "socket hang up" when using timeouts', async () => {
       const server = await startHTTPServer(
         async (req, res) => {
@@ -6834,6 +7651,857 @@ describe('supports http with nodejs', () => {
 
       assert.strictEqual(result.status, 200);
     });
+
+    describe('with several copies of the http adapter loaded', () => {
+      // An application can load several copies of axios in one process (nested
+      // node_modules, SDKs that bundle axios, bundles evaluated in their own vm
+      // context), and every copy uses the same pooled sockets of Node's agents.
+      async function loadHttpAdapterCopies(count) {
+        const copies = [];
+
+        for (let i = 0; i < count; i++) {
+          vi.resetModules();
+          const { default: adapter } = await import('../../../lib/adapters/http.js');
+          copies.push(adapter);
+        }
+
+        return copies;
+      }
+
+      function createPooledSocket() {
+        const noop = () => {};
+        const socket = new EventEmitter();
+        socket.setKeepAlive = noop;
+        socket.on('error', noop);
+
+        return socket;
+      }
+
+      // `emitClose: false` mirrors follow-redirects, which emits no 'close' after a
+      // successful response.
+      function createTransport(socket, createdRequests, { respond, emitClose = true }) {
+        return {
+          request(_, cb) {
+            const req = new (class MockRequest extends EventEmitter {
+              constructor() {
+                super();
+                this.destroyed = false;
+              }
+
+              setTimeout() {}
+              write() {}
+
+              end() {
+                this.emit('socket', socket);
+
+                setImmediate(() => {
+                  if (!respond) {
+                    socket.emit('error', Object.assign(new Error('boom'), { code: 'EPIPE' }));
+                    return;
+                  }
+
+                  const response = stream.Readable.from(['ok']);
+                  response.statusCode = 200;
+                  response.headers = {};
+                  cb(response);
+                  emitClose && this.emit('close');
+                  // On a keep-alive socket, Node's ClientRequest then emits 'free' and the
+                  // agent takes the socket back.
+                  socket.emit('free');
+                });
+              }
+
+              destroy(err) {
+                if (this.destroyed) return;
+                this.destroyed = true;
+                err && this.emit('error', err);
+                this.emit('close');
+              }
+            })();
+
+            createdRequests.push(req);
+
+            return req;
+          },
+        };
+      }
+
+      it('should add a single socket error listener across all the copies', async () => {
+        const socket = createPooledSocket();
+        const baseErrorListenerCount = socket.listenerCount('error');
+        const baseFreeListenerCount = socket.listenerCount('free');
+        const transport = createTransport(socket, [], { respond: true });
+        const adapters = [httpAdapter, ...(await loadHttpAdapterCopies(11))];
+
+        assert.strictEqual(
+          new Set(adapters).size,
+          adapters.length,
+          'every adapter should come from a separately evaluated module'
+        );
+
+        for (const adapter of adapters) {
+          const result = await axios.get('http://example.com/', {
+            adapter,
+            transport,
+            maxRedirects: 0,
+          });
+          assert.strictEqual(result.status, 200);
+        }
+
+        assert.strictEqual(
+          socket.listenerCount('error'),
+          baseErrorListenerCount + 1,
+          `expected one axios socket error listener for ${adapters.length} adapter copies, got ${socket.listenerCount('error') - baseErrorListenerCount}`
+        );
+        // The listener that releases the socket owner when the agent frees the socket
+        // is installed with the error listener, so the copies share it too.
+        assert.strictEqual(
+          socket.listenerCount('free'),
+          baseFreeListenerCount + 1,
+          `expected one axios socket free listener for ${adapters.length} adapter copies, got ${socket.listenerCount('free') - baseFreeListenerCount}`
+        );
+      });
+
+      // The listener count is the regression check here. The other assertions guard
+      // the contract between copies: the first copy's listener acts on whichever
+      // copy's request owns the socket.
+      it('should route a socket error to the request of the copy that currently owns the socket', async () => {
+        const socket = createPooledSocket();
+        const baseErrorListenerCount = socket.listenerCount('error');
+        const createdRequests = [];
+        const [otherCopy] = await loadHttpAdapterCopies(1);
+
+        // The first copy installs the socket listener and releases the socket.
+        await axios.get('http://example.com/first', {
+          adapter: httpAdapter,
+          transport: createTransport(socket, createdRequests, { respond: true }),
+          maxRedirects: 0,
+        });
+
+        // The other copy's request owns the socket when the socket fails.
+        const err = await axios
+          .get('http://example.com/second', {
+            adapter: otherCopy,
+            transport: createTransport(socket, createdRequests, { respond: false }),
+            maxRedirects: 0,
+          })
+          .catch((e) => e);
+
+        assert.ok(axios.isAxiosError(err), 'the second request should reject with an AxiosError');
+        assert.strictEqual(err.code, 'EPIPE');
+        assert.strictEqual(createdRequests[0].destroyed, false);
+        assert.strictEqual(createdRequests[1].destroyed, true);
+        assert.strictEqual(socket.listenerCount('error'), baseErrorListenerCount + 1);
+      });
+
+      it("should release another copy's socket ownership when the agent frees the socket", async () => {
+        const socket = createPooledSocket();
+        const baseFreeListenerCount = socket.listenerCount('free');
+        const createdRequests = [];
+        const [otherCopy] = await loadHttpAdapterCopies(1);
+
+        // The first copy installs the socket listeners.
+        await axios.get('http://example.com/first', {
+          adapter: httpAdapter,
+          transport: createTransport(socket, createdRequests, { respond: true }),
+          maxRedirects: 0,
+        });
+
+        // The other copy's request finishes without 'close', so only the first
+        // copy's 'free' listener can release its ownership of the socket.
+        const result = await axios.get('http://example.com/second', {
+          adapter: otherCopy,
+          transport: createTransport(socket, createdRequests, {
+            respond: true,
+            emitClose: false,
+          }),
+          maxRedirects: 0,
+        });
+        assert.strictEqual(result.status, 200);
+
+        // An error on the idle pooled socket must not reach the finished request.
+        socket.emit('error', Object.assign(new Error('idle boom'), { code: 'ECONNRESET' }));
+
+        assert.strictEqual(createdRequests[1].destroyed, false);
+        assert.strictEqual(socket.listenerCount('free'), baseFreeListenerCount + 1);
+      });
+    });
+
+    // Shared by the keep-alive regression tests below: the slow response must outlast the
+    // agent idle timeout that Node re-arms on a reused socket, and the idle timeout must be long
+    // enough that the socket is never closed while it waits in the pool between requests.
+    const AGENT_IDLE_TIMEOUT = 1000;
+    const SLOW_RESPONSE_DELAY = AGENT_IDLE_TIMEOUT + 500;
+
+    const startDelayServer = () =>
+      startHTTPServer(
+        (req, res) => {
+          const delay = Number(new URL(req.url, 'http://localhost').searchParams.get('delay')) || 0;
+          setTimeout(() => res.end('ok'), delay);
+        },
+        // Keep the server keep-alive window well above the agent idle timeout so the socket is reused.
+        { keepAlive: 10000 }
+      );
+
+    // Mirrors http.globalAgent on Node >= 19 (keepAlive with an idle timeout). The idle timeout
+    // leaves a wide margin so a slow CI run does not close the pooled socket between requests.
+    const createIdleTimeoutAgent = () =>
+      new http.Agent({ keepAlive: true, maxSockets: 1, timeout: AGENT_IDLE_TIMEOUT });
+
+    const getPooledSocket = async (agent) => {
+      // The socket is returned to the pool when the response ends; give the agent a tick to
+      // finish that before inspecting it.
+      await setTimeoutAsync(0);
+
+      const [pooledSocket] = [].concat(...Object.values(agent.freeSockets));
+      assert.ok(
+        pooledSocket,
+        'the socket should be back in the agent pool; if this fails intermittently, the agent ' +
+          'may not have released the socket within one macrotask'
+      );
+      return pooledSocket;
+    };
+
+    const assertNoDestroyOnTimeoutListener = (socket) => {
+      assert.ok(
+        !socket.listeners('timeout').includes(socket.destroy),
+        'axios must not leave a socket.destroy timeout listener on a pooled socket'
+      );
+    };
+
+    // A plain http client on the same agent: it reuses the pooled socket, and its response
+    // takes longer than the agent idle timeout that Node re-arms on the socket.
+    const slowPlainGet = (baseURL, agent) =>
+      new Promise((resolve, reject) => {
+        const req = http.get(`${baseURL}/?delay=${SLOW_RESPONSE_DELAY}`, { agent }, (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => (body += chunk));
+          res.on('end', () => resolve({ body, reusedSocket: req.reusedSocket }));
+        });
+        req.on('error', reject);
+      });
+
+    it('should not leave a socket destroy-on-timeout listener that breaks other clients reusing the socket (regression #11440)', async () => {
+      const server = await startDelayServer();
+      const agent = createIdleTimeoutAgent();
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // No axios timeout and the default maxRedirects, so the request goes through follow-redirects.
+        const first = await axios.get(`${baseURL}/?delay=0`, { httpAgent: agent });
+        assert.strictEqual(first.data, 'ok');
+
+        assertNoDestroyOnTimeoutListener(await getPooledSocket(agent));
+
+        const second = await slowPlainGet(baseURL, agent);
+        assert.strictEqual(second.reusedSocket, true);
+        assert.strictEqual(second.body, 'ok');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should remove the follow-redirects destroy-on-timeout listener from a pooled socket when a timeout is set (regression #11440)', async () => {
+      const server = await startDelayServer();
+      const agent = createIdleTimeoutAgent();
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // A configured timeout goes through follow-redirects' setTimeout, which adds the listener.
+        const first = await axios.get(`${baseURL}/?delay=0`, { httpAgent: agent, timeout: 5000 });
+        assert.strictEqual(first.data, 'ok');
+
+        assertNoDestroyOnTimeoutListener(await getPooledSocket(agent));
+
+        const second = await slowPlainGet(baseURL, agent);
+        assert.strictEqual(second.reusedSocket, true);
+        assert.strictEqual(second.body, 'ok');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should still enforce a configured timeout through follow-redirects after reusing a keep-alive socket', async () => {
+      const server = await startDelayServer();
+      const agent = createIdleTimeoutAgent();
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        const first = await axios.get(`${baseURL}/?delay=0`, { httpAgent: agent, timeout: 5000 });
+        assert.strictEqual(first.data, 'ok');
+
+        // With maxSockets: 1, the next request reuses this pooled socket.
+        const pooledSocket = await getPooledSocket(agent);
+        assertNoDestroyOnTimeoutListener(pooledSocket);
+
+        const err = await axios
+          .get(`${baseURL}/?delay=${SLOW_RESPONSE_DELAY}`, { httpAgent: agent, timeout: 200 })
+          .catch((e) => e);
+
+        assert.ok(err instanceof AxiosError, 'the slow request should be rejected');
+        assert.strictEqual(err.code, AxiosError.ECONNABORTED);
+        assert.ok(pooledSocket.destroyed, 'the timed-out request should destroy the reused socket');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should still clear a previous axios timeout from a reused keep-alive socket when no timeout is set (regression #6113)', async () => {
+      const server = await startDelayServer();
+      // The agent idle timeout stays armed on the socket while a request runs unless axios resets it.
+      const agent = createIdleTimeoutAgent();
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        for (const maxRedirects of [undefined, 0]) {
+          const first = await axios.get(`${baseURL}/?delay=0`, {
+            httpAgent: agent,
+            timeout: 1000,
+            maxRedirects,
+          });
+          assert.strictEqual(first.data, 'ok');
+
+          // The second request reuses the socket, sets no timeout and answers after the
+          // agent idle timeout re-armed on the pooled socket.
+          const second = await axios.get(`${baseURL}/?delay=${SLOW_RESPONSE_DELAY}`, {
+            httpAgent: agent,
+            maxRedirects,
+          });
+          assert.strictEqual(second.data, 'ok');
+          assert.strictEqual(second.request.reusedSocket, true);
+        }
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should reset the socket timeout when reusing a socket that another client left a destroy-on-timeout listener on', async () => {
+      const server = await startDelayServer();
+      const agent = createIdleTimeoutAgent();
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        for (const maxRedirects of [undefined, 0]) {
+          await new Promise((resolve, reject) => {
+            const req = http.get(`${baseURL}/?delay=0`, { agent }, (res) => {
+              res.resume();
+              res.on('end', resolve);
+            });
+            req.on('error', reject);
+          });
+
+          // Another client leaves socket.destroy as a 'timeout' listener on the pooled socket,
+          // as follow-redirects' setTimeout does.
+          const pooledSocket = await getPooledSocket(agent);
+          pooledSocket.removeListener('timeout', pooledSocket.destroy);
+          pooledSocket.on('timeout', pooledSocket.destroy);
+
+          // axios reuses the socket with no timeout and answers after the agent idle timeout,
+          // which would fire that listener unless axios resets the socket timeout.
+          const response = await axios.get(`${baseURL}/?delay=${SLOW_RESPONSE_DELAY}`, {
+            httpAgent: agent,
+            maxRedirects,
+          });
+          assert.strictEqual(response.data, 'ok');
+          assert.strictEqual(response.request.reusedSocket, true);
+        }
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should remove the destroy-on-timeout listener when follow-redirects is passed as a custom transport (regression #11440)', async () => {
+      const server = await startDelayServer();
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        for (const timeout of [undefined, 5000]) {
+          const agent = createIdleTimeoutAgent();
+
+          try {
+            const first = await axios.get(`${baseURL}/?delay=0`, {
+              httpAgent: agent,
+              transport: followRedirects.http,
+              timeout,
+            });
+            assert.strictEqual(first.data, 'ok');
+
+            assertNoDestroyOnTimeoutListener(await getPooledSocket(agent));
+
+            const second = await slowPlainGet(baseURL, agent);
+            assert.strictEqual(second.reusedSocket, true);
+            assert.strictEqual(second.body, 'ok');
+          } finally {
+            agent.destroy();
+          }
+        }
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should keep the agent idle timeout working on a pooled socket after a request with a timeout', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1, timeout: 300 });
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        const response = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          timeout: 5000,
+        });
+        assert.strictEqual(response.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+        assertNoDestroyOnTimeoutListener(pooledSocket);
+
+        // Only the cleanup's own listener may be removed: the agent's 'timeout' listener must
+        // still close the idle socket.
+        await setTimeoutAsync(800);
+        assert.ok(pooledSocket.destroyed, 'the agent should destroy the idle pooled socket');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should keep the timeout listener of a queued request that reuses the socket', async () => {
+      const server = await startHTTPServer(
+        (req, res) => {
+          if (req.url.startsWith('/stall')) {
+            // Send the headers and part of the body, then stall.
+            res.writeHead(200, { 'Content-Type': 'text/plain' });
+            res.write('partial');
+            return;
+          }
+          res.end('ok');
+        },
+        { keepAlive: 10000 }
+      );
+      // No agent idle timeout, so only the queued request's own timeout can end the stall.
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      let deadlineTimer;
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // With maxSockets: 1, the stalled request is queued and gets the socket when the first
+        // request frees it, in the same tick as the cleanup for the first request.
+        const first = axios.get(`${baseURL}/`, { httpAgent: agent, timeout: 800 });
+        const stalled = axios.get(`${baseURL}/stall`, { httpAgent: agent, timeout: 800 });
+
+        assert.strictEqual((await first).data, 'ok');
+
+        const deadline = new Promise((resolve) => {
+          deadlineTimer = setTimeout(() => resolve('deadline'), 3000);
+        });
+        const result = await Promise.race([stalled.catch((err) => err), deadline]);
+
+        assert.notStrictEqual(result, 'deadline', 'the stalled request should time out');
+        assert.ok(result instanceof AxiosError, 'the stalled request should be rejected');
+      } finally {
+        clearTimeout(deadlineTimer);
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should not accumulate socket listeners across keep-alive reuse with a timeout', async () => {
+      const server = await startDelayServer();
+      const agent = createIdleTimeoutAgent();
+      const warnings = [];
+      const onWarning = (warning) => warnings.push(warning);
+      process.on('warning', onWarning);
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        await axios.get(`${baseURL}/?delay=0`, { httpAgent: agent, timeout: 5000 });
+        const pooledSocket = await getPooledSocket(agent);
+        const freeListeners = pooledSocket.listenerCount('free');
+        const timeoutListeners = pooledSocket.listenerCount('timeout');
+
+        for (let i = 0; i < 11; i++) {
+          const response = await axios.get(`${baseURL}/?delay=0`, {
+            httpAgent: agent,
+            timeout: 5000,
+          });
+          assert.strictEqual(response.request.reusedSocket, true);
+          assert.strictEqual(await getPooledSocket(agent), pooledSocket);
+          assert.strictEqual(pooledSocket.listenerCount('free'), freeListeners);
+          assert.strictEqual(pooledSocket.listenerCount('timeout'), timeoutListeners);
+        }
+
+        assert.ok(
+          !warnings.some((w) => w.name === 'MaxListenersExceededWarning'),
+          'no MaxListenersExceededWarning should be emitted'
+        );
+      } finally {
+        process.off('warning', onWarning);
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should preserve a custom transport timeout listener that is not socket.destroy', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      const customListenerCalls = [];
+      const customListener = () => customListenerCalls.push(Date.now());
+
+      const customTransport = {
+        request(options, callback) {
+          const req = http.request(options, callback);
+          req.on('socket', (socket) => {
+            if (!socket.listeners('timeout').includes(customListener)) {
+              socket.on('timeout', customListener);
+            }
+          });
+          return req;
+        },
+      };
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        const first = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+        assert.ok(
+          pooledSocket.listeners('timeout').includes(customListener),
+          'the custom transport timeout listener must survive cleanup'
+        );
+
+        const second = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+        assert.strictEqual(second.data, 'ok');
+        assert.strictEqual(second.request.reusedSocket, true);
+
+        assert.ok(
+          pooledSocket.listeners('timeout').includes(customListener),
+          'the custom transport timeout listener must survive after socket reuse'
+        );
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should preserve custom transport socket.destroy listener registered before axios handler (cubic #11442)', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      // A custom transport that adds socket.destroy inside request(), so its
+      // handler fires before axios captures the baseline. The listener survives.
+      const customTransport = {
+        request(options, callback) {
+          const req = http.request(options, callback);
+          req.on('socket', (socket) => {
+            if (!socket.listeners('timeout').includes(socket.destroy)) {
+              socket.on('timeout', socket.destroy);
+            }
+          });
+          return req;
+        },
+      };
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // Request with NO axios timeout - the cleanup must not remove the
+        // transport's socket.destroy listener
+        const first = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+        assert.ok(
+          pooledSocket.listeners('timeout').includes(pooledSocket.destroy),
+          'custom transport socket.destroy listener must survive cleanup when no axios timeout is set'
+        );
+
+        // Second request reuses the socket
+        const second = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+        assert.strictEqual(second.data, 'ok');
+        assert.strictEqual(second.request.reusedSocket, true);
+
+        assert.ok(
+          pooledSocket.listeners('timeout').includes(pooledSocket.destroy),
+          'custom transport socket.destroy listener must survive after socket reuse'
+        );
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should not run cleanup when no timeout is set with built-in follow-redirects', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // Request with no timeout - follow-redirects does NOT add socket.destroy
+        const first = await axios.get(`${baseURL}/?delay=0`, { httpAgent: agent });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+        const timeoutListeners = pooledSocket.listeners('timeout');
+
+        // No socket.destroy should be present (follow-redirects didn't add one)
+        assert.ok(
+          !timeoutListeners.includes(pooledSocket.destroy),
+          'no socket.destroy listener should be present when no timeout was set'
+        );
+
+        // The 'free' cleanup listener should NOT be present either
+        const freeListeners = pooledSocket.listeners('free');
+        assert.ok(
+          !freeListeners.includes(pooledSocket.destroy) &&
+            freeListeners.every((fn) => fn.name !== 'removeDestroyOnTimeout'),
+          'no cleanup listener should be attached when no timeout was set'
+        );
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should not affect native transport (maxRedirects: 0)', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // Native transport with a timeout - no follow-redirects involved
+        const first = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          maxRedirects: 0,
+          timeout: 5000,
+        });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+
+        // Native transport doesn't use follow-redirects, so no socket.destroy
+        // listener is added by follow-redirects (Node's own timeout handling differs)
+        const freeListeners = pooledSocket.listeners('free');
+        assert.ok(
+          freeListeners.every((fn) => fn.name !== 'removeDestroyOnTimeout'),
+          'no removeDestroyOnTimeout cleanup should be attached for native transport'
+        );
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should clean up the destroy listener when follow-redirects is passed as custom transport with a timeout', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // Custom transport is follow-redirects with a configured timeout
+        const first = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: followRedirects.http,
+          timeout: 5000,
+        });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+
+        // The cleanup must have removed follow-redirects' socket.destroy listener
+        assert.ok(
+          !pooledSocket.listeners('timeout').includes(pooledSocket.destroy),
+          'follow-redirects socket.destroy listener must be removed when custom transport has a timeout'
+        );
+
+        // The socket should be reusable
+        const second = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: followRedirects.http,
+          timeout: 5000,
+        });
+        assert.strictEqual(second.data, 'ok');
+        assert.strictEqual(second.request.reusedSocket, true);
+
+        // Still no stale listener
+        assert.ok(
+          !pooledSocket.listeners('timeout').includes(pooledSocket.destroy),
+          'follow-redirects socket.destroy listener must not accumulate across requests'
+        );
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should clean up the destroy listener when a custom transport wraps follow-redirects (regression greptile #11442)', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      // A wrapper transport that delegates to follow-redirects. The identity
+      // check `transport === followRedirects.http` would miss this, but the
+      // listener-detection approach handles it.
+      const wrappedTransport = {
+        request(options, callback) {
+          return followRedirects.http.request(options, callback);
+        },
+      };
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        // Request with no axios timeout - axios calls req.setTimeout(0) which
+        // triggers follow-redirects' setTimeout and adds socket.destroy
+        const first = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: wrappedTransport,
+        });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+
+        // The cleanup must have removed follow-redirects' socket.destroy listener
+        assert.ok(
+          !pooledSocket.listeners('timeout').includes(pooledSocket.destroy),
+          'wrapped follow-redirects socket.destroy listener must be removed'
+        );
+
+        // A plain http request reusing the socket should not fail with ECONNRESET
+        const second = await slowPlainGet(baseURL, agent);
+        assert.strictEqual(second.reusedSocket, true);
+        assert.strictEqual(second.body, 'ok');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should preserve custom transport listener when both transport and follow-redirects add socket.destroy', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      // A transport that wraps follow-redirects and adds its own socket.destroy
+      // listener inside request(). The handler fires before axios captures the
+      // baseline, so the listener is preserved.
+      const customTransport = {
+        request(options, callback) {
+          const req = followRedirects.http.request(options, callback);
+          req.on('socket', (socket) => {
+            socket.on('timeout', socket.destroy);
+          });
+          return req;
+        },
+      };
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        const first = await axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+        assert.strictEqual(first.data, 'ok');
+
+        const pooledSocket = await getPooledSocket(agent);
+
+        // follow-redirects' destroyOnTimeout removes and re-adds socket.destroy,
+        // so the custom transport's listener is replaced. One listener survives.
+        assert.strictEqual(
+          pooledSocket.listeners('timeout').filter((fn) => fn === pooledSocket.destroy).length,
+          1,
+          'exactly one socket.destroy listener should remain'
+        );
+
+        const second = await slowPlainGet(baseURL, agent);
+        assert.strictEqual(second.reusedSocket, true);
+        assert.strictEqual(second.body, 'ok');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should remove socket.destroy listener added after axios handler fires (prevents leak)', async () => {
+      const server = await startDelayServer();
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+
+      // A transport that adds socket.destroy AFTER axios captures the baseline.
+      // This listener would leak onto the pooled socket and break the next
+      // request, so removing it is the correct behavior.
+      let reqRef;
+      const customTransport = {
+        request(options, callback) {
+          const req = http.request(options, callback);
+          reqRef = req;
+          return req;
+        },
+      };
+
+      try {
+        const baseURL = `http://localhost:${server.address().port}`;
+
+        const promise = axios.get(`${baseURL}/?delay=0`, {
+          httpAgent: agent,
+          transport: customTransport,
+        });
+
+        // Add listener AFTER axios registered its handler
+        reqRef.on('socket', (socket) => {
+          socket.on('timeout', socket.destroy);
+        });
+
+        await promise;
+
+        const pooledSocket = await getPooledSocket(agent);
+
+        // The listener was added after axios captured baseline = 0, so it was
+        // removed on 'free'. This prevents the leak that would break reuse.
+        assert.strictEqual(
+          pooledSocket.listeners('timeout').filter((fn) => fn === pooledSocket.destroy).length,
+          0,
+          'socket.destroy listener added after baseline must be removed to prevent leak'
+        );
+
+        // Verify the socket is reusable (would fail with ECONNRESET if leaked)
+        const second = await slowPlainGet(baseURL, agent);
+        assert.strictEqual(second.reusedSocket, true);
+        assert.strictEqual(second.body, 'ok');
+      } finally {
+        agent.destroy();
+        await stopHTTPServer(server);
+      }
+    });
   });
 
   describe('redirect listener accumulation', () => {
@@ -7245,6 +8913,268 @@ describe('supports http with nodejs', () => {
         (err) => {
           assert.strictEqual(err.code, AxiosError.ERR_BAD_OPTION_VALUE);
           return true;
+        }
+      );
+    });
+
+    describe('connects to the normalized path that was allow-listed', () => {
+      const isWindows = process.platform === 'win32';
+
+      // Builds two real sockets, allowed/app.sock and other/app.sock, and a
+      // symlink allowed/link -> other/sub. allowed/link/../app.sock collapses
+      // lexically to allowed/app.sock, but the kernel follows the link first and
+      // reaches other/app.sock. Runs `run(tree)`, then restores the working
+      // directory, closes the servers and removes the directory whether or not
+      // `run` succeeded.
+      async function withSocketTree(run) {
+        const initialCwd = process.cwd();
+        const servers = [];
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axios-sock-'));
+        const tree = {
+          root,
+          allowedDir: path.join(root, 'allowed'),
+          allowedSocket: path.join(root, 'allowed', 'app.sock'),
+          otherSocket: path.join(root, 'other', 'app.sock'),
+        };
+
+        const listen = (socketPath, body) =>
+          new Promise((resolve, reject) => {
+            const server = http.createServer((req, res) => {
+              // Closing the connection makes an Agent open a new one for a
+              // queued request instead of reusing this one.
+              res.setHeader('Connection', 'close');
+              res.end(body);
+            });
+            servers.push(server);
+            server.once('error', reject);
+            server.listen(socketPath, resolve);
+          });
+
+        try {
+          fs.mkdirSync(tree.allowedDir);
+          fs.mkdirSync(path.join(root, 'other', 'sub'), { recursive: true });
+          fs.symlinkSync(path.join(root, 'other', 'sub'), path.join(tree.allowedDir, 'link'));
+
+          await Promise.all([
+            listen(tree.allowedSocket, 'allowed'),
+            listen(tree.otherSocket, 'other'),
+          ]);
+
+          return await run(tree);
+        } finally {
+          process.chdir(initialCwd);
+          await Promise.all(
+            servers.map((server) => new Promise((resolve) => server.close(() => resolve())))
+          );
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      }
+
+      it.skipIf(isWindows)('when the path goes through a symlinked directory', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // Built by hand: path.join would normalize the ".." away.
+            socketPath: tree.allowedDir + '/link/../app.sock',
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when a relative path goes through a symlinked directory', async () => {
+        const response = await withSocketTree((tree) => {
+          process.chdir(tree.root);
+
+          return axios({
+            socketPath: 'allowed/link/../app.sock',
+            allowedSocketPaths: ['allowed/app.sock'],
+            url: '/',
+            timeout: 5000,
+          });
+        });
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when the path contains a NUL byte', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // Some Node versions cut the path at the NUL, which would reach
+            // other/app.sock.
+            socketPath: tree.otherSocket + '\0/../../allowed/app.sock',
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)('when a relative path is longer than the absolute path', async () => {
+        const response = await withSocketTree((tree) =>
+          axios({
+            // More ".." than the working directory is deep, so the path
+            // resolves to the allowed socket but is far longer than it. Some
+            // Node versions truncate a socket path that is too long and
+            // connect to a prefix of it.
+            socketPath: '../'.repeat(64) + tree.allowedSocket.slice(1),
+            allowedSocketPaths: [tree.allowedSocket],
+            url: '/',
+            timeout: 5000,
+          })
+        );
+
+        assert.strictEqual(response.data, 'allowed');
+      });
+
+      it.skipIf(isWindows)(
+        'when the working directory changes before a queued request connects',
+        async () => {
+          const agent = new http.Agent({ maxSockets: 1 });
+
+          try {
+            const responses = await withSocketTree(async (tree) => {
+              process.chdir(tree.allowedDir);
+
+              const requests = [1, 2].map(() =>
+                axios({
+                  socketPath: 'app.sock',
+                  allowedSocketPaths: ['app.sock'],
+                  url: '/',
+                  httpAgent: agent,
+                  timeout: 5000,
+                })
+              );
+
+              // Both requests have passed the allowlist by now, but the second
+              // one is queued by the Agent and opens its own connection only
+              // after the server closes the first one.
+              await new Promise((resolve) => setImmediate(resolve));
+              process.chdir(path.join(tree.root, 'other'));
+
+              return Promise.all(requests);
+            });
+
+            assert.deepStrictEqual(
+              responses.map((response) => response.data),
+              ['allowed', 'allowed']
+            );
+          } finally {
+            agent.destroy();
+          }
+        }
+      );
+
+      it.skipIf(isWindows)(
+        'but connects to the path as given when no allowlist is set',
+        async () => {
+          const response = await withSocketTree((tree) =>
+            axios({
+              socketPath: tree.allowedDir + '/link/../app.sock',
+              url: '/',
+              timeout: 5000,
+            })
+          );
+
+          assert.strictEqual(response.data, 'other');
+        }
+      );
+
+      it.skipIf(isWindows)(
+        'and keeps a relative path relative when the absolute path is too long',
+        async () => {
+          const initialCwd = process.cwd();
+          const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axios-sock-'));
+          // Deep enough that the absolute socket path is longer than the Unix
+          // socket path limit (108 bytes on Linux, 104 on macOS), while
+          // "app.sock" is not.
+          const deepDir = path.join(root, 'd'.repeat(120));
+          let server;
+
+          fs.mkdirSync(path.join(deepDir, 'sub'), { recursive: true });
+
+          try {
+            process.chdir(deepDir);
+
+            server = await new Promise((resolve, reject) => {
+              const created = http.createServer((req, res) => res.end('relative'));
+              created.once('error', reject);
+              created.listen('app.sock', () => resolve(created));
+            });
+
+            const response = await axios({
+              socketPath: 'sub/../app.sock',
+              allowedSocketPaths: ['app.sock'],
+              url: '/',
+              timeout: 5000,
+            });
+
+            assert.strictEqual(response.data, 'relative');
+          } finally {
+            process.chdir(initialCwd);
+            if (server) {
+              await new Promise((resolve) => server.close(() => resolve()));
+            }
+            fs.rmSync(root, { recursive: true, force: true });
+          }
+        }
+      );
+
+      it('compares Linux abstract socket names exactly', async () => {
+        // These used to be resolved like file paths, so they matched an
+        // allowlist entry but connected to a different abstract socket.
+        const cases = [
+          { socketPath: '\0x/../app.sock', allowedSocketPaths: [path.resolve('app.sock')] },
+          { socketPath: '\0name/', allowedSocketPaths: ['\0name'] },
+          { socketPath: '\0a/../\0name', allowedSocketPaths: ['\0name'] },
+        ];
+
+        for (const testCase of cases) {
+          await assert.rejects(
+            axios({
+              socketPath: testCase.socketPath,
+              allowedSocketPaths: testCase.allowedSocketPaths,
+              url: '/',
+              timeout: 5000,
+            }),
+            (err) => {
+              assert.strictEqual(
+                err.code,
+                AxiosError.ERR_BAD_OPTION_VALUE,
+                JSON.stringify(testCase.socketPath)
+              );
+              return true;
+            }
+          );
+        }
+      });
+
+      it.skipIf(process.platform !== 'linux')(
+        'connects to an allow-listed Linux abstract socket',
+        async () => {
+          // The "//" would be collapsed if the name were normalized like a file path.
+          const socketName = '\0axios-test-' + process.pid + '-' + Date.now() + '//x';
+          const server = await new Promise((resolve, reject) => {
+            const created = http.createServer((req, res) => res.end('abstract'));
+            created.once('error', reject);
+            created.listen(socketName, () => resolve(created));
+          });
+
+          try {
+            const response = await axios({
+              socketPath: socketName,
+              allowedSocketPaths: [socketName],
+              url: '/',
+            });
+
+            assert.strictEqual(response.data, 'abstract');
+          } finally {
+            await new Promise((resolve) => server.close(() => resolve()));
+          }
         }
       );
     });

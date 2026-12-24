@@ -36,6 +36,12 @@ bun add axios
 deno install npm:axios
 ```
 
+#### 使用 vlt
+
+```bash
+vlt install axios
+```
+
 #### 使用 jsDelivr
 
 使用 jsDelivr 时，建议使用压缩版本并固定版本号，以避免意外更新。如需使用最新版本，可以去掉版本号，但强烈不建议在生产环境这样做，因为可能导致应用出现意外变化。
@@ -114,7 +120,7 @@ const response = await axios.get("https://example.com/data", {
 });
 ```
 
-匹配的 `ECONNABORTED` / `ETIMEDOUT` 错误码请参阅[请求配置中的 `timeout`](/pages/advanced/request-config#timeout) 与[错误处理](/pages/advanced/error-handling)。
+匹配的 `ECONNABORTED` / `ETIMEDOUT` 错误码请参阅[请求配置中的 `timeout`](/zh/pages/advanced/request-config#timeout) 与[错误处理](/zh/pages/advanced/error-handling)。
 :::
 
 ## 下一步

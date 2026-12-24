@@ -118,6 +118,24 @@ describe('headers (vitest browser)', () => {
     await finishRequest(request, promise);
   });
 
+  it('should preserve __proto__ in raw XHR response headers', async () => {
+    const promise = axios.get('/response-headers', { adapter: 'xhr' });
+    const request = getLastRequest();
+
+    request.getAllResponseHeaders = () =>
+      '__proto__: first\r\n__PROTO__: second\r\nX-Other: other\r\n';
+    request.respondWith({ responseText: 'ok' });
+
+    const { data, headers } = await promise;
+
+    expect(data).toBe('ok');
+    expect(Object.getPrototypeOf(headers)).toBe(AxiosHeaders.prototype);
+    expect(headers.get('__proto__')).toBe('first, second');
+    expect(headers.get('__PROTO__')).toBe('first, second');
+    expect(headers.get('x-other')).toBe('other');
+    expect(headers.toJSON().__Proto__).toBe('first, second');
+  });
+
   it('should allow request interceptors to encode Unicode header values before XHR sends them', async () => {
     const instance = axios.create({ adapter: 'xhr' });
 
@@ -215,6 +233,55 @@ describe('headers (vitest browser)', () => {
     const request = getLastRequest();
 
     testHeaderValue(request.requestHeaders, 'Content-Type', 'application/json');
+
+    await finishRequest(request, promise);
+  });
+
+  it("should use a File's type as Content-Type and send the File", async () => {
+    const file = new File(['png'], 'a.png', { type: 'image/png' });
+    const promise = axios.post('/foo/bar', file);
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', 'image/png');
+    expect(request.params).toBe(file);
+
+    await finishRequest(request, promise);
+  });
+
+  it("should use a Blob's type as Content-Type", async () => {
+    const promise = axios.put('/foo/bar', new Blob(['raw'], { type: 'image/png' }));
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', 'image/png');
+
+    await finishRequest(request, promise);
+  });
+
+  it('should use application/octet-stream for a Blob without a type', async () => {
+    const promise = axios.put('/foo/bar', new Blob(['raw']));
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', 'application/octet-stream');
+
+    await finishRequest(request, promise);
+  });
+
+  it("should keep an explicit Content-Type over a Blob's type", async () => {
+    const promise = axios.put('/foo/bar', new Blob(['{}'], { type: 'application/json' }), {
+      headers: { 'Content-Type': 'image/png' },
+    });
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', 'image/png');
+
+    await finishRequest(request, promise);
+  });
+
+  it('should not add a Content-Type for a DELETE with a Blob', async () => {
+    const promise = axios.delete('/foo/bar', { data: new Blob(['raw']) });
+    const request = getLastRequest();
+
+    testHeaderValue(request.requestHeaders, 'Content-Type', undefined);
 
     await finishRequest(request, promise);
   });

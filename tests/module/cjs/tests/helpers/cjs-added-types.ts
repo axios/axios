@@ -17,6 +17,15 @@ const invalidAuthConfig: axios.AxiosRequestConfig = {
 const headers = new axios.AxiosHeaders();
 const iterableHeaders: Iterable<[string, axios.AxiosHeaderValue]> = [['x-test', 'ok']];
 headers.set(iterableHeaders);
+const mappedHeaders = new Map([['x-test', 'ok']]);
+const fromEntries = new axios.AxiosHeaders(iterableHeaders);
+const fromFetch = axios.AxiosHeaders.from(new Headers());
+axios.AxiosHeaders.concat(mappedHeaders, { Accept: 'application/json' });
+fromEntries.concat(fromFetch, iterableHeaders);
+// @ts-expect-error -- iterable header names must be strings
+axios.AxiosHeaders.from(new Map([[1, 'ok']]));
+// @ts-expect-error -- iterable values must be valid header values
+headers.concat(new Map([['x-test', new Date()]]));
 const serializedHeaders: string = headers.toString();
 const parsedParameters: axios.AxiosHeaderParameters = axios.AxiosHeaders.parseParameters(
   'multipart/form-data; boundary="test"'

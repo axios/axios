@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Iterable inputs for `AxiosHeaders`
+
+- **Change:** TypeScript accepts iterable header pairs when creating or combining `AxiosHeaders` instances.
+- **Source:** Pre-release changelog, “TypeScript — iterable header inputs”.
+- **Status:** Pending.
+- **Docs targets:** README `AxiosHeaders` reference and `docs/pages/advanced/header-methods.md` and its translations.
+- **Required content:** Include `Iterable<[string, AxiosHeaderValue]>` in the input types for the constructor, `from`, and static and instance `concat`, as for `set`.
+- **Examples:** `AxiosHeaders.from(new Map([['Accept', 'application/json']]))`.
+- **Notes:** Type declarations only. The runtime already accepts these inputs.
+
 ### Agents in `AxiosError#toJSON()` snapshots
 
 - **Change:** `AxiosError#toJSON()` replaces Node agents in the config snapshot with a `[ClassName]` label instead of serializing them.

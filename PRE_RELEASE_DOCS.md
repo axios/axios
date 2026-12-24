@@ -26,7 +26,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Source:** [PR #11634](https://github.com/axios/axios/pull/11634), [issue #11617](https://github.com/axios/axios/issues/11617).
 - **Status:** Pending.
 - **Docs targets:** README “Progress capturing” section, next to the stream upload example.
-- **Required content:** Explain that `onUploadProgress` wraps the body in a stream. The adapter supplies `Content-Length` when the byte length is known unless the caller has set or disabled the header. A known length does not make the stream replayable.
+- **Required content:** Explain that `onUploadProgress` wraps the body in a stream. The adapter supplies `Content-Length` when the byte length is known unless the caller has set or disabled the header or supplied `Transfer-Encoding`. A known length does not make the stream replayable.
 - **Examples:** For a POST that returns a 307 or 308 redirect, send the upload directly to the final URL when tracking progress.
 - **Notes:** Scope this guidance to the Node.js fetch adapter. Do not promise automatic redirect replay or a computed length for unknown-size streams.
 

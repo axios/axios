@@ -798,7 +798,10 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         await fetchAxios.post('/', 'café', config);
         await fetchAxios.post('/', new Blob(['hello!']), config);
         await fetchAxios.post('/', new Response('stream').body, config);
-        assert.deepStrictEqual(lengths, ['5', '6', null]);
+        await fetchAxios.post('/', 'body', { ...config, headers: { 'Content-Length': false } });
+        await fetchAxios.post('/', 'body', { ...config, headers: { 'Transfer-Encoding': 'chunked' } });
+        await fetchAxios.post('/', 'body', { ...config, headers: { 'Transfer-Encoding': false } });
+        assert.deepStrictEqual(lengths, ['5', '6', null, null, null, '4']);
       });
 
       it('should not fail with get method', async () => {

@@ -20,7 +20,7 @@
 
 ## Documentation
 
-- **Sandbox setup** — The contributing guide now tells contributors to build `dist/axios.js` before opening the browser sandbox on a fresh checkout and to run the terminal client in a second terminal. No runtime, API, or type changes.
+- **Sandbox setup** — The contributing guide now tells contributors to build `dist/axios.js` before opening the browser sandbox on a fresh checkout and to run the terminal client in a second terminal. No runtime, API, or type changes. ([#11638](https://github.com/axios/axios/pull/11638))
 
 - **Dead links in migration and upgrade guides:** Removed the "Migration Tools" links from `MIGRATION_GUIDE.md`; `axios/axios-migration-codemod` and `axios/eslint-plugin-axios` do not exist and both links returned 404. The English, Spanish, French, and Chinese upgrade guides told readers to report uncovered breaking changes on `github.com/axios/docs`, which also returns 404 now that the docs live in this repository, and to use a `breaking change` label that does not exist; they now link to the axios issue tracker. Documentation only; no runtime, public API, or type compatibility changes. ([#11458](https://github.com/axios/axios/pull/11458))
 

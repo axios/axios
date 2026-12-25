@@ -1771,6 +1771,38 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
+    it('should not send a partly read form-data package object when the abort has no reason', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      form.append('file', new stream.PassThrough(), { filename: 'a.txt' });
+      const controller = new globalThis.AbortController();
+      const descriptor = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'reason');
+      let sent = false;
+
+      Object.defineProperty(AbortSignal.prototype, 'reason', {
+        configurable: true,
+        get: () => undefined,
+      });
+
+      try {
+        const request = fetchAxios.post('http://localhost/form', form, {
+          signal: controller.signal,
+          env: {
+            fetch: async () => {
+              sent = true;
+              return new Response('OK');
+            },
+          },
+        });
+        setTimeout(() => controller.abort(), 20);
+
+        await assert.rejects(request, (err) => err.code === AxiosError.ERR_CANCELED);
+        assert.strictEqual(sent, false);
+      } finally {
+        Object.defineProperty(AbortSignal.prototype, 'reason', descriptor);
+      }
+    });
+
     it('should not read a form-data package object for a GET request', async () => {
       const form = new NodeFormData();
       form.append('foo', 'bar');

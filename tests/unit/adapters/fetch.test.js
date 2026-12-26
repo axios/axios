@@ -704,6 +704,40 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
 
   describe('progress', () => {
     describe('upload', () => {
+      it('should send Content-Length only for known-size uploads with progress', async () => {
+        const server = await startHTTPServer((req, res) => {
+          req.resume();
+          res.end(req.headers['content-length'] || 'missing');
+        });
+
+        try {
+          const url = `http://localhost:${server.address().port}/`;
+          const body = 'café';
+          const config = { onUploadProgress() {}, responseType: 'text' };
+          const buffered = await fetchAxios.post(url, body, config);
+          assert.strictEqual(buffered.data, String(Buffer.byteLength(body)));
+
+          const file = new File([body], 'upload.txt', { type: 'text/plain' });
+          const uploaded = await fetchAxios.post(url, file, config);
+          assert.strictEqual(uploaded.data, String(file.size));
+
+          const disabled = await fetchAxios.post(url, body, {
+            ...config,
+            headers: { 'Transfer-Encoding': false },
+          });
+          assert.strictEqual(disabled.data, buffered.data);
+
+          const streamed = await fetchAxios.post(
+            url,
+            stream.Readable.from([Buffer.from(body)]),
+            config
+          );
+          assert.strictEqual(streamed.data, 'missing');
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
       it('should support upload progress capturing', async () => {
         const server = await startHTTPServer(
           {

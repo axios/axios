@@ -2384,8 +2384,68 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       assert.strictEqual(data, 'ok');
     });
 
+    it('should ignore whitespace around a data: URL when enforcing maxContentLength', async () => {
+      const { data } = await axios.get(' data:text/plain,ok \t\n ', {
+        adapter: 'fetch',
+        maxContentLength: 2,
+      });
+
+      assert.strictEqual(data, 'ok');
+    });
+
+    it('should reject oversized data: URLs when the URL implementation does not report data:', async () => {
+      // React Native's URL resolves a data: URL against the base as if it were relative.
+      // Its protocol getter throws before 0.80 and reports the base's protocol after that.
+      const NativeURL = globalThis.URL;
+      class ReactNativeURL {
+        constructor(url, base) {
+          this.href = `${base}/${url}`;
+        }
+        get protocol() {
+          return 'http:';
+        }
+      }
+      class LegacyReactNativeURL extends ReactNativeURL {
+        get protocol() {
+          throw new Error('URL.protocol is not implemented');
+        }
+      }
+
+      const payload = 'A'.repeat(64);
+      for (const URLImplementation of [ReactNativeURL, LegacyReactNativeURL]) {
+        for (const url of ['data://,' + payload, 'data:text/plain,http://example.com/' + payload]) {
+          let fetchCalls = 0;
+          let error;
+          globalThis.URL = URLImplementation;
+          try {
+            error = await axios
+              .get(url, {
+                adapter: 'fetch',
+                maxContentLength: 16,
+                env: {
+                  Request: null,
+                  fetch: async () => {
+                    fetchCalls++;
+                    return new Response(payload);
+                  },
+                },
+              })
+              .catch((err) => err);
+          } finally {
+            globalThis.URL = NativeURL;
+          }
+
+          const label = `${URLImplementation.name} ${url}`;
+          assert.ok(error instanceof AxiosError, label);
+          assert.strictEqual(error.code, AxiosError.ERR_BAD_RESPONSE, label);
+          assert.strictEqual(error.message, 'maxContentLength size of 16 exceeded', label);
+          assert.strictEqual(fetchCalls, 0, label);
+        }
+      }
+    });
+
     it('should leave an unparsable URL to Request/fetch when maxContentLength is set', async () => {
-      // No ':' or '@' after '://', so only the maxContentLength check parses this URL.
+      // No ':' or '@' after '://', so the credential check does not parse this URL.
       const url = 'http://exa mple.com/';
       const rejectionFor = async (config) => {
         const fetchCalls = [];

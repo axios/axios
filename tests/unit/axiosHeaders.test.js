@@ -36,6 +36,25 @@ describe('AxiosHeaders', () => {
       assert.strictEqual(headers.get('bar'), 'value2');
     });
 
+    it('should store trimmed object keys without changing their case', () => {
+      const headers = new AxiosHeaders({ '  X-Price  ': 'first', '   ': 'ignored' });
+
+      assert.strictEqual(headers.get('x-price'), 'first');
+      headers.set('x-price', 'second', false);
+      assert.strictEqual(headers.get('X-Price'), 'first');
+      headers.set('x-price', 'third');
+      assert.deepStrictEqual({ ...headers.toJSON() }, { 'X-Price': 'third' });
+    });
+
+    it('should find and delete padded iterable keys before normalization', () => {
+      const headers = new AxiosHeaders();
+      headers.set(new Map([['\tX-Price ', 'value']]));
+
+      assert.strictEqual(headers.has('X-Price'), true);
+      assert.strictEqual(headers.delete('x-price'), true);
+      assert.deepStrictEqual(Object.keys(headers), []);
+    });
+
     it('should support adding multiple headers from raw headers string', () => {
       const headers = new AxiosHeaders();
 

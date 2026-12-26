@@ -774,9 +774,11 @@ export interface GenericHTMLFormElement {
  * @param config Request config forwarded to adapter getters. The built-in `fetch`
  * adapter reads `env.fetch`, `env.Request`, and `env.Response` from it and falls
  * back to the globals when it is omitted. Other fields are not applied here.
+ * @throws {AxiosError} If passed `undefined`, if resolution reaches an unknown
+ * adapter name, or if no adapter in the list is available.
  */
 export function getAdapter(
-  adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined,
+  adapters: AxiosAdapterConfig | readonly AxiosAdapterConfig[] | undefined,
   config?: AxiosRequestConfig
 ): AxiosAdapter;
 

@@ -59,6 +59,25 @@ describe('adapters', () => {
     assert.strictEqual(received, config);
   });
 
+  it('should reject adapter names inherited from the prototype chain', () => {
+    for (const name of ['constructor', 'Constructor', '__proto__']) {
+      assert.throws(
+        () => adapters.getAdapter(name),
+        (err) => {
+          assert.ok(err instanceof AxiosError);
+          assert.strictEqual(err.message, `Unknown adapter '${name}'`);
+          return true;
+        }
+      );
+    }
+  });
+
+  it('should resolve an own adapter named constructor', () => {
+    const adapter = () => {};
+    adapters.adapters.constructor = adapter;
+    assert.strictEqual(adapters.getAdapter('constructor'), adapter);
+  });
+
   it('should pick suitable adapter from the list', () => {
     const adapter = () => {};
 

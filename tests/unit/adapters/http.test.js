@@ -1492,6 +1492,74 @@ describe('supports http with nodejs', () => {
           });
         });
       }
+
+      // sends the first byte as its own TCP write so the client receives it as a
+      // separate chunk; res.write() followed at once by res.end() is coalesced
+      const writeFirstByteAlone = async (res, body) => {
+        res.flushHeaders();
+        await new Promise((resolve) => res.write(body.subarray(0, 1), resolve));
+        await setTimeoutAsync(50);
+        res.end(body.subarray(1));
+      };
+
+      it('should decompress a deflate body written with a window smaller than 32K', async () => {
+        // a zlib stream written with windowBits < 15 has a CMF byte of 0x18-0x68,
+        // not the 0x78 the header detection used to require
+        const zipped = zlib.deflateSync(responseBody, { windowBits: 9 });
+
+        const server = await startHTTPServer(
+          (req, res) => {
+            res.setHeader('Content-Encoding', 'deflate');
+            res.end(zipped);
+          },
+          { port: SERVER_PORT }
+        );
+
+        try {
+          const { data } = await axios.get(`http://localhost:${server.address().port}`);
+          assert.strictEqual(data, responseBody);
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
+      it('should decompress a deflate body when the zlib header arrives split across chunks', async () => {
+        const zipped = zlib.deflateSync(responseBody, { windowBits: 9 });
+
+        const server = await startHTTPServer(
+          async (req, res) => {
+            res.setHeader('Content-Encoding', 'deflate');
+            await writeFirstByteAlone(res, zipped);
+          },
+          { port: SERVER_PORT }
+        );
+
+        try {
+          const { data } = await axios.get(`http://localhost:${server.address().port}`);
+          assert.strictEqual(data, responseBody);
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
+      it('should decompress a raw deflate body when its first byte arrives alone', async () => {
+        const rawDeflate = zlib.deflateRawSync(responseBody, { windowBits: 9 });
+
+        const server = await startHTTPServer(
+          async (req, res) => {
+            res.setHeader('Content-Encoding', 'deflate');
+            await writeFirstByteAlone(res, rawDeflate);
+          },
+          { port: SERVER_PORT }
+        );
+
+        try {
+          const { data } = await axios.get(`http://localhost:${server.address().port}`);
+          assert.strictEqual(data, responseBody);
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
     });
   });
 

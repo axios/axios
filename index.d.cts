@@ -65,7 +65,7 @@ declare class AxiosHeaders {
 
   clear(matcher?: AxiosHeaderMatcher): boolean;
 
-  normalize(format: boolean): AxiosHeaders;
+  normalize(format?: boolean): AxiosHeaders;
 
   concat(
     ...targets: Array<AxiosHeaders | axios.RawAxiosHeaders | string | undefined | null>

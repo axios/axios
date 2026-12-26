@@ -33,6 +33,10 @@ const invalidAuthConfig: AxiosRequestConfig = {
 const headers = new AxiosHeaders();
 const iterableHeaders: Iterable<[string, AxiosHeaderValue]> = [['x-test', 'ok']];
 headers.set(iterableHeaders);
+headers.normalize();
+headers.normalize(true);
+// @ts-expect-error -- format must be a boolean when provided
+headers.normalize('true');
 const serializedHeaders: string = headers.toString();
 const parsedParameters: AxiosHeaderParameters = AxiosHeaders.parseParameters(
   'multipart/form-data; boundary="test"'

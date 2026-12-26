@@ -2057,6 +2057,67 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  ['before it is read', 'while waiting for the next chunk'].forEach((when, index) => {
+    it(`should close the connection when a response stream with maxContentLength is destroyed ${when}`, async () => {
+      let markClosed;
+      const closed = new Promise((resolve) => (markClosed = resolve));
+      const server = await startHTTPServer((req, res) => {
+        res.on('close', () => markClosed('closed'));
+        res.write('chunk');
+      });
+
+      try {
+        const { data } = await axios.get(`http://localhost:${server.address().port}/`, {
+          responseType: 'stream',
+          maxContentLength: 1024,
+        });
+
+        if (index) {
+          await new Promise((resolve) => data.once('data', resolve));
+        }
+
+        data.destroy();
+
+        assert.strictEqual(
+          await Promise.race([closed, setTimeoutAsync(2000).then(() => 'still open')]),
+          'closed'
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+  });
+
+  it('should reuse the connection after a response stream with maxContentLength is read', async () => {
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const sockets = new Set();
+    const server = await startHTTPServer(
+      (req, res) => {
+        sockets.add(req.socket);
+        res.end('chunk');
+      },
+      { keepAlive: 10000 }
+    );
+
+    try {
+      for (let i = 0; i < 2; i++) {
+        const { data } = await axios.get(`http://localhost:${server.address().port}/`, {
+          responseType: 'stream',
+          maxContentLength: 1024,
+          httpAgent: agent,
+        });
+
+        assert.strictEqual(await getStream(data), 'chunk');
+        await setTimeoutAsync(50);
+      }
+
+      assert.strictEqual(sockets.size, 1);
+    } finally {
+      agent.destroy();
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should enforce maxBodyLength for streamed uploads with maxRedirects: 0', async () => {
     let bytesReceived = 0;
     const server = await startHTTPServer(

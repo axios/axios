@@ -1358,6 +1358,90 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     }
   });
 
+  describe('connection lost while the response body is read (#11611)', () => {
+    for (const [encoding, headers] of [
+      ['Content-Length', { 'Content-Length': '100' }],
+      ['chunked', {}],
+    ]) {
+      it(`should reject with ERR_NETWORK for a ${encoding} response`, async () => {
+        let serverResponse;
+        const server = await startHTTPServer(
+          (req, res) => {
+            serverResponse = res;
+            res.writeHead(200, headers);
+            res.write('{"items":[1,2,');
+          },
+          { port: SERVER_PORT }
+        );
+        // Drop the connection only once fetch has the headers, so that the body read fails.
+        const env = {
+          async fetch(...args) {
+            const response = await fetch(...args);
+            serverResponse.destroy();
+            return response;
+          },
+        };
+
+        try {
+          for (const config of [
+            { responseType: 'text' },
+            { responseType: 'json' },
+            { responseType: 'arraybuffer' },
+            { responseType: 'blob' },
+            { maxContentLength: 1000 },
+            { onDownloadProgress() {} },
+          ]) {
+            const err = await fetchAxios.get('/', { ...config, env }).catch((error) => error);
+
+            assert.ok(err instanceof AxiosError);
+            assert.strictEqual(String(err), 'AxiosError: Network Error');
+            assert.strictEqual(err.code, AxiosError.ERR_NETWORK);
+            assert.strictEqual(err.config.url, '/');
+            assert.ok(err.request);
+            assert.strictEqual(err.cause.code, 'UND_ERR_SOCKET');
+            assert.strictEqual(Object.getOwnPropertyDescriptor(err, 'cause').enumerable, false);
+          }
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+    }
+
+    for (const [runtime, message] of [
+      ['Firefox', 'Content-Length header of network response exceeds response Body.'],
+      ['Deno', 'error reading a body from connection'],
+    ]) {
+      it(`should recognize the error of ${runtime}`, async () => {
+        const bodyError = new TypeError(message);
+        const body = new ReadableStream({
+          pull(controller) {
+            controller.error(bodyError);
+          },
+        });
+
+        const err = await fetchAxios
+          .get('/', { env: { fetch: async () => new Response(body) } })
+          .catch((error) => error);
+
+        assert.strictEqual(err.code, AxiosError.ERR_NETWORK);
+        assert.strictEqual(err.cause, bodyError);
+      });
+    }
+
+    it('should not report a body that cannot be parsed as a network error', async () => {
+      const err = await fetchAxios
+        .get('/', {
+          responseType: 'formdata',
+          env: { fetch: async () => new Response('not form data') },
+        })
+        .catch((error) => error);
+
+      assert.ok(axios.isAxiosError(err));
+      assert.strictEqual(err.name, 'TypeError');
+      assert.notStrictEqual(err.code, AxiosError.ERR_NETWORK);
+    });
+  });
+
   it('sets a non-enumerable cause on network errors so loggers do not throw (#7205)', async () => {
     // Underlying error carrying a circular reference, like a Node socket.
     const underlying = new Error('connect ECONNREFUSED');

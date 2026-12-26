@@ -1743,14 +1743,36 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       assert.strictEqual(await captureCredentials(undefined), 'same-origin');
     });
 
-    // Legacy behavior kept by the `false` fix, not a contract: XHR treats these like `false`.
-    it('should keep the legacy omit mapping for other falsy withCredentials values', async () => {
-      assert.strictEqual(await captureCredentials(null), 'omit');
-      assert.strictEqual(await captureCredentials(0), 'omit');
+    it('should keep same-origin credentials for other falsy withCredentials values', async () => {
+      assert.strictEqual(await captureCredentials(null), 'same-origin');
+      assert.strictEqual(await captureCredentials(0), 'same-origin');
     });
 
     it('should include credentials when withCredentials is true', async () => {
       assert.strictEqual(await captureCredentials(true), 'include');
+    });
+
+    it('should pass string withCredentials values through unchanged', async () => {
+      assert.strictEqual(await captureCredentials('omit'), 'omit');
+      assert.strictEqual(await captureCredentials('include'), 'include');
+    });
+
+    it('should not let fetchOptions.credentials override withCredentials', async () => {
+      let captured;
+
+      await fetchAxios.get('http://localhost/credentials', {
+        withCredentials: false,
+        fetchOptions: { credentials: 'omit' },
+        env: {
+          fetch: async (request, init) => {
+            captured = { request, init };
+            return new Response('ok');
+          },
+        },
+      });
+
+      assert.strictEqual(captured.request.credentials, 'same-origin');
+      assert.strictEqual(captured.init.credentials, undefined);
     });
   });
 

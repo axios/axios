@@ -5,6 +5,7 @@ describe('fetch adapter credentials', () => {
   [
     [undefined, 'same-origin'],
     [false, 'same-origin'],
+    [null, 'same-origin'],
     [true, 'include'],
   ].forEach(([withCredentials, expected]) => {
     it(`sends ${expected} credentials when withCredentials is ${withCredentials}`, async () => {

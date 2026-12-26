@@ -41,6 +41,29 @@ describe('helpers::resolveConfig', () => {
     }
   });
 
+  it('should use the getHeaders() of a form-data object when Object.prototype has one', () => {
+    let called = false;
+    Object.prototype.getHeaders = () => {
+      called = true;
+      return { 'Content-Type': 'multipart/form-data; boundary=other', 'X-Injected': 'yes' };
+    };
+
+    try {
+      // The form-data constructor copies Object.prototype members onto the instance.
+      const data = new FormData();
+      const config = resolveConfig({ url: '/upload', data });
+
+      assert.strictEqual(called, false);
+      assert.strictEqual(
+        config.headers.getContentType(),
+        FormData.prototype.getHeaders.call(data)['content-type']
+      );
+      assert.strictEqual(config.headers.get('X-Injected'), undefined);
+    } finally {
+      delete Object.prototype.getHeaders;
+    }
+  });
+
   it('clears Content-Type for React Native FormData', () => {
     const data = new ReactNativeFormData();
     const config = resolveConfig({

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import formDataToJSON from '../../../lib/helpers/formDataToJSON.js';
 import AxiosError from '../../../lib/core/AxiosError.js';
+import NodeFormData from 'form-data';
+import axios from '../../../index.js';
 
 describe('formDataToJSON', () => {
   it('should convert a FormData Object to JSON Object', () => {
@@ -212,5 +214,39 @@ describe('formDataToJSON', () => {
     formData.append('a' + '['.repeat(100000), 'x');
 
     expect(formDataToJSON(formData)).toEqual({ a: 'x' });
+  });
+
+  it('should throw for a FormData without an entries() method', () => {
+    const form = new NodeFormData();
+    form.append('foo', 'bar');
+
+    expect(() => formDataToJSON(form)).toThrow(
+      expect.objectContaining({ code: AxiosError.ERR_NOT_SUPPORT })
+    );
+    expect(() => axios.formToJSON(form)).toThrow(
+      expect.objectContaining({ code: AxiosError.ERR_NOT_SUPPORT })
+    );
+  });
+
+  it('should still return null for a value that is not a FormData', () => {
+    expect(formDataToJSON({ foo: 'bar' })).toBe(null);
+    expect(formDataToJSON(null)).toBe(null);
+  });
+
+  it('should reject a form-data object sent as JSON instead of sending null', async () => {
+    const form = new NodeFormData();
+    form.append('foo', 'bar');
+    let adapterCalled = false;
+
+    await expect(
+      axios.post('http://example.com/', form, {
+        headers: { 'Content-Type': 'application/json' },
+        adapter: async () => {
+          adapterCalled = true;
+          return { data: null, status: 200, statusText: 'OK', headers: {}, config: {} };
+        },
+      })
+    ).rejects.toMatchObject({ code: AxiosError.ERR_NOT_SUPPORT });
+    expect(adapterCalled).toBe(false);
   });
 });

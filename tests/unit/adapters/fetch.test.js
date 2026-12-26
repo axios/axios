@@ -15,6 +15,7 @@ import { getFetch } from '../../../lib/adapters/fetch.js';
 import stream from 'stream';
 import { AbortController } from 'abortcontroller-polyfill/dist/cjs-ponyfill.js';
 import util from 'util';
+import zlib from 'zlib';
 import NodeFormData from 'form-data';
 import { VERSION } from '../../../lib/env/data.js';
 
@@ -878,6 +879,84 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           await stopHTTPServer(server);
         }
       }, 15000);
+
+      it.each([
+        ['gzip', zlib.gzipSync, false],
+        ['identity', (body) => body, true],
+      ])(
+        'should report a download total for a %s response only if it matches the bytes read',
+        async (encoding, encode, hasTotal) => {
+          const content = 'a'.repeat(200 * 1024);
+          const body = encode(Buffer.from(content));
+          const server = await startHTTPServer((req, res) => {
+            res.writeHead(200, {
+              'content-encoding': encoding,
+              'content-length': body.length,
+            });
+            res.end(body);
+          });
+
+          try {
+            const samples = [];
+
+            const { data } = await fetchAxios.get(`http://localhost:${server.address().port}/`, {
+              onDownloadProgress: (event) => samples.push(event),
+            });
+
+            await setTimeoutAsync(500);
+
+            assert.strictEqual(data, content);
+            assert.strictEqual(samples[samples.length - 1].loaded, content.length);
+
+            for (const { loaded, total, progress, lengthComputable } of samples) {
+              assert.strictEqual(total, hasTotal ? body.length : undefined);
+              assert.strictEqual(progress, hasTotal ? loaded / body.length : undefined);
+              assert.strictEqual(lengthComputable, hasTotal);
+            }
+          } finally {
+            await stopHTTPServer(server);
+          }
+        }
+      );
+
+      it.each([
+        [['gzip'], false],
+        [['identity'], true],
+        [[' Identity '], true],
+        [[''], true],
+      ])(
+        'should accept a content-encoding of %j from a custom fetch',
+        async (contentEncoding, hasTotal) => {
+          const content = 'a'.repeat(1024);
+          const samples = [];
+
+          const { data } = await fetchAxios.get('/array-content-encoding', {
+            maxContentLength: content.length,
+            onDownloadProgress: (event) => samples.push(event),
+            env: {
+              fetch: async () => ({
+                status: 200,
+                statusText: 'OK',
+                headers: {
+                  'content-encoding': contentEncoding,
+                  'content-length': String(content.length),
+                },
+                body: new Response(content).body,
+              }),
+            },
+          });
+
+          await setTimeoutAsync(500);
+
+          assert.strictEqual(data, content);
+
+          const { loaded, total, lengthComputable } = samples[samples.length - 1];
+
+          assert.strictEqual(loaded, content.length);
+          assert.strictEqual(total, hasTotal ? content.length : undefined);
+          assert.strictEqual(lengthComputable, hasTotal);
+        }
+      );
     });
   });
 

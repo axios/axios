@@ -140,9 +140,17 @@ describe('estimateDataURLDecodedBytes', () => {
     assert.strictEqual(estimateDataURLBufferAllocation(url), Buffer.byteLength(body, 'base64'));
   });
 
-  it('should percent-encode C0 controls before matching the base64 marker', () => {
+  it('should not mistake a form feed after the base64 marker', () => {
     assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;base64\f,AAAA'), 4);
     assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;base64\u0000,AAAA'), 4);
     assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;base64é,AAAA'), 4);
+  });
+
+  it('should count a trailing lone surrogate as the replacement character', () => {
+    assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain,\uD800'), 3);
+  });
+
+  it('should keep the raw Buffer estimate for the HTTP adapter', () => {
+    assert.strictEqual(estimateDataURLBufferAllocation('data:text/plain;base64,TQ==é'), 3);
   });
 });

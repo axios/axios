@@ -537,7 +537,7 @@ export default function formBodyLengthCases() {
       });
     });
 
-    it('percent-encodes control characters before detecting the base64 marker', async () => {
+    it('counts control characters before detecting the base64 marker', async () => {
       const url = 'data:text/plain;base64\f,AAAA';
       expect(estimateDataURLDecodedBytes(new URL(url).href)).toBe(4);
       expect(estimateDataURLDecodedBytes(url)).toBe(4);
@@ -557,6 +557,18 @@ export default function formBodyLengthCases() {
       ).rejects.toMatchObject({ code: 'ERR_BAD_RESPONSE' });
       expect(calls).toBe(0);
       expect((await axios.get(url, { adapter: 'fetch', maxContentLength: 4 })).data).toBe('AAAA');
+    });
+
+    it('handles a trailing lone surrogate without throwing', async () => {
+      const url = 'data:text/plain,\uD800';
+      expect(estimateDataURLDecodedBytes(url)).toBe(3);
+      expect(estimateDataURLDecodedBytes(new URL(url).href)).toBe(3);
+
+      const { data } = await axios.get(url, { adapter: 'fetch', maxContentLength: 3 });
+      expect(data).toBe('\uFFFD');
+      await expect(axios.get(url, { adapter: 'fetch', maxContentLength: 2 })).rejects.toMatchObject(
+        { code: 'ERR_BAD_RESPONSE' }
+      );
     });
   });
 }

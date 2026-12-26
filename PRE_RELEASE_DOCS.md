@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Header getter return types
+
+- **Change:** The five existing header shortcuts now require a regular expression for the match overload.
+- **Source:** [Issue #11582](https://github.com/axios/axios/issues/11582), [PR #11583](https://github.com/axios/axios/pull/11583).
+- **Status:** Pending.
+- **Docs targets:** The Shortcuts section of `docs/pages/advanced/header-methods.md` and its Spanish, French and Chinese translations. Check the AxiosHeaders examples in the README for consistency.
+- **Required content:** The parser remains optional. Explain how TypeScript distinguishes raw values from regular expression matches for Content-Type, Content-Length, Accept, User-Agent and Authorization.
+- **Examples:** With a Content-Type of `text/plain`, `headers.getContentType()` returns the string and `headers.getContentType(/text/)` returns a match array.
+- **Notes:** TypeScript only. Code that assigned the raw value to a match array may need to pass a regular expression.
+
 ### Agents in `AxiosError#toJSON()` snapshots
 
 - **Change:** `AxiosError#toJSON()` replaces Node agents in the config snapshot with a `[ClassName]` label instead of serializing them.

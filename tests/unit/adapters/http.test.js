@@ -6060,6 +6060,124 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  describe('serialized params that are not percent-encoded', () => {
+    const requestSerialized = async (query, config) => {
+      const server = await startHTTPServer((req, res) => res.end(req.url));
+
+      try {
+        const { data } = await axios.get(`http://localhost:${server.address().port}/search`, {
+          params: {},
+          paramsSerializer: () => query,
+          proxy: false,
+          ...config,
+        });
+        return data;
+      } finally {
+        await stopHTTPServer(server);
+      }
+    };
+
+    [undefined, 0].forEach((maxRedirects) => {
+      it(`encodes them as the URL class does (maxRedirects: ${maxRedirects})`, async () => {
+        for (const query of [
+          'q=new york',
+          'q=café',
+          'q=東京',
+          'q=😀',
+          'q=lone \ud83d high',
+          'q=lone \ude00 low',
+          'q=nul \0 byte',
+        ]) {
+          assert.strictEqual(
+            await requestSerialized(query, { maxRedirects }),
+            '/search' + new URL(`http://localhost/?${query}`).search
+          );
+        }
+      });
+    });
+
+    it('does not change characters that can already be sent', async () => {
+      for (const query of [
+        'q=caf%C3%A9%20au+lait',
+        'q=100%',
+        'q=50%zz',
+        "q=it's",
+        'q="<>"',
+        'q[]=1&q[]=2',
+        'q=a#b',
+      ]) {
+        assert.strictEqual(await requestSerialized(query), `/search?${query}`);
+      }
+    });
+
+    it('encodes only the raw part of a partly encoded value', async () => {
+      assert.strictEqual(await requestSerialized('q=%C3%A9 é'), '/search?q=%C3%A9%20%C3%A9');
+    });
+
+    it('does not let line breaks reach the request line', async () => {
+      assert.strictEqual(
+        await requestSerialized('q=a HTTP/1.1\r\nX-Injected: 1\r\n\r\n'),
+        '/search?q=a%20HTTP/1.1%0D%0AX-Injected:%201%0D%0A%0D%0A'
+      );
+    });
+
+    it('encodes the output of a custom encode function', async () => {
+      assert.strictEqual(
+        await requestSerialized(undefined, {
+          params: { city: 'são paulo' },
+          paramsSerializer: { encode: (value) => value },
+        }),
+        '/search?city=s%C3%A3o%20paulo'
+      );
+    });
+
+    it('sends the encoded query through a forward proxy', async () => {
+      const proxy = await startHTTPServer((req, res) => res.end(req.url));
+
+      try {
+        const { data } = await axios.get('http://origin.invalid/search', {
+          params: { q: 'new york' },
+          paramsSerializer: ({ q }) => `q=${q}`,
+          proxy: { host: 'localhost', port: proxy.address().port },
+        });
+
+        assert.strictEqual(data, 'http://origin.invalid/search?q=new%20york');
+      } finally {
+        await stopHTTPServer(proxy);
+      }
+    });
+
+    it('passes the encoded URL to beforeRedirect and keeps the path it sets', async () => {
+      const server = await startHTTPServer((req, res) => {
+        if (req.url.startsWith('/start')) {
+          res.writeHead(302, { Location: '/next' });
+          res.end();
+          return;
+        }
+        res.end(req.url);
+      });
+      const url = `http://localhost:${server.address().port}/start`;
+      let requestUrl;
+
+      try {
+        const { data } = await axios.get(url, {
+          params: { q: 'é x' },
+          paramsSerializer: ({ q }) => `q=${q}`,
+          proxy: false,
+          beforeRedirect: (options, responseDetails, requestDetails) => {
+            requestUrl = requestDetails.url;
+            options.path += '?from=caf%C3%A9%20x';
+          },
+        });
+
+        assert.strictEqual(requestUrl, `${url}?q=%C3%A9%20x`);
+        assert.strictEqual(data, '/next?from=caf%C3%A9%20x');
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+  });
+
   describe('DNS', () => {
     it('should support a custom DNS lookup function', async () => {
       const server = await startHTTPServer(SERVER_HANDLER_STREAM_ECHO);

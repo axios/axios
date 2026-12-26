@@ -22,7 +22,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ### Proxy `CONNECT` errors
 
-- **Change:** An `https:` request whose proxy `CONNECT` is not answered with `200` rejects with `error.status` set and no `error.response`.
+- **Change:** An `https:` request whose proxy `CONNECT` is not answered with `200` rejects with no `error.response`. `error.status` is set when the reply has a readable status line, and left unset for a malformed reply.
 - **Source:** [PR #11646](https://github.com/axios/axios/pull/11646), `PRE_RELEASE_CHANGELOG.md`, "Node HTTP adapter - proxy `CONNECT` replies".
 - **Status:** Pending.
 - **Docs targets:** Proxy and error handling sections in `README.md` and `docs/pages`, with translations.
@@ -40,13 +40,23 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Examples:** `instance.get(url, { adapter: 'fetch', httpsAgent: null })`
 - **Notes:** Behavior change to call out in release notes.
 
+### Second argument passed to a custom fetch
+
+- **Change:** The fetch adapter always passes an init object to `fetch`, carrying the resolved request options.
+- **Source:** [PR #11646](https://github.com/axios/axios/pull/11646), `PRE_RELEASE_CHANGELOG.md`, "Fetch adapter - options passed to `fetch`".
+- **Status:** Pending.
+- **Docs targets:** The custom fetch section of `docs/pages/advanced/fetch-adapter.md`, the upgrade guide, `README.md`, and translations.
+- **Required content:** A custom `env.fetch` always receives an init object. The options axios adds are non-enumerable, so spreading it over defaults keeps them; `redirect` is enumerable when `fetchOptions` sets it or axios forces `'manual'`. Replace any text that says these fields are absent from the second argument.
+- **Examples:** `env: { fetch: (input, init) => fetch(input, { cache: 'no-store', ...init }) }`
+- **Notes:** None.
+
 ### HTTP/2 server push default
 
 - **Change:** HTTP/2 sessions disable server push unless `http2Options.settings.enablePush` is `true`.
 - **Source:** [PR #11646](https://github.com/axios/axios/pull/11646), `PRE_RELEASE_CHANGELOG.md`, "HTTP/2 sessions".
 - **Status:** Pending.
 - **Docs targets:** The HTTP/2 section in `README.md` and the matching docs pages and translations.
-- **Required content:** State the default and how to opt in. axios does not expose pushed streams on the response.
+- **Required content:** State the default and how to opt in. axios does not expose pushed streams on the response. Say that `createConnection`, `lookup`, `path`, `servername` and `socket` apply to the session only when axios or `http2Options` sets them.
 - **Examples:** `http2Options: { settings: { enablePush: true } }`
 - **Notes:** None.
 

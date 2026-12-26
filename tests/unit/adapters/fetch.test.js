@@ -304,12 +304,20 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     assert.strictEqual(captured.init.cache, 'no-store');
     assert.strictEqual(captured.init.redirect, 'error');
     assert.strictEqual(captured.init.customOption, 'custom-value');
-    assert.strictEqual(captured.init.body, undefined);
-    assert.strictEqual(captured.init.headers, undefined);
-    assert.strictEqual(captured.init.method, undefined);
-    assert.strictEqual(captured.init.signal, undefined);
-    assert.strictEqual(captured.init.credentials, undefined);
-    assert.strictEqual(captured.init.duplex, undefined);
+    assert.strictEqual(captured.init.body, null);
+    assert.strictEqual(captured.init.headers, captured.input.headers);
+    assert.strictEqual(captured.init.method, 'GET');
+    assert.strictEqual(captured.init.signal, null);
+    assert.strictEqual(captured.init.credentials, 'include');
+    assert.strictEqual(captured.init.duplex, 'half');
+    assert.strictEqual(captured.init.mode, 'cors');
+    assert.strictEqual('keepalive' in captured.init, false);
+    // Only the caller's own fetchOptions are visible to a spread of init.
+    assert.deepStrictEqual(Object.keys(captured.init).sort(), [
+      'cache',
+      'customOption',
+      'redirect',
+    ]);
     assert.strictEqual(captured.argumentCount, 2);
   });
 
@@ -337,6 +345,432 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       delete Object.prototype.cache;
       delete Object.prototype.redirect;
     }
+  });
+
+  describe('ignores inherited request init fields with the runtime fetch', () => {
+    const inheritedKeys = ['method', 'headers', 'body', 'redirect'];
+    const clearInherited = () => inheritedKeys.forEach((key) => delete Object.prototype[key]);
+
+    const withServer = async (fn) => {
+      const received = [];
+      const server = await startHTTPServer((req, res) => {
+        // Only Request construction needs the inherited values; clear them so the
+        // runtime reads the response normally.
+        clearInherited();
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          received.push({
+            method: req.method,
+            url: req.url,
+            authorization: req.headers.authorization,
+            body,
+          });
+
+          if (req.url === '/redirect') {
+            res.writeHead(302, { Location: '/target' });
+            return res.end();
+          }
+
+          res.end('ok');
+        });
+      });
+
+      try {
+        await fn(`http://localhost:${server.address().port}`, received);
+      } finally {
+        clearInherited();
+        await stopHTTPServer(server);
+      }
+    };
+
+    [
+      ['without fetchOptions', {}],
+      ['with empty fetchOptions', { fetchOptions: {} }],
+      ['with a redirect fetch option', { fetchOptions: { redirect: 'manual' } }],
+    ].forEach(([label, extra]) => {
+      it(`keeps method, headers and body ${label}`, async () => {
+        await withServer(async (origin, received) => {
+          Object.prototype.method = 'DELETE';
+          Object.prototype.headers = { authorization: 'Bearer OTHER' };
+          Object.prototype.body = 'unexpected body';
+
+          const response = await fetchAxios.get(`${origin}/item`, {
+            headers: { Authorization: 'Bearer USER' },
+            ...extra,
+          });
+
+          assert.strictEqual(response.data, 'ok');
+          assert.deepStrictEqual(received, [
+            { method: 'GET', url: '/item', authorization: 'Bearer USER', body: '' },
+          ]);
+        });
+      });
+
+      it(`keeps maxRedirects: 0 ${label}`, async () => {
+        await withServer(async (origin, received) => {
+          Object.prototype.redirect = 'follow';
+
+          const response = await fetchAxios.get(`${origin}/redirect`, {
+            maxRedirects: 0,
+            validateStatus: () => true,
+            ...extra,
+          });
+
+          assert.strictEqual(response.status, 302);
+          assert.deepStrictEqual(
+            received.map(({ url }) => url),
+            ['/redirect']
+          );
+        });
+      });
+    });
+
+    it('keeps them when they exist before the first request of an environment', async () => {
+      await withServer(async (origin, received) => {
+        // A new fetch function gives the adapter a new environment to probe.
+        const env = { fetch: (input, init) => fetch(input, init) };
+
+        Object.prototype.method = 'DELETE';
+        Object.prototype.mode = 'no-cors';
+        Object.prototype.body = 'unexpected body';
+
+        try {
+          await fetchAxios.get(`${origin}/item`, {
+            env,
+            headers: { Authorization: 'Bearer USER' },
+          });
+        } finally {
+          delete Object.prototype.mode;
+        }
+
+        assert.deepStrictEqual(received, [
+          { method: 'GET', url: '/item', authorization: 'Bearer USER', body: '' },
+        ]);
+      });
+    });
+
+    it('lets a custom fetch keep its own defaults', async () => {
+      await withServer(async (origin, received) => {
+        const env = {
+          fetch: (input, init) => fetch(input, { redirect: 'manual', method: 'PUT', ...init }),
+        };
+
+        const response = await fetchAxios.get(`${origin}/redirect`, {
+          env,
+          validateStatus: () => true,
+        });
+
+        assert.strictEqual(response.status, 302);
+        assert.strictEqual(received[0].method, 'PUT');
+      });
+    });
+
+    it('applies maxRedirects: 0 over a custom fetch default', async () => {
+      await withServer(async (origin, received) => {
+        const env = { fetch: (input, init) => fetch(input, { redirect: 'follow', ...init }) };
+
+        const response = await fetchAxios.get(`${origin}/redirect`, {
+          env,
+          maxRedirects: 0,
+          validateStatus: () => true,
+        });
+
+        assert.strictEqual(response.status, 302);
+        assert.strictEqual(received.length, 1);
+      });
+    });
+
+    it('forwards keepalive only when the caller sets it', async () => {
+      const seen = [];
+      const env = {
+        fetch: async (input, init) => {
+          seen.push(init.keepalive);
+          return new Response('ok');
+        },
+      };
+
+      await fetchAxios.get('http://example.com/item', { env });
+      await fetchAxios.get('http://example.com/item', { env, fetchOptions: { keepalive: true } });
+
+      assert.deepStrictEqual(seen, [undefined, true]);
+    });
+
+    it('leaves body unset where a null body would drop the request body', async () => {
+      class DroppingRequest extends Request {
+        constructor(input, init) {
+          super(input, init);
+
+          if (init && init.body === null && input instanceof Request) {
+            Object.defineProperty(this, 'body', { value: null });
+          }
+        }
+      }
+
+      let captured;
+      const env = {
+        Request: DroppingRequest,
+        fetch: async (input, init) => {
+          captured = init;
+          return new Response('ok');
+        },
+      };
+
+      await fetchAxios.post('http://example.com/item', 'data', { env });
+
+      assert.strictEqual(captured.body, undefined);
+    });
+
+    it('keeps the body and derived content type of a FormData request', async () => {
+      await withServer(async (origin, received) => {
+        const form = new FormData();
+        form.append('field', 'value');
+
+        await fetchAxios.post(`${origin}/form`, form);
+
+        assert.strictEqual(received.length, 1);
+        assert.match(received[0].body, /name="field"\r\n\r\nvalue/);
+      });
+    });
+  });
+
+  describe('options the fetch adapter cannot apply', () => {
+    const withOrigin = async (fn) => {
+      const hits = [];
+      const server = await startHTTPServer((req, res) => {
+        hits.push({ url: req.url, apiKey: req.headers['x-api-key'] });
+
+        if (req.url === '/redirect' || req.url === '/multiple-choices') {
+          res.writeHead(req.url === '/redirect' ? 302 : 300, { Location: '/target' });
+          return res.end();
+        }
+
+        res.end('ok');
+      });
+
+      try {
+        await fn(`http://localhost:${server.address().port}`, hits);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    };
+
+    const request = (url, config) => axios.get(url, { adapter: 'fetch', ...config });
+
+    const assertNotSupported = async (promise, message) => {
+      await assert.rejects(promise, (error) => {
+        assert.ok(error instanceof AxiosError);
+        assert.strictEqual(error.code, AxiosError.ERR_NOT_SUPPORT);
+        assert.match(error.message, message);
+        return true;
+      });
+    };
+
+    [
+      ['proxy', { protocol: 'http', host: '127.0.0.1', port: 1 }],
+      ['lookup', (hostname, options, callback) => callback(null, '127.0.0.1', 4)],
+      ['family', 4],
+      ['socketPath', '/nonexistent.sock'],
+      ['transport', { request() {} }],
+      ['httpAgent', {}],
+    ].forEach(([option, value]) => {
+      it(`rejects ${option} before sending the request`, async () => {
+        await withOrigin(async (origin, hits) => {
+          await assertNotSupported(
+            request(`${origin}/item`, { [option]: value }),
+            new RegExp(`: ${option}$`)
+          );
+          assert.strictEqual(hits.length, 0);
+        });
+      });
+    });
+
+    it('rejects httpsAgent for an https URL, including one with leading whitespace', async () => {
+      let calls = 0;
+      const env = {
+        fetch: async () => {
+          calls++;
+          return new Response('ok');
+        },
+      };
+
+      for (const url of ['https://example.com/item', '  https://example.com/item']) {
+        await assertNotSupported(request(url, { httpsAgent: {}, env }), /: httpsAgent$/);
+      }
+
+      assert.strictEqual(calls, 0);
+    });
+
+    it('does not follow a redirect when only the agent for the other protocol is set', async () => {
+      await withOrigin(async (origin, hits) => {
+        await assertNotSupported(
+          request(`${origin}/redirect`, { httpsAgent: {} }),
+          /cannot follow redirects/
+        );
+        assert.strictEqual(hits.length, 1);
+      });
+    });
+
+    it('ignores these options for a data URL', async () => {
+      const response = await request('data:text/plain,hi', { httpAgent: {}, proxy: {} });
+
+      assert.strictEqual(response.data, 'hi');
+    });
+
+    it('applies the checks on Node.js when browser globals are defined', async () => {
+      vi.resetModules();
+      vi.stubGlobal('window', { location: { href: 'http://localhost/' } });
+      vi.stubGlobal('document', {});
+
+      try {
+        const { default: domAxios } = await import('../../../index.js');
+
+        await assert.rejects(
+          domAxios.get('http://example.com/item', { adapter: 'fetch', family: 4 }),
+          { code: 'ERR_NOT_SUPPORT' }
+        );
+      } finally {
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+    });
+
+    it('accepts an agent for the other protocol', async () => {
+      await withOrigin(async (origin) => {
+        const response = await request(`${origin}/item`, { httpsAgent: {} });
+
+        assert.strictEqual(response.data, 'ok');
+      });
+    });
+
+    it('accepts unset values and a positive maxRedirects', async () => {
+      await withOrigin(async (origin) => {
+        const response = await request(`${origin}/redirect`, {
+          proxy: false,
+          socketPath: null,
+          family: 0,
+          sensitiveHeaders: [],
+          maxRedirects: 5,
+        });
+
+        assert.strictEqual(response.data, 'ok');
+      });
+    });
+
+    it('lets a request clear an agent set on the instance', async () => {
+      await withOrigin(async (origin) => {
+        const instance = axios.create({ adapter: 'fetch', httpAgent: {} });
+        const response = await instance.get(`${origin}/item`, { httpAgent: null });
+
+        assert.strictEqual(response.data, 'ok');
+      });
+    });
+
+    it('accepts beforeRedirect and sensitiveHeaders when there is no redirect', async () => {
+      await withOrigin(async (origin) => {
+        const response = await request(`${origin}/item`, {
+          beforeRedirect() {},
+          sensitiveHeaders: ['X-API-Key'],
+        });
+
+        assert.strictEqual(response.data, 'ok');
+      });
+    });
+
+    [
+      ['beforeRedirect', () => {}],
+      ['sensitiveHeaders', ['X-API-Key']],
+    ].forEach(([option, value]) => {
+      it(`does not follow a redirect when ${option} is set`, async () => {
+        await withOrigin(async (origin, hits) => {
+          await assertNotSupported(
+            request(`${origin}/redirect`, {
+              [option]: value,
+              headers: { 'X-API-Key': 'value' },
+            }),
+            /cannot follow redirects/
+          );
+          assert.deepStrictEqual(
+            hits.map(({ url }) => url),
+            ['/redirect']
+          );
+        });
+      });
+    });
+
+    it('keeps the error code when a custom fetch body cannot be cancelled', async () => {
+      const bodies = [
+        {},
+        {
+          cancel() {
+            throw new TypeError('cancel failed');
+          },
+        },
+      ];
+
+      for (const body of bodies) {
+        const env = {
+          fetch: async () => ({ status: 302, headers: new Headers({ location: '/target' }), body }),
+        };
+
+        await assertNotSupported(
+          request('http://example.com/item', { env, beforeRedirect() {} }),
+          /cannot follow redirects/
+        );
+      }
+    });
+
+    it('returns a 3xx status that is not a redirect', async () => {
+      await withOrigin(async (origin) => {
+        const response = await request(`${origin}/multiple-choices`, {
+          beforeRedirect() {},
+          validateStatus: () => true,
+        });
+
+        assert.strictEqual(response.status, 300);
+      });
+    });
+
+    it('returns the redirect response when maxRedirects is 0 or redirect is manual', async () => {
+      await withOrigin(async (origin) => {
+        for (const config of [{ maxRedirects: 0 }, { fetchOptions: { redirect: 'manual' } }]) {
+          const response = await request(`${origin}/redirect`, {
+            ...config,
+            beforeRedirect() {},
+            validateStatus: () => true,
+          });
+
+          assert.strictEqual(response.status, 302);
+        }
+      });
+    });
+
+    it('ignores these options when they are only inherited', async () => {
+      const keys = [
+        'proxy',
+        'lookup',
+        'family',
+        'socketPath',
+        'transport',
+        'httpAgent',
+        'beforeRedirect',
+        'sensitiveHeaders',
+      ];
+      // A custom fetch keeps the runtime's own networking out of this test.
+      const env = { fetch: async () => new Response('ok') };
+
+      try {
+        keys.forEach((key) => {
+          Object.prototype[key] = () => {};
+        });
+
+        const response = await request('http://example.com/item', { env });
+
+        assert.strictEqual(response.data, 'ok');
+      } finally {
+        keys.forEach((key) => delete Object.prototype[key]);
+      }
+    });
   });
 
   it('should omit the default cache mode when the runtime rejects it', async () => {

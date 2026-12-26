@@ -1346,6 +1346,36 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     }
   });
 
+  it('should reject a response cut off mid body with ERR_BAD_RESPONSE', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"items":[1,2,');
+      setTimeout(() => {
+        res.socket.destroy();
+      }, 50);
+    });
+
+    try {
+      await assert.rejects(
+        fetchAxios.get(`http://localhost:${server.address().port}/`, {
+          timeout: 2000,
+        }),
+        (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.name, 'AxiosError');
+          assert.strictEqual(error.code, AxiosError.ERR_BAD_RESPONSE);
+          assert.strictEqual(error.message, 'stream has been aborted');
+          assert.strictEqual(error.response.status, 200);
+          assert.strictEqual(error.status, 200);
+          assert.strictEqual(Object.getOwnPropertyDescriptor(error, 'cause').enumerable, false);
+          return true;
+        }
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should handle fetch failed error as an AxiosError with ERR_NETWORK code', async () => {
     try {
       await fetchAxios('http://notExistsUrl.in.nowhere');

@@ -98,11 +98,11 @@ axios.get("/user/12345", {
 });
 ```
 
-The value of a redacted config key is never read, so a getter on that key does not run.
+`toJSON()` does not read the value of a redacted key when it serializes the config, so a getter on that key does not run. The exceptions are `redact` and `serializeErrorResponse`, which `toJSON()` must read to know what to do. In a response snapshot, getters on masked keys nested in `headers` or `data` still run.
 
 Node agents in the config appear as a label such as `[Agent]` or `[HttpsProxyAgent]` instead of their fields, because walking the socket pool of an agent in use could produce huge output or exhaust the heap. The label replaces:
 
-- Class instances under an `httpAgent` or `httpsAgent` key, at any depth.
+- Class instances without a `toJSON()` method under an `httpAgent` or `httpsAgent` key, at any depth.
 - Any other reference to the agent set on `config.httpAgent` or `config.httpsAgent`.
 - Class instances without a `toJSON()` method that have the shape of a Node agent (an `addRequest()` method and own `sockets`, `freeSockets`, and `requests` data properties), such as an agent reached through a response stream sent as `data`.
 
@@ -113,7 +113,7 @@ import http from 'node:http';
 import axios from 'axios';
 
 try {
-  await axios.get('https://example.com/user/12345', { httpAgent: new http.Agent() });
+  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
 } catch (error) {
   console.log(error.toJSON().config.httpAgent); // '[Agent]'
 }
@@ -136,7 +136,7 @@ try {
 ```
 
 ::: warning
-The snapshot includes response headers such as `set-cookie` and the full response body. Before you send it to a log, add `set-cookie` and any sensitive body keys to `redact`.
+The snapshot includes response headers such as `set-cookie` and the response body, apart from the [omitted values](#omitted-values). Before you send it to a log, add `set-cookie` and any sensitive body keys to `redact`.
 :::
 
 ### Redacting the snapshot
@@ -158,9 +158,10 @@ The snapshot follows the rules of `JSON.stringify`:
 It differs from `JSON.stringify` in these ways:
 
 - Bigints become strings, and circular references are dropped instead of throwing.
+- `NaN`, `Infinity`, `-Infinity`, and `-0` keep their value in the snapshot. They become `null` or `0` only when the snapshot is stringified.
 - A `Set` becomes an array of its values.
 - `__proto__`, `constructor`, and `prototype` keys are dropped.
-- Objects in the snapshot have a null prototype, so `console.log` prints them as `[Object: null prototype]`.
+- Objects in the snapshot, other than arrays, have a null prototype, so `console.log` prints them as `[Object: null prototype]`.
 - `toJSON` hooks added to `Object.prototype` or `Array.prototype` are ignored. Arrays in the snapshot carry a non-enumerable own `toJSON` set to `undefined`, so such a hook does not run when a logger stringifies them either.
 
 ### Omitted values
@@ -178,14 +179,14 @@ If a body cannot be read, `data` or the whole `response` is left out and `toJSON
 The snapshot has no size limit of its own. Set [`maxContentLength`](/pages/advanced/request-config#maxcontentlength) to bound the response body, and note that enforcement depends on the adapter:
 
 - The Node.js HTTP adapter enforces it.
-- The fetch adapter enforces it only when it can read a declared `Content-Length` or measure the body as it reads it.
+- The fetch adapter enforces it when it can determine the size: from a declared `Content-Length`, by measuring the body as it reads it, from the length of a `data:` URL, or, in environments without response stream support, from the body after reading it.
 - The XHR adapter does not enforce it, so the snapshot body has no size bound in browsers that use XHR.
 
 A value reached through several properties is copied once per property, as `JSON.stringify` does. Data from a custom `transformResponse` that reuses objects heavily can therefore produce a large snapshot.
 
 ### Logging with pino
 
-The default `err` serializer in pino copies the enumerable properties of the error and never calls `toJSON()`. `serializeErrorResponse` and `redact` therefore have no effect there, and pino logs the raw `response`. Pass a custom `err` serializer that calls `error.toJSON()`:
+The default `err` serializer in pino-std-serializers 7.1.0 and earlier, which pino 10.4.0 uses, copies the enumerable properties of the error and never calls `toJSON()`. With those versions, `serializeErrorResponse` and `redact` have no effect and pino logs the raw `response`. Later releases may call `toJSON()`. A custom `err` serializer that calls it works with any version:
 
 ```js
 import axios from 'axios';

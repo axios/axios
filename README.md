@@ -974,7 +974,7 @@ These config options are available for requests. Only `url` is required. Request
 
   // `serializeErrorResponse` adds a `response` snapshot (`status`, `statusText`,
   // `headers`, and `data`) to AxiosError#toJSON(). The snapshot includes headers
-  // such as `set-cookie` and the full body, so list sensitive keys in `redact`.
+  // such as `set-cookie` and the response body, so list sensitive keys in `redact`.
   serializeErrorResponse: false, // default
 
   // `validateStatus` defines whether to resolve or reject the promise for a given
@@ -1681,11 +1681,11 @@ axios
   });
 ```
 
-The value of a redacted config key is never read, so a getter on that key does not run.
+`toJSON()` does not read the value of a redacted key when it serializes the config, so a getter on that key does not run. The exceptions are `redact` and `serializeErrorResponse`, which `toJSON()` must read to know what to do. In a response snapshot, getters on masked keys nested in `headers` or `data` still run.
 
 Node agents in the config appear as a label such as `[Agent]` or `[HttpsProxyAgent]` instead of their fields, because walking the socket pool of an agent in use could produce huge output or exhaust the heap. The label replaces:
 
-- Class instances under an `httpAgent` or `httpsAgent` key, at any depth.
+- Class instances without a `toJSON()` method under an `httpAgent` or `httpsAgent` key, at any depth.
 - Any other reference to the agent set on `config.httpAgent` or `config.httpsAgent`.
 - Class instances without a `toJSON()` method that have the shape of a Node agent (an `addRequest()` method and own `sockets`, `freeSockets`, and `requests` data properties), such as an agent reached through a response stream sent as `data`.
 
@@ -1696,7 +1696,7 @@ import http from 'node:http';
 import axios from 'axios';
 
 try {
-  await axios.get('https://example.com/user/12345', { httpAgent: new http.Agent() });
+  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
 } catch (error) {
   console.log(error.toJSON().config.httpAgent); // '[Agent]'
 }
@@ -1718,17 +1718,17 @@ try {
 }
 ```
 
-The snapshot includes response headers such as `set-cookie` and the full response body. Before you send it to a log, add `set-cookie` and any sensitive body keys to `redact`:
+The snapshot includes response headers such as `set-cookie` and the response body, apart from the omitted values listed below. Before you send it to a log, add `set-cookie` and any sensitive body keys to `redact`:
 
 - `redact` matches keys case-insensitively at any depth of `headers` and `data`. Listing `data`, `headers`, or `statusText` replaces that whole field. `status` is never redacted.
 - One `redact` list covers both the config and the response, so listing `data` or `headers` to hide the request body or headers also hides those of the response.
 - String bodies, such as text responses or JSON that failed to parse, are copied as is and never scanned. List `data` to hide the whole body.
 
-Values are serialized much as `JSON.stringify` would, and `toJSON()` methods in the body are expanded before `redact` runs. Stream and binary bodies, nested Axios errors, circular references, and values nested more than 100 levels deep are left out.
+Values are serialized much as `JSON.stringify` would, and `toJSON()` methods in the body are expanded before `redact` runs. Unlike `JSON.stringify`, a `Set` becomes an array of its values, bigints become strings, and `__proto__`, `constructor`, and `prototype` keys are dropped. Stream and binary bodies, nested Axios errors, circular references, and values nested more than 100 levels deep are left out.
 
-The snapshot has no size limit of its own, so set `maxContentLength` to bound the body. The `http` adapter enforces it, the `fetch` adapter enforces it only when it can read a declared `Content-Length` or measure the body as it reads it, and the `xhr` adapter does not enforce it.
+The snapshot has no size limit of its own, so set `maxContentLength` to bound the body. The `http` adapter enforces it, the `fetch` adapter enforces it when it can determine the size (for example, from a declared `Content-Length` or by measuring the body as it reads it), and the `xhr` adapter does not enforce it.
 
-The default `err` serializer in pino never calls `toJSON()`, so it ignores `serializeErrorResponse` and `redact` and logs the raw `response`. Pass a custom serializer instead:
+The default `err` serializer in pino-std-serializers 7.1.0 and earlier, which pino 10.4.0 uses, never calls `toJSON()`, so it ignores `serializeErrorResponse` and `redact` and logs the raw `response`. Later releases may call `toJSON()`. A custom serializer that calls it works with any version:
 
 ```js
 import axios from 'axios';

@@ -98,11 +98,11 @@ axios.get("/user/12345", {
 });
 ```
 
-La valeur d'une clé de configuration masquée n'est jamais lue : un getter défini sur cette clé n'est donc pas exécuté.
+`toJSON()` ne lit pas la valeur d'une clé masquée lorsqu'elle sérialise la configuration : un getter défini sur cette clé n'est donc pas exécuté. Les exceptions sont `redact` et `serializeErrorResponse`, que `toJSON()` doit lire pour savoir quoi faire. Dans un instantané de la réponse, les getters des clés masquées imbriquées dans `headers` ou `data` sont tout de même exécutés.
 
 Les agents Node présents dans la configuration apparaissent sous forme d'étiquette, comme `[Agent]` ou `[HttpsProxyAgent]`, au lieu de leurs champs, car parcourir le pool de sockets d'un agent en cours d'utilisation pouvait produire une sortie énorme ou épuiser la mémoire. L'étiquette remplace :
 
-- Les instances de classe sous une clé `httpAgent` ou `httpsAgent`, à n'importe quelle profondeur.
+- Les instances de classe sans méthode `toJSON()` sous une clé `httpAgent` ou `httpsAgent`, à n'importe quelle profondeur.
 - Toute autre référence à l'agent défini dans `config.httpAgent` ou `config.httpsAgent`.
 - Les instances de classe sans méthode `toJSON()` qui ont la forme d'un agent Node (une méthode `addRequest()` et des propriétés de données propres `sockets`, `freeSockets` et `requests`), comme un agent atteint via un flux de réponse envoyé comme `data`.
 
@@ -113,7 +113,7 @@ import http from 'node:http';
 import axios from 'axios';
 
 try {
-  await axios.get('https://example.com/user/12345', { httpAgent: new http.Agent() });
+  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
 } catch (error) {
   console.log(error.toJSON().config.httpAgent); // '[Agent]'
 }
@@ -136,7 +136,7 @@ try {
 ```
 
 ::: warning Avertissement
-L'instantané inclut les en-têtes de réponse comme `set-cookie` et le corps complet de la réponse. Avant de l'envoyer dans un log, ajoutez à `redact` la clé `set-cookie` et les clés sensibles du corps.
+L'instantané inclut les en-têtes de réponse comme `set-cookie` et le corps de la réponse, à l'exception des [valeurs omises](#valeurs-omises). Avant de l'envoyer dans un log, ajoutez à `redact` la clé `set-cookie` et les clés sensibles du corps.
 :::
 
 ### Masquer des valeurs dans l'instantané
@@ -158,9 +158,10 @@ L'instantané suit les règles de `JSON.stringify` :
 Il diffère de `JSON.stringify` sur les points suivants :
 
 - Les bigint deviennent des chaînes, et les références circulaires sont supprimées au lieu de lever une erreur.
+- `NaN`, `Infinity`, `-Infinity` et `-0` conservent leur valeur dans l'instantané. Ils ne deviennent `null` ou `0` que lorsque l'instantané est converti en chaîne JSON.
 - Un `Set` devient un tableau de ses valeurs.
 - Les clés `__proto__`, `constructor` et `prototype` sont supprimées.
-- Les objets de l'instantané ont un prototype nul : `console.log` les affiche donc sous la forme `[Object: null prototype]`.
+- Les objets de l'instantané, à l'exception des tableaux, ont un prototype nul : `console.log` les affiche donc sous la forme `[Object: null prototype]`.
 - Les méthodes `toJSON` ajoutées à `Object.prototype` ou `Array.prototype` sont ignorées. Les tableaux de l'instantané portent une propriété propre non énumérable `toJSON` valant `undefined`, de sorte qu'une telle méthode ne s'exécute pas non plus lorsqu'un logger les convertit en JSON.
 
 ### Valeurs omises
@@ -178,14 +179,14 @@ Si un corps ne peut pas être lu, `data` ou l'ensemble de `response` est omis et
 L'instantané n'a pas de limite de taille propre. Définissez [`maxContentLength`](/fr/pages/advanced/request-config#maxcontentlength) pour borner le corps de la réponse, en sachant que son application dépend de l'adaptateur :
 
 - L'adaptateur HTTP Node.js l'applique.
-- L'adaptateur fetch ne l'applique que lorsqu'il peut lire un `Content-Length` déclaré ou mesurer le corps pendant sa lecture.
+- L'adaptateur fetch l'applique lorsqu'il peut déterminer la taille : à partir d'un `Content-Length` déclaré, en mesurant le corps pendant sa lecture, à partir de la longueur d'une URL `data:` ou, dans les environnements sans prise en charge des flux de réponse, à partir du corps une fois lu.
 - L'adaptateur XHR ne l'applique pas : le corps de l'instantané n'a donc aucune limite de taille dans les navigateurs qui utilisent XHR.
 
 Une valeur atteinte par plusieurs propriétés est copiée une fois par propriété, comme le fait `JSON.stringify`. Les données d'un `transformResponse` personnalisé qui réutilise beaucoup les mêmes objets peuvent donc produire un instantané volumineux.
 
 ### Utilisation avec pino
 
-Le sérialiseur `err` par défaut de pino copie les propriétés énumérables de l'erreur et n'appelle jamais `toJSON()`. `serializeErrorResponse` et `redact` n'ont donc aucun effet dans ce cas, et pino journalise la `response` brute. Passez un sérialiseur `err` personnalisé qui appelle `error.toJSON()` :
+Le sérialiseur `err` par défaut de pino-std-serializers 7.1.0 et des versions antérieures, utilisé par pino 10.4.0, copie les propriétés énumérables de l'erreur et n'appelle jamais `toJSON()`. Avec ces versions, `serializeErrorResponse` et `redact` n'ont aucun effet et pino journalise la `response` brute. Il est possible que des versions ultérieures appellent `toJSON()`. Un sérialiseur `err` personnalisé qui l'appelle fonctionne avec toutes les versions :
 
 ```js
 import axios from 'axios';

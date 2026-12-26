@@ -280,7 +280,7 @@ axios.get('/user', { withCredentials: true, withXSRFToken: true });
 
 匹配会遍历普通对象（即使它定义了 `toJSON()`）、数组、类实例以及 `AxiosHeaders`（会先被转换为普通对象）。其他带有 `toJSON()` 方法的对象（例如 `URL` 对象，或定义了 `toJSON()` 的类实例）会按原样序列化，其内容不会被扫描。此外，`redact` 只匹配键名，因此 URL 字符串中的凭据（例如 `url: 'http://user:pass@example.com'`）不会被脱敏。如需脱敏整个值，请列出它的父级键，例如 `redact: ['auth', 'proxy']`。
 
-Node agent 会被替换为 `[Agent]` 之类的标签，而不会被遍历；被脱敏的配置键，其值不会被读取。参阅[错误处理](/zh/pages/advanced/error-handling)。
+Node agent 会被替换为 `[Agent]` 之类的标签，而不会被遍历；序列化配置时不会读取被脱敏键的值。参阅[错误处理](/zh/pages/advanced/error-handling)。
 
 `redact` 仅影响错误序列化，不会修改请求数据、请求头或原始配置对象。
 
@@ -300,7 +300,7 @@ axios
 
 当 `serializeErrorResponse` 为 `true` 时，`AxiosError#toJSON()` 会包含一个 `response` 快照，其中有错误响应的 `status`、`statusText`、`headers` 和 `data`。默认情况下会省略 `response`，以避免循环 JSON。该选项可以按请求设置，也可以在实例默认值中设置。非布尔值会以 `ERR_BAD_OPTION_VALUE` 被拒绝。
 
-快照包含 `set-cookie` 等响应头以及完整的响应体，因此请在 [`redact`](#redact) 中列出敏感键。`redact` 会应用于 `headers` 和 `data` 的任意深度；列出 `data` 或 `headers` 会同时隐藏配置和响应中的整个对应字段。字符串响应体不会被扫描。
+快照包含 `set-cookie` 等响应头以及响应体，但不包括[被省略的值](/zh/pages/advanced/error-handling#被省略的值)，例如流、二进制数据和嵌套过深的值。请在 [`redact`](#redact) 中列出敏感键。`redact` 会应用于快照所含 `headers` 和 `data` 的每一层；列出 `data` 或 `headers` 会同时隐藏配置和响应中的整个对应字段。字符串响应体不会被扫描。
 
 ```js
 axios

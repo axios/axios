@@ -280,7 +280,7 @@ La propriété `redact` est un tableau optionnel de noms de clés de configurati
 
 La correspondance parcourt les objets simples (même ceux qui définissent `toJSON()`), les tableaux, les instances de classe et `AxiosHeaders`, qui est d'abord converti en objet simple. Tout autre objet doté d'une méthode `toJSON()`, comme un objet `URL` ou une instance de classe qui définit `toJSON()`, est sérialisé tel quel et son contenu n'est pas analysé. De plus, `redact` ne compare que les noms de clés : les identifiants contenus dans une chaîne d'URL, comme `url: 'http://user:pass@example.com'`, ne sont donc pas masqués. Pour masquer une valeur entière, indiquez sa clé parente, par exemple `redact: ['auth', 'proxy']`.
 
-Les agents Node sont remplacés par une étiquette comme `[Agent]` au lieu d'être parcourus, et la valeur d'une clé de configuration masquée n'est jamais lue. Consultez [Gestion des erreurs](/fr/pages/advanced/error-handling).
+Les agents Node sont remplacés par une étiquette comme `[Agent]` au lieu d'être parcourus, et la valeur d'une clé masquée n'est pas lue lors de la sérialisation de la configuration. Consultez [Gestion des erreurs](/fr/pages/advanced/error-handling).
 
 `redact` n'affecte que la sérialisation des erreurs. Elle ne modifie ni les données de la requête, ni les en-têtes, ni l'objet de configuration original.
 
@@ -300,7 +300,7 @@ axios
 
 Lorsque `serializeErrorResponse` vaut `true`, `AxiosError#toJSON()` inclut un instantané `response` contenant `status`, `statusText`, `headers` et `data` de la réponse d'erreur. Par défaut, `response` est omis afin d'éviter un JSON circulaire. Vous pouvez définir l'option par requête ou dans les valeurs par défaut de l'instance. Les valeurs non booléennes sont rejetées avec `ERR_BAD_OPTION_VALUE`.
 
-L'instantané inclut des en-têtes comme `set-cookie` et le corps complet de la réponse : indiquez donc les clés sensibles dans [`redact`](#redact). `redact` s'applique à n'importe quelle profondeur de `headers` et `data`, et indiquer `data` ou `headers` masque le champ entier à la fois dans la configuration et dans la réponse. Les corps de type chaîne ne sont pas analysés.
+L'instantané inclut des en-têtes comme `set-cookie` et le corps de la réponse, à l'exception des [valeurs omises](/fr/pages/advanced/error-handling#valeurs-omises) comme les flux, les données binaires et les valeurs imbriquées très profondément. Indiquez les clés sensibles dans [`redact`](#redact). `redact` s'applique à tous les niveaux de `headers` et `data` présents dans l'instantané, et indiquer `data` ou `headers` masque le champ entier à la fois dans la configuration et dans la réponse. Les corps de type chaîne ne sont pas analysés.
 
 ```js
 axios

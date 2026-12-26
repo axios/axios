@@ -280,7 +280,7 @@ The `redact` property is an optional array of config key names to mask when an `
 
 Matching walks plain objects (even ones that define `toJSON()`), arrays, class instances, and `AxiosHeaders`, which is converted to a plain object first. Any other object that has a `toJSON()` method, such as a `URL` object or a class instance that defines `toJSON()`, is serialized as-is, and its contents are not scanned. `redact` also matches key names only, so credentials inside a URL string, such as `url: 'http://user:pass@example.com'`, are not masked. To mask a whole value, list its parent key, for example `redact: ['auth', 'proxy']`.
 
-Node agents are replaced with a label such as `[Agent]` instead of being walked, and the value of a redacted config key is never read. See [Error handling](/pages/advanced/error-handling).
+Node agents are replaced with a label such as `[Agent]` instead of being walked, and the value of a redacted key is not read while the config is serialized. See [Error handling](/pages/advanced/error-handling).
 
 `redact` only affects error serialization. It does not change request data, headers, or the original config object.
 
@@ -300,7 +300,7 @@ axios
 
 When `serializeErrorResponse` is `true`, `AxiosError#toJSON()` includes a `response` snapshot with the `status`, `statusText`, `headers`, and `data` of the error response. By default, `response` is left out to avoid circular JSON. You can set the option per request or in instance defaults. Non-boolean values are rejected with `ERR_BAD_OPTION_VALUE`.
 
-The snapshot includes headers such as `set-cookie` and the full response body, so list sensitive keys in [`redact`](#redact). `redact` applies at any depth of `headers` and `data`, and listing `data` or `headers` hides that whole field in both the config and the response. String bodies are not scanned.
+The snapshot includes headers such as `set-cookie` and the response body, apart from [omitted values](/pages/advanced/error-handling#omitted-values) such as streams, binary data, and very deeply nested values. List sensitive keys in [`redact`](#redact). `redact` applies at every level of `headers` and `data` that the snapshot includes, and listing `data` or `headers` hides that whole field in both the config and the response. String bodies are not scanned.
 
 ```js
 axios

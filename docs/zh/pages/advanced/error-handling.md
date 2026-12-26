@@ -96,11 +96,11 @@ axios.get("/user/12345", {
 });
 ```
 
-被脱敏的配置键，其值不会被读取，因此该键上的 getter 不会执行。
+`toJSON()` 在序列化配置时不会读取被脱敏键的值，因此该键上的 getter 不会执行。`redact` 和 `serializeErrorResponse` 除外，因为 `toJSON()` 必须读取它们才能确定如何处理。在响应快照中，嵌套在 `headers` 或 `data` 内的被脱敏键，其 getter 仍会执行。
 
 配置中的 Node agent 会显示为 `[Agent]` 或 `[HttpsProxyAgent]` 之类的标签，而不是其字段，因为遍历正在使用的 agent 的套接字池可能会产生极大的输出，甚至耗尽堆内存。以下内容会被替换为标签：
 
-- 任意深度上位于 `httpAgent` 或 `httpsAgent` 键下的类实例。
+- 任意深度上位于 `httpAgent` 或 `httpsAgent` 键下、且没有 `toJSON()` 方法的类实例。
 - 对 `config.httpAgent` 或 `config.httpsAgent` 上所设 agent 的任何其他引用。
 - 没有 `toJSON()` 方法、但具有 Node agent 结构的类实例（具有 `addRequest()` 方法，以及自有数据属性 `sockets`、`freeSockets` 和 `requests`），例如通过作为 `data` 发送的响应流访问到的 agent。
 
@@ -111,7 +111,7 @@ import http from 'node:http';
 import axios from 'axios';
 
 try {
-  await axios.get('https://example.com/user/12345', { httpAgent: new http.Agent() });
+  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
 } catch (error) {
   console.log(error.toJSON().config.httpAgent); // '[Agent]'
 }
@@ -134,7 +134,7 @@ try {
 ```
 
 ::: warning 警告
-快照包含 `set-cookie` 等响应头以及完整的响应体。在将其写入日志之前，请将 `set-cookie` 和响应体中的敏感键添加到 `redact`。
+快照包含 `set-cookie` 等响应头以及响应体，但不包括[被省略的值](#被省略的值)。在将其写入日志之前，请将 `set-cookie` 和响应体中的敏感键添加到 `redact`。
 :::
 
 ### 对快照进行脱敏
@@ -156,9 +156,10 @@ try {
 它与 `JSON.stringify` 有以下不同：
 
 - bigint 会变为字符串，循环引用会被丢弃而不是抛出错误。
+- `NaN`、`Infinity`、`-Infinity` 和 `-0` 在快照中保持原值，只有在快照被转换为 JSON 字符串时才会变为 `null` 或 `0`。
 - `Set` 会变为由其值组成的数组。
 - `__proto__`、`constructor` 和 `prototype` 键会被丢弃。
-- 快照中的对象原型为 null，因此 `console.log` 会将其打印为 `[Object: null prototype]`。
+- 快照中的对象（数组除外）原型为 null，因此 `console.log` 会将其打印为 `[Object: null prototype]`。
 - 添加到 `Object.prototype` 或 `Array.prototype` 上的 `toJSON` 会被忽略。快照中的数组带有一个值为 `undefined` 的不可枚举自有属性 `toJSON`，因此日志工具将其字符串化时，也不会执行这类方法。
 
 ### 被省略的值
@@ -176,14 +177,14 @@ try {
 快照本身没有大小限制。请设置 [`maxContentLength`](/zh/pages/advanced/request-config#maxcontentlength) 来限制响应体大小，并注意该限制是否生效取决于适配器：
 
 - Node.js HTTP 适配器会执行该限制。
-- fetch 适配器仅在能够读取已声明的 `Content-Length`，或能够在读取响应体时测量其大小的情况下执行该限制。
+- fetch 适配器在能够确定大小时执行该限制：根据已声明的 `Content-Length`、在读取响应体时测量、根据 `data:` URL 的长度，或在不支持响应流的环境中根据读取完成后的响应体。
 - XHR 适配器不执行该限制，因此在使用 XHR 的浏览器中，快照的响应体没有大小上限。
 
 与 `JSON.stringify` 一样，通过多个属性访问到的同一个值会按属性各复制一次。因此，如果自定义 `transformResponse` 生成的数据大量复用对象，快照可能会很大。
 
 ### 与 pino 配合使用
 
-pino 默认的 `err` 序列化器会复制错误的可枚举属性，从不调用 `toJSON()`。因此 `serializeErrorResponse` 和 `redact` 在此不起作用，pino 会记录原始的 `response`。请传入一个调用 `error.toJSON()` 的自定义 `err` 序列化器：
+pino-std-serializers 7.1.0 及更早版本（pino 10.4.0 使用的版本）中默认的 `err` 序列化器会复制错误的可枚举属性，从不调用 `toJSON()`。使用这些版本时，`serializeErrorResponse` 和 `redact` 不起作用，pino 会记录原始的 `response`。后续版本可能会调用 `toJSON()`。传入一个调用它的自定义 `err` 序列化器，则适用于任何版本：
 
 ```js
 import axios from 'axios';

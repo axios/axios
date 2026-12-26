@@ -280,7 +280,7 @@ La propiedad `redact` es un arreglo opcional de nombres de claves de configuraci
 
 La coincidencia recorre objetos planos (incluso los que definen `toJSON()`), arreglos, instancias de clases y `AxiosHeaders`, que primero se convierte en un objeto plano. Cualquier otro objeto que tenga un método `toJSON()`, como un objeto `URL` o una instancia de clase que define `toJSON()`, se serializa tal cual y su contenido no se examina. Además, `redact` solo compara nombres de claves, por lo que las credenciales dentro de una cadena de URL, como `url: 'http://user:pass@example.com'`, no se enmascaran. Para enmascarar un valor completo, incluye su clave padre, por ejemplo `redact: ['auth', 'proxy']`.
 
-Los agentes de Node se reemplazan por una etiqueta como `[Agent]` en lugar de recorrerse, y el valor de una clave de configuración enmascarada nunca se lee. Consulta [Manejo de errores](/es/pages/advanced/error-handling).
+Los agentes de Node se reemplazan por una etiqueta como `[Agent]` en lugar de recorrerse, y el valor de una clave enmascarada no se lee al serializar la configuración. Consulta [Manejo de errores](/es/pages/advanced/error-handling).
 
 `redact` solo afecta a la serialización del error. No modifica los datos de la solicitud, los encabezados ni el objeto de configuración original.
 
@@ -300,7 +300,7 @@ axios
 
 Cuando `serializeErrorResponse` es `true`, `AxiosError#toJSON()` incluye una instantánea `response` con `status`, `statusText`, `headers` y `data` de la respuesta de error. Por defecto, `response` se omite para evitar un JSON circular. Puedes establecer la opción por solicitud o en los valores predeterminados de la instancia. Los valores no booleanos se rechazan con `ERR_BAD_OPTION_VALUE`.
 
-La instantánea incluye encabezados como `set-cookie` y el cuerpo completo de la respuesta, así que incluye las claves sensibles en [`redact`](#redact). `redact` se aplica a cualquier profundidad de `headers` y `data`, e incluir `data` o `headers` oculta ese campo completo tanto en la configuración como en la respuesta. Los cuerpos de tipo cadena no se examinan.
+La instantánea incluye encabezados como `set-cookie` y el cuerpo de la respuesta, salvo los [valores omitidos](/es/pages/advanced/error-handling#valores-omitidos), como streams, datos binarios y valores anidados a gran profundidad. Incluye las claves sensibles en [`redact`](#redact). `redact` se aplica a todos los niveles de `headers` y `data` que contiene la instantánea, e incluir `data` o `headers` oculta ese campo completo tanto en la configuración como en la respuesta. Los cuerpos de tipo cadena no se examinan.
 
 ```js
 axios

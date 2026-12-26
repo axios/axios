@@ -23,7 +23,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### Proxy `CONNECT` errors
 
 - **Change:** An `https:` request whose proxy `CONNECT` is not answered with `200` rejects with `error.status` set and no `error.response`.
-- **Source:** `PRE_RELEASE_CHANGELOG.md`, "Node HTTP adapter - proxy `CONNECT` replies".
+- **Source:** [PR #11646](https://github.com/axios/axios/pull/11646), `PRE_RELEASE_CHANGELOG.md`, "Node HTTP adapter - proxy `CONNECT` replies".
 - **Status:** Pending.
 - **Docs targets:** Proxy and error handling sections in `README.md` and `docs/pages`, with translations.
 - **Required content:** Read the proxy's status from `error.status` (for example `407`); the code is `ERR_BAD_REQUEST` for `4xx` and `ERR_BAD_RESPONSE` otherwise.
@@ -33,7 +33,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### Options the fetch adapter cannot apply
 
 - **Change:** Outside browsers, the fetch adapter rejects with `ERR_NOT_SUPPORT` instead of ignoring Node.js connection and redirect options.
-- **Source:** `PRE_RELEASE_CHANGELOG.md`, "Fetch adapter - options it cannot apply".
+- **Source:** [PR #11646](https://github.com/axios/axios/pull/11646), `PRE_RELEASE_CHANGELOG.md`, "Fetch adapter - options it cannot apply".
 - **Status:** Pending.
 - **Docs targets:** `docs/pages/advanced/fetch-adapter.md`; the `proxy`, `lookup`, `family`, `socketPath`, `transport`, `httpAgent`, `httpsAgent`, `beforeRedirect`, `sensitiveHeaders` and `maxRedirects` entries in the request config pages and `README.md`; translations.
 - **Required content:** List which options reject immediately and which only reject when a redirect arrives. Explain the per-request `null` override and `fetchOptions.dispatcher`. Say that positive `maxRedirects` values are not enforced.
@@ -43,7 +43,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### HTTP/2 server push default
 
 - **Change:** HTTP/2 sessions disable server push unless `http2Options.settings.enablePush` is `true`.
-- **Source:** `PRE_RELEASE_CHANGELOG.md`, "HTTP/2 sessions".
+- **Source:** [PR #11646](https://github.com/axios/axios/pull/11646), `PRE_RELEASE_CHANGELOG.md`, "HTTP/2 sessions".
 - **Status:** Pending.
 - **Docs targets:** The HTTP/2 section in `README.md` and the matching docs pages and translations.
 - **Required content:** State the default and how to opt in. axios does not expose pushed streams on the response.

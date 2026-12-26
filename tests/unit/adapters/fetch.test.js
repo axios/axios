@@ -698,6 +698,28 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       });
     });
 
+    it('keeps the error code when a custom fetch body cannot be cancelled', async () => {
+      const bodies = [
+        {},
+        {
+          cancel() {
+            throw new TypeError('cancel failed');
+          },
+        },
+      ];
+
+      for (const body of bodies) {
+        const env = {
+          fetch: async () => ({ status: 302, headers: new Headers({ location: '/target' }), body }),
+        };
+
+        await assertNotSupported(
+          request('http://example.com/item', { env, beforeRedirect() {} }),
+          /cannot follow redirects/
+        );
+      }
+    });
+
     it('returns a 3xx status that is not a redirect', async () => {
       await withOrigin(async (origin) => {
         const response = await request(`${origin}/multiple-choices`, {

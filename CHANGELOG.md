@@ -1,5 +1,65 @@
 # Changelog
 
+## v1.23.0 - December 21, 2026
+
+This release adds an opt-in response snapshot to `AxiosError#toJSON()`, fixes several fetch, XHR and Node HTTP adapter issues (Blob and FormData content types, browser `User-Agent`, body-download timeouts, keep-alive socket leaks), bounds the size of error serialization, and includes documentation updates, CI changes and dependency bumps.
+
+## 🚀 New Features
+
+- **Error Response Snapshot:** Setting `serializeErrorResponse: true` on a request or instance makes `AxiosError#toJSON()` include a cycle-safe `response` snapshot with `status`, `statusText`, `headers` and `data`. By default nothing changes. `redact` applies at any depth of `headers` and `data`. Because the same `redact` list covers config and response, listing `data` or `headers` now hides those fields in the response too. String bodies are copied without being scanned, and stream, binary and nested axios error bodies are left out. Response headers such as `set-cookie` are included unless you add them to `redact`. Non-boolean values are rejected with `ERR_BAD_OPTION_VALUE`. Types are added to `index.d.ts` and `index.d.cts`. Closes **[#4836](https://github.com/axios/axios/issues/4836)**. (**[#11445](https://github.com/axios/axios/pull/11445)**)
+
+## 🐛 Bug Fixes
+
+- **Fetch Adapter, Browser `User-Agent`:** In browsers and web workers, the fetch adapter no longer sets `User-Agent: axios/<version>`. In Firefox and Safari that header caused a CORS preflight on every cross-origin request, and the request failed with `ERR_NETWORK` if the server didn't allow `user-agent`. This also hit service workers, where fetch is the default adapter. Non-browser runtimes still get the default header. Node processes that define global `window` and `document` before loading axios (jsdom, happy-dom, some SSR setups) are now treated as browsers. (**[#11524](https://github.com/axios/axios/pull/11524)**, closes **[#11523](https://github.com/axios/axios/issues/11523)**)
+- **Fetch Adapter, Native FormData Outside Browsers:** In Node.js, Bun and Deno, native `FormData` bodies now go out with a generated `multipart/form-data; boundary=...` header that matches the body. Before, they kept the `application/x-www-form-urlencoded` default, so servers couldn't parse them. An empty `boundary=` now counts as no boundary in every environment, so axios generates one instead of rejecting. (**[#11351](https://github.com/axios/axios/pull/11351)**)
+- **Blob and File Request Bodies:** In the fetch and XHR adapters, a POST, PUT or PATCH with a `Blob` or `File` body and no `Content-Type` now uses the Blob's `type`, or `application/octet-stream` when the type is empty, instead of `application/x-www-form-urlencoded`. A cross-origin POST whose resulting type isn't CORS-safelisted now triggers a preflight, as PUT and PATCH already did. A `Content-Type` that the request sets still takes precedence. (**[#11532](https://github.com/axios/axios/pull/11532)**)
+- **Node HTTP Adapter, Body Download Timeouts:** With the default follow-redirects transport, a `timeout` that fires after the headers arrive but before the body finishes now rejects with `ECONNABORTED` (or `ETIMEDOUT` with `clarifyTimeoutError`). Before, it surfaced as `ERR_BAD_RESPONSE` or `ECONNRESET`. Streamed responses emit the same `AxiosError`. Timeout errors don't carry `error.response`, so code that checked the old codes for a stalled body should check the timeout codes instead. (**[#11534](https://github.com/axios/axios/pull/11534)**, closes **[#11533](https://github.com/axios/axios/issues/11533)**)
+- **Node HTTP Adapter, Keep-Alive Sockets:** Requests through follow-redirects no longer leave a `timeout` listener that destroys pooled keep-alive sockets. That listener made later requests from other clients on the same agent fail with `socket hang up`. Sockets returned to the pool also no longer hold the finished request and its adapter state in memory. (**[#11442](https://github.com/axios/axios/pull/11442)**, **[#11542](https://github.com/axios/axios/pull/11542)**, closes **[#11440](https://github.com/axios/axios/issues/11440)**)
+- **AxiosError Serialization:** `error.toJSON()` and `JSON.stringify(error)` now show a Node agent in the config snapshot as a label such as `[Agent]` instead of serializing its socket pool. Serializing the pool could produce megabytes per error or exhaust the heap. Values under `redact` keys are no longer read. `utils.toJSONObject` accepts an optional replacer function and ignores a second argument that isn't a function, so it still works as a `map` callback. (**[#11362](https://github.com/axios/axios/pull/11362)**, **[#11587](https://github.com/axios/axios/pull/11587)**, closes **[#11145](https://github.com/axios/axios/issues/11145)**)
+- **`axios(url, config)` Shorthand:** The url-first form no longer writes `url` onto the caller's config object. Before, a reused config kept the last url, and a frozen config made the call throw. Code that read `config.url` back after the call won't find it there anymore. (**[#11470](https://github.com/axios/axios/pull/11470)**)
+
+## 🔧 Maintenance & Chores
+
+- **Request Preparation Performance:** `mergeConfig` no longer copies the defaults to collect keys, and `utils.merge` iterates sources directly. This cuts per-request CPU time by about 10–15% for `axios.create()` instances. Results for plain-data configs are unchanged. Only configs built from getters or Proxies can see a difference in evaluation order. (**[#11329](https://github.com/axios/axios/pull/11329)**)
+- **CI:** Unit tests now run in a separate job on Node 22, 24 and 26. Node 20 stays covered by the smoke and module jobs. (**[#11539](https://github.com/axios/axios/pull/11539)**)
+- **Documentation:**
+
+  - The README has a runnable interceptor-order example and explains FIFO ordering with `transitional.legacyInterceptorReqResOrdering: false`.
+  - The README shows how to opt in to HTTP/2.
+  - The README and docs site clarify what `validateStatus` returns.
+  - Removed a broken CI badge, fixed the AngularJS link, and removed dead links from the migration and upgrade guides.
+  - Applied the v1.21.1 and v1.22.0 release notes and docs.
+
+  (**[#11560](https://github.com/axios/axios/pull/11560)**, **[#11552](https://github.com/axios/axios/pull/11552)**, **[#11551](https://github.com/axios/axios/pull/11551)**, **[#11553](https://github.com/axios/axios/pull/11553)**, **[#11546](https://github.com/axios/axios/pull/11546)**, **[#11458](https://github.com/axios/axios/pull/11458)**, **[#11547](https://github.com/axios/axios/pull/11547)**)
+- **Dependencies:**
+
+  - Runtime: bumped `form-data` to 4.0.7.
+  - Development: updated `vitest`, `@vitest/browser`, `@vitest/browser-playwright`, `rollup`, `@rollup/plugin-*`, `@babel/core`, `@babel/preset-env`, `@commitlint/*`, `eslint`, `globals`, `lint-staged`, `playwright`, `prettier`, `terser`, `minimatch`, `vite` and `cross-spawn` (root, `/docs` and `/tests/smoke/cjs`).
+  - GitHub Actions: updated `actions/dependency-review-action`, `zizmorcore/zizmor-action` and `actions/setup-node`.
+
+  (**[#11521](https://github.com/axios/axios/pull/11521)**, **[#11522](https://github.com/axios/axios/pull/11522)**, **[#11525](https://github.com/axios/axios/pull/11525)**, **[#11526](https://github.com/axios/axios/pull/11526)**, **[#11527](https://github.com/axios/axios/pull/11527)**, **[#11529](https://github.com/axios/axios/pull/11529)**, **[#11535](https://github.com/axios/axios/pull/11535)**, **[#11561](https://github.com/axios/axios/pull/11561)**, **[#11562](https://github.com/axios/axios/pull/11562)**, **[#11563](https://github.com/axios/axios/pull/11563)**, **[#11567](https://github.com/axios/axios/pull/11567)**, **[#11568](https://github.com/axios/axios/pull/11568)**)
+- **Release Preparation:** Bumped the version metadata for 1.23.0. (**[#11589](https://github.com/axios/axios/pull/11589)**)
+
+## 🌟 New Contributors
+
+We are thrilled to welcome our new contributors. Thank you for helping improve axios:
+
+- **@deadstrobe5** (**[#11329](https://github.com/axios/axios/pull/11329)**)
+- **@Batianxieshen1** (**[#11534](https://github.com/axios/axios/pull/11534)**)
+- **@imssurya** (**[#11532](https://github.com/axios/axios/pull/11532)**)
+- **@yagya23** (**[#11560](https://github.com/axios/axios/pull/11560)**)
+- **@shashwatraajsingh** (**[#11553](https://github.com/axios/axios/pull/11553)**, **[#11552](https://github.com/axios/axios/pull/11552)**)
+- **@PPC1245** (**[#11551](https://github.com/axios/axios/pull/11551)**)
+- **@mr-mohamad-mr** (**[#11546](https://github.com/axios/axios/pull/11546)**)
+- **@princejain756** (**[#11362](https://github.com/axios/axios/pull/11362)**)
+- **@divya0795** (**[#11470](https://github.com/axios/axios/pull/11470)**)
+- **@rodrigogaraujo** (**[#11524](https://github.com/axios/axios/pull/11524)**)
+- **@farisbasha** (**[#11458](https://github.com/axios/axios/pull/11458)**)
+- **@flesler** (**[#11445](https://github.com/axios/axios/pull/11445)**)
+- **@Ayush701-code-zm** (**[#11442](https://github.com/axios/axios/pull/11442)**)
+
+[Full Changelog](https://github.com/axios/axios/compare/v1.22.0...v1.23.0)
+
 ## v1.22.0 - December 2, 2026
 
 This release fixes several request-validation and adapter edge cases (nullish URLs, negative timeouts, fetch stream cleanup), ports five recent v0.x fixes to v1.x, removes `proxy-from-env` as a runtime dependency, and includes documentation updates and routine dependency bumps.

@@ -98,6 +98,107 @@ axios.get("/user/12345", {
 });
 ```
 
+`toJSON()` does not read the value of a redacted key when it serializes the config, so a getter on that key does not run. The exceptions are `redact` and `serializeErrorResponse`, which `toJSON()` must read to know what to do. In a response snapshot, getters on masked keys nested in `headers` or `data` still run.
+
+Node agents in the config appear as a label such as `[Agent]` or `[HttpsProxyAgent]` instead of their fields, because walking the socket pool of an agent in use could produce huge output or exhaust the heap. The label replaces:
+
+- Class instances without a `toJSON()` method under an `httpAgent` or `httpsAgent` key, at any depth.
+- Any other reference to the agent set on `config.httpAgent` or `config.httpsAgent`.
+- Class instances without a `toJSON()` method that have the shape of a Node agent (an `addRequest()` method and own `sockets`, `freeSockets`, and `requests` data properties), such as an agent reached through a response stream sent as `data`.
+
+Under the agent keys, plain objects, arrays, `Date`, `RegExp`, and `URLSearchParams` values, and values with a `toJSON()` method, keep their usual serialization. If you need agent details in your logs, read them from the agent directly.
+
+```js
+import http from 'node:http';
+import axios from 'axios';
+
+try {
+  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
+} catch (error) {
+  console.log(error.toJSON().config.httpAgent); // '[Agent]'
+}
+```
+
+## Error response snapshots
+
+By default, `error.toJSON()` leaves out `response` to avoid circular JSON. Set `serializeErrorResponse: true` in the request config or instance defaults to include a `response` snapshot with `status`, `statusText`, `headers`, and `data`. The snapshot never includes `response.config` or `response.request`. Non-boolean values are rejected with `ERR_BAD_OPTION_VALUE`.
+
+```js
+try {
+  await axios.get('/user/12345', {
+    serializeErrorResponse: true,
+    redact: ['authorization', 'set-cookie', 'token'],
+  });
+} catch (error) {
+  console.log(error.toJSON().response);
+  // { status: 422, statusText: '...', headers: { ... }, data: { ... } }
+}
+```
+
+::: warning
+The snapshot includes response headers such as `set-cookie` and the response body, apart from the [omitted values](#omitted-values). Before you send it to a log, add `set-cookie` and any sensitive body keys to `redact`.
+:::
+
+### Redacting the snapshot
+
+- `redact` matches keys case-insensitively at any depth of `headers` and `data`. An array or `Set` index such as `'0'` counts as a key.
+- Listing `data`, `headers`, or `statusText` replaces that whole field.
+- One `redact` list covers both the config and the response, so listing `data` or `headers` to hide the request body or headers also hides those of the response.
+- `status` is never redacted, because the error already exposes it as `error.status` and usually in its message.
+- String bodies, such as text responses or JSON that failed to parse, are copied as is and never scanned, so `redact` cannot mask values inside them. List `data` to hide the whole body.
+
+### How values are serialized
+
+The snapshot follows the rules of `JSON.stringify`:
+
+- `toJSON()` methods in response bodies, including on plain objects, are called with their key and expanded before `redact` runs.
+- Boxed primitives are unwrapped. Functions and symbols are dropped, and a dropped array element or a hole becomes `null`.
+- Arrays are read index by index, not through their own `forEach`.
+
+It differs from `JSON.stringify` in these ways:
+
+- Bigints become strings, and circular references are dropped instead of throwing.
+- `NaN`, `Infinity`, `-Infinity`, and `-0` keep their value in the snapshot. They become `null` or `0` only when the snapshot is stringified.
+- A `Set` becomes an array of its values.
+- `__proto__`, `constructor`, and `prototype` keys are dropped.
+- Objects in the snapshot, other than arrays, have a null prototype, so `console.log` prints them as `[Object: null prototype]`.
+- `toJSON` hooks added to `Object.prototype` or `Array.prototype` are ignored. Arrays in the snapshot carry a non-enumerable own `toJSON` set to `undefined`, so such a hook does not run when a logger stringifies them either.
+
+### Omitted values
+
+The snapshot leaves out:
+
+- Stream bodies and binary bodies (`Buffer`, `ArrayBuffer`, typed arrays, `DataView`, `Blob`, and `File`).
+- Axios errors nested in `response.data`, including errors from another realm such as an iframe or a `vm` context.
+- Values nested more than 100 levels deep.
+
+If a body cannot be read, `data` or the whole `response` is left out and `toJSON()` does not throw.
+
+### Limiting the size
+
+The snapshot has no size limit of its own. Set [`maxContentLength`](/pages/advanced/request-config#maxcontentlength) to bound the response body, and note that enforcement depends on the adapter:
+
+- The Node.js HTTP adapter enforces it.
+- The fetch adapter enforces it when it can determine the size: from a declared `Content-Length`, by measuring the body as it reads it, from the length of a `data:` URL, or, in environments without response stream support, from the body after reading it.
+- The XHR adapter does not enforce it, so the snapshot body has no size bound in browsers that use XHR.
+
+A value reached through several properties is copied once per property, as `JSON.stringify` does. Data from a custom `transformResponse` that reuses objects heavily can therefore produce a large snapshot.
+
+### Logging with pino
+
+The default `err` serializer in pino-std-serializers 7.1.0 and earlier, which pino 10.4.0 uses, copies the enumerable properties of the error and never calls `toJSON()`. With those versions, `serializeErrorResponse` and `redact` have no effect and pino logs the raw `response`. Later releases may call `toJSON()`. A custom `err` serializer that calls it works with any version:
+
+```js
+import axios from 'axios';
+import pino from 'pino';
+
+const logger = pino({
+  serializers: {
+    err: (err) => (axios.isAxiosError(err) ? err.toJSON() : pino.stdSerializers.err(err)),
+  },
+});
+```
+
 ## Response duration on errors
 
 When an error carries a response, such as a non-2xx status rejected by `validateStatus`, `error.response.duration` holds the elapsed adapter time in milliseconds. Not every error has a response: network errors, timeouts, and cancellations have no `error.response` and therefore no duration. Check for a response before reading it:

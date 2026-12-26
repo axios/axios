@@ -98,6 +98,107 @@ axios.get("/user/12345", {
 });
 ```
 
+`toJSON()` ne lit pas la valeur d'une clé masquée lorsqu'elle sérialise la configuration : un getter défini sur cette clé n'est donc pas exécuté. Les exceptions sont `redact` et `serializeErrorResponse`, que `toJSON()` doit lire pour savoir quoi faire. Dans un instantané de la réponse, les getters des clés masquées imbriquées dans `headers` ou `data` sont tout de même exécutés.
+
+Les agents Node présents dans la configuration apparaissent sous forme d'étiquette, comme `[Agent]` ou `[HttpsProxyAgent]`, au lieu de leurs champs, car parcourir le pool de sockets d'un agent en cours d'utilisation pouvait produire une sortie énorme ou épuiser la mémoire. L'étiquette remplace :
+
+- Les instances de classe sans méthode `toJSON()` sous une clé `httpAgent` ou `httpsAgent`, à n'importe quelle profondeur.
+- Toute autre référence à l'agent défini dans `config.httpAgent` ou `config.httpsAgent`.
+- Les instances de classe sans méthode `toJSON()` qui ont la forme d'un agent Node (une méthode `addRequest()` et des propriétés de données propres `sockets`, `freeSockets` et `requests`), comme un agent atteint via un flux de réponse envoyé comme `data`.
+
+Sous les clés d'agent, les objets simples, les tableaux, les valeurs `Date`, `RegExp` et `URLSearchParams`, ainsi que les valeurs dotées d'une méthode `toJSON()`, conservent leur sérialisation habituelle. Si vous avez besoin des détails de l'agent dans vos logs, lisez-les directement sur l'agent.
+
+```js
+import http from 'node:http';
+import axios from 'axios';
+
+try {
+  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
+} catch (error) {
+  console.log(error.toJSON().config.httpAgent); // '[Agent]'
+}
+```
+
+## Instantanés de la réponse d'erreur
+
+Par défaut, `error.toJSON()` omet `response` afin d'éviter un JSON circulaire. Définissez `serializeErrorResponse: true` dans la configuration de la requête ou dans les valeurs par défaut de l'instance pour inclure un instantané `response` contenant `status`, `statusText`, `headers` et `data`. L'instantané n'inclut jamais `response.config` ni `response.request`. Les valeurs non booléennes sont rejetées avec `ERR_BAD_OPTION_VALUE`.
+
+```js
+try {
+  await axios.get('/user/12345', {
+    serializeErrorResponse: true,
+    redact: ['authorization', 'set-cookie', 'token'],
+  });
+} catch (error) {
+  console.log(error.toJSON().response);
+  // { status: 422, statusText: '...', headers: { ... }, data: { ... } }
+}
+```
+
+::: warning Avertissement
+L'instantané inclut les en-têtes de réponse comme `set-cookie` et le corps de la réponse, à l'exception des [valeurs omises](#valeurs-omises). Avant de l'envoyer dans un log, ajoutez à `redact` la clé `set-cookie` et les clés sensibles du corps.
+:::
+
+### Masquer des valeurs dans l'instantané
+
+- `redact` compare les clés sans tenir compte de la casse, à n'importe quelle profondeur de `headers` et `data`. Un index de tableau ou de `Set`, comme `'0'`, compte comme une clé.
+- Indiquer `data`, `headers` ou `statusText` remplace le champ entier.
+- Une même liste `redact` s'applique à la configuration et à la réponse : indiquer `data` ou `headers` pour masquer le corps ou les en-têtes de la requête masque donc aussi ceux de la réponse.
+- `status` n'est jamais masqué, car l'erreur l'expose déjà via `error.status` et généralement dans son message.
+- Les corps de type chaîne, comme les réponses texte ou un JSON dont l'analyse a échoué, sont copiés tels quels et ne sont jamais analysés : `redact` ne peut donc pas masquer les valeurs qu'ils contiennent. Indiquez `data` pour masquer le corps entier.
+
+### Sérialisation des valeurs
+
+L'instantané suit les règles de `JSON.stringify` :
+
+- Les méthodes `toJSON()` des corps de réponse, y compris sur les objets simples, sont appelées avec leur clé et leur résultat est développé avant l'application de `redact`.
+- Les objets enveloppant une primitive sont remplacés par cette primitive. Les fonctions et les symboles sont supprimés, et un élément de tableau supprimé ou un trou devient `null`.
+- Les tableaux sont lus index par index, et non via leur propre `forEach`.
+
+Il diffère de `JSON.stringify` sur les points suivants :
+
+- Les bigint deviennent des chaînes, et les références circulaires sont supprimées au lieu de lever une erreur.
+- `NaN`, `Infinity`, `-Infinity` et `-0` conservent leur valeur dans l'instantané. Ils ne deviennent `null` ou `0` que lorsque l'instantané est converti en chaîne JSON.
+- Un `Set` devient un tableau de ses valeurs.
+- Les clés `__proto__`, `constructor` et `prototype` sont supprimées.
+- Les objets de l'instantané, à l'exception des tableaux, ont un prototype nul : `console.log` les affiche donc sous la forme `[Object: null prototype]`.
+- Les méthodes `toJSON` ajoutées à `Object.prototype` ou `Array.prototype` sont ignorées. Les tableaux de l'instantané portent une propriété propre non énumérable `toJSON` valant `undefined`, de sorte qu'une telle méthode ne s'exécute pas non plus lorsqu'un logger les convertit en JSON.
+
+### Valeurs omises
+
+L'instantané omet :
+
+- Les corps de type flux et les corps binaires (`Buffer`, `ArrayBuffer`, tableaux typés, `DataView`, `Blob` et `File`).
+- Les erreurs axios imbriquées dans `response.data`, y compris celles créées dans un autre realm, comme une iframe ou un contexte `vm`.
+- Les valeurs imbriquées à plus de 100 niveaux de profondeur.
+
+Si un corps ne peut pas être lu, `data` ou l'ensemble de `response` est omis et `toJSON()` ne lève pas d'erreur.
+
+### Limiter la taille
+
+L'instantané n'a pas de limite de taille propre. Définissez [`maxContentLength`](/fr/pages/advanced/request-config#maxcontentlength) pour borner le corps de la réponse, en sachant que son application dépend de l'adaptateur :
+
+- L'adaptateur HTTP Node.js l'applique.
+- L'adaptateur fetch l'applique lorsqu'il peut déterminer la taille : à partir d'un `Content-Length` déclaré, en mesurant le corps pendant sa lecture, à partir de la longueur d'une URL `data:` ou, dans les environnements sans prise en charge des flux de réponse, à partir du corps une fois lu.
+- L'adaptateur XHR ne l'applique pas : le corps de l'instantané n'a donc aucune limite de taille dans les navigateurs qui utilisent XHR.
+
+Une valeur atteinte par plusieurs propriétés est copiée une fois par propriété, comme le fait `JSON.stringify`. Les données d'un `transformResponse` personnalisé qui réutilise beaucoup les mêmes objets peuvent donc produire un instantané volumineux.
+
+### Utilisation avec pino
+
+Le sérialiseur `err` par défaut de pino-std-serializers 7.1.0 et des versions antérieures, utilisé par pino 10.4.0, copie les propriétés énumérables de l'erreur et n'appelle jamais `toJSON()`. Avec ces versions, `serializeErrorResponse` et `redact` n'ont aucun effet et pino journalise la `response` brute. Il est possible que des versions ultérieures appellent `toJSON()`. Un sérialiseur `err` personnalisé qui l'appelle fonctionne avec toutes les versions :
+
+```js
+import axios from 'axios';
+import pino from 'pino';
+
+const logger = pino({
+  serializers: {
+    err: (err) => (axios.isAxiosError(err) ? err.toJSON() : pino.stdSerializers.err(err)),
+  },
+});
+```
+
 ## Durée de la réponse en cas d'erreur
 
 Lorsqu'une erreur comporte une réponse, par exemple un statut hors de la plage 2xx rejeté par `validateStatus`, `error.response.duration` contient le temps écoulé dans l'adaptateur, en millisecondes. Toutes les erreurs n'ont pas de réponse : les erreurs réseau, les délais d'attente dépassés et les annulations n'ont pas d'`error.response` et donc pas de durée. Vérifiez la présence d'une réponse avant de la lire :

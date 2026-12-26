@@ -276,9 +276,11 @@ La propiedad `maxBodyLength` define el tamaño máximo del cuerpo de la solicitu
 
 ### `redact`
 
-La propiedad `redact` es un arreglo opcional de nombres de claves de configuración que se enmascararán cuando un `AxiosError` se serialice con `toJSON()`. La coincidencia es insensible a mayúsculas/minúsculas y recursiva a lo largo de la configuración de la solicitud serializada. Los valores coincidentes se reemplazan por `[REDACTED ****]`.
+La propiedad `redact` es un arreglo opcional de nombres de claves de configuración que se enmascararán cuando un `AxiosError` se serialice con `toJSON()`. La coincidencia es insensible a mayúsculas/minúsculas y recursiva a lo largo de la configuración de la solicitud serializada. Los valores coincidentes se reemplazan por `[REDACTED ****]`. Con [`serializeErrorResponse`](#serializeerrorresponse) habilitado, la misma lista también se aplica a la instantánea de la respuesta.
 
 La coincidencia recorre objetos planos (incluso los que definen `toJSON()`), arreglos, instancias de clases y `AxiosHeaders`, que primero se convierte en un objeto plano. Cualquier otro objeto que tenga un método `toJSON()`, como un objeto `URL` o una instancia de clase que define `toJSON()`, se serializa tal cual y su contenido no se examina. Además, `redact` solo compara nombres de claves, por lo que las credenciales dentro de una cadena de URL, como `url: 'http://user:pass@example.com'`, no se enmascaran. Para enmascarar un valor completo, incluye su clave padre, por ejemplo `redact: ['auth', 'proxy']`.
+
+Los agentes de Node se reemplazan por una etiqueta como `[Agent]` en lugar de recorrerse, y el valor de una clave enmascarada no se lee al serializar la configuración. Consulta [Manejo de errores](/es/pages/advanced/error-handling).
 
 `redact` solo afecta a la serialización del error. No modifica los datos de la solicitud, los encabezados ni el objeto de configuración original.
 
@@ -293,6 +295,25 @@ axios
     console.log(error.toJSON().config);
   });
 ```
+
+### `serializeErrorResponse`
+
+Cuando `serializeErrorResponse` es `true`, `AxiosError#toJSON()` incluye una instantánea `response` con `status`, `statusText`, `headers` y `data` de la respuesta de error. Por defecto, `response` se omite para evitar un JSON circular. Puedes establecer la opción por solicitud o en los valores predeterminados de la instancia. Los valores no booleanos se rechazan con `ERR_BAD_OPTION_VALUE`.
+
+La instantánea incluye encabezados como `set-cookie` y el cuerpo de la respuesta, salvo los [valores omitidos](/es/pages/advanced/error-handling#valores-omitidos), como streams, datos binarios y valores anidados a gran profundidad. Incluye las claves sensibles en [`redact`](#redact). `redact` se aplica a todos los niveles de `headers` y `data` que contiene la instantánea, e incluir `data` o `headers` oculta ese campo completo tanto en la configuración como en la respuesta. Los cuerpos de tipo cadena no se examinan.
+
+```js
+axios
+  .get('/user/12345', {
+    serializeErrorResponse: true,
+    redact: ['authorization', 'set-cookie'],
+  })
+  .catch((error) => {
+    console.log(error.toJSON().response);
+  });
+```
+
+Consulta [Instantáneas de la respuesta del error](/es/pages/advanced/error-handling#instantaneas-de-la-respuesta-del-error) para conocer las reglas de serialización, los valores omitidos y los límites de tamaño.
 
 ### `validateStatus`
 
@@ -570,6 +591,7 @@ La propiedad `maxRate` define el **ancho de banda** máximo (en bytes por segund
   maxContentLength: 2000,
   maxBodyLength: 2000,
   redact: ['authorization', 'password'],
+  serializeErrorResponse: false,
   validateStatus: function (status) {
     return status >= 200 && status < 300;
   },

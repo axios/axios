@@ -1,5 +1,6 @@
 import { describe, it } from 'vitest';
 import assert from 'assert';
+import vm from 'node:vm';
 import FormData from 'form-data';
 import toFormData from '../../lib/helpers/toFormData.js';
 import AxiosError from '../../lib/core/AxiosError.js';
@@ -152,6 +153,32 @@ describe('helpers::toFormData', () => {
     } finally {
       globalThis.Buffer = originalBuffer;
     }
+  });
+
+  it.each([
+    ['Buffer', Buffer.from([104, 101, 121])],
+    ['Uint8Array', new Uint8Array([104, 101, 121])],
+    ['cross-realm Uint8Array', vm.runInNewContext('new Uint8Array([104, 101, 121])')],
+  ])('should append a %s under a key ending in [] as one value', (_, bytes) => {
+    const formData = createRNFormDataSpy();
+
+    toFormData({ 'files[]': bytes }, formData);
+
+    assert.strictEqual(formData.calls.length, 1);
+    assert.strictEqual(formData.calls[0][0], 'files[]');
+    assert.ok(Buffer.isBuffer(formData.calls[0][1]));
+    assert.deepStrictEqual([...formData.calls[0][1]], [104, 101, 121]);
+  });
+
+  it('should still unwrap other typed arrays under a key ending in []', () => {
+    const formData = createRNFormDataSpy();
+
+    toFormData({ 'ids[]': new Uint32Array([7, 8]) }, formData);
+
+    assert.deepStrictEqual(formData.calls, [
+      ['ids[]', 7],
+      ['ids[]', 8],
+    ]);
   });
 
   it('should append root-level React Native blob without recursion', () => {

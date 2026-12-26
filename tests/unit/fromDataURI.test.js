@@ -148,6 +148,9 @@ describe('helpers::fromDataURI', () => {
     ['data:image/svg+xml;utf8;charset=utf-8,<svg/>', 'image/svg+xml;charset=utf-8', '<svg/>'],
     ['data:text/plain;utf8;base64,aGk=', 'text/plain', 'hi'],
     ['data:text/plain;base64x,aGk=', 'text/plain', 'aGk='],
+    ['data:;utf8,hi', 'text/plain', 'hi'],
+    ['data:;utf8;base64,aGk=', 'text/plain', 'hi'],
+    ['data:;utf8;charset=utf-8,hi', 'text/plain;charset=utf-8', 'hi'],
   ])('should ignore a media type parameter without a value in %s', async (uri, type, body) => {
     assert.strictEqual(fromDataURI(uri, false).toString(), body);
 

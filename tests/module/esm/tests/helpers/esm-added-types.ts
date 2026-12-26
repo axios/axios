@@ -31,6 +31,8 @@ const invalidAuthConfig: AxiosRequestConfig = {
 };
 
 const headers = new AxiosHeaders();
+headers['X-Custom'] = 'ok';
+const customHeader: AxiosHeaderValue = headers['X-Custom'];
 const iterableHeaders: Iterable<[string, AxiosHeaderValue]> = [['x-test', 'ok']];
 headers.set(iterableHeaders);
 const serializedHeaders: string = headers.toString();
@@ -225,6 +227,13 @@ const mergedParamsConfig = axios.mergeConfig<SearchBody, SearchParams>(
   paramsConfig
 );
 const mergedQuery: string = mergedParamsConfig.params!.query;
+
+axios.interceptors.request.use((requestConfig) => {
+  requestConfig.headers.someCustomHeader = 'ok';
+  return requestConfig;
+});
+
+void customHeader;
 
 console.log(
   serializedHeaders,

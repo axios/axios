@@ -1,8 +1,8 @@
 import axios from 'axios';
 
 function enhanceNetworkError(error) {
-  // when Offline (no internet)
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  // Node.js can expose navigator without an onLine property.
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     error.code = 'ERR_NO_INTERNET';
     error.detailedMessage =
       'No internet connection detected. Please check your connection and try again.';

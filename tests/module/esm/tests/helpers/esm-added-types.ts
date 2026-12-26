@@ -1,6 +1,9 @@
 import axios, {
   AxiosHeaders,
+  Cancel,
   CanceledError,
+  CancelToken,
+  VERSION,
   HttpStatusCode,
   isCancel,
   toFormData,
@@ -63,6 +66,12 @@ const acceptEncodingMatch: RegExpExecArray | null = encodingHeaders.getAcceptEnc
 const hasAcceptEncoding: boolean = encodingHeaders.hasAcceptEncoding('gzip');
 // @ts-expect-error -- getAcceptEncoding only accepts a RegExp, true, or a parser function
 encodingHeaders.getAcceptEncoding(1);
+
+const version: string = VERSION;
+const cancelAlias: typeof CanceledError = Cancel;
+const namedCancel: Cancel = new Cancel('cancelled');
+const namedToken: CancelToken = CancelToken.source().token;
+const tokenCtor: typeof axios.CancelToken = CancelToken;
 
 const source = axios.CancelToken.source();
 source.token.subscribe((cancel) => {

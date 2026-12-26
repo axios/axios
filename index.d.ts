@@ -637,7 +637,7 @@ export interface CancelToken {
   throwIfRequested(): void;
   subscribe(listener: (cancel: Cancel | any) => void): void;
   unsubscribe(listener: (cancel: Cancel | any) => void): void;
-  toAbortSignal(): AbortSignal;
+  toAbortSignal(): AbortSignal & { unsubscribe?(): void };
 }
 
 export interface CancelTokenSource {

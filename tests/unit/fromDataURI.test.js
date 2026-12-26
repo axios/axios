@@ -3,6 +3,15 @@ import assert from 'assert';
 import fromDataURI from '../../lib/helpers/fromDataURI.js';
 
 describe('helpers::fromDataURI', () => {
+  it('should allocate only the decoded length for a percent-encoded body', () => {
+    // Each `%41` spends three bytes in the encoded body and one in the decoded one, so a buffer
+    // sized from the encoded body reserves three times what the memory pre-check counted.
+    const result = fromDataURI('data:text/plain,' + '%41'.repeat(5000), false);
+
+    assert.strictEqual(result.length, 5000);
+    assert.strictEqual(result.buffer.byteLength, 5000);
+  });
+
   it('should return buffer from data uri', () => {
     const buffer = Buffer.from('123');
 
@@ -183,4 +192,15 @@ describe('helpers::fromDataURI', () => {
       (err) => err.code === 'ERR_INVALID_URL'
     );
   }, 1000);
+  it('should decode percent-encoded octets to bytes and keep invalid escapes literal', () => {
+    const hex = (uri) => fromDataURI(uri, false).toString('hex');
+
+    assert.strictEqual(hex('data:application/octet-stream,%00%FF'), '00ff');
+    assert.strictEqual(hex('data:application/octet-stream,caf%E9'), '636166e9');
+    assert.strictEqual(hex('data:application/octet-stream,100%'), '31303025');
+    assert.strictEqual(hex('data:application/octet-stream,%4'), '2534');
+    assert.strictEqual(hex('data:text/plain,ñ'), 'c3b1');
+    assert.strictEqual(hex('data:text/plain,€'), 'e282ac');
+    assert.strictEqual(hex('data:text/plain,hola%20😀'), '686f6c6120f09f9880');
+  });
 });

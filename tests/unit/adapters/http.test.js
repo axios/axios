@@ -17,6 +17,7 @@ import httpAdapter, {
 } from '../../../lib/adapters/http.js';
 import HttpsProxyAgent from 'https-proxy-agent';
 import http from 'http';
+import http2 from 'http2';
 import https from 'https';
 import net from 'net';
 import stream from 'stream';
@@ -6581,6 +6582,45 @@ describe('supports http with nodejs', () => {
         });
       } finally {
         await stopHTTPServer(server);
+      }
+    });
+
+    describe('stream reset before the response body completes', () => {
+      const partialBody = '{"items":[1,2,';
+      const fixtures = {
+        plain: { headers: {}, body: partialBody },
+        gzip: {
+          headers: { 'content-encoding': 'gzip' },
+          body: zlib.gzipSync(partialBody).subarray(0, -8),
+        },
+      };
+
+      for (const [encoding, { headers, body }] of Object.entries(fixtures)) {
+        it(`should reject a ${encoding} response cut off by CANCEL`, async () => {
+          const server = await startHTTPServer(
+            (req, res) => {
+              res.writeHead(200, headers);
+              res.write(body);
+              setTimeout(() => res.stream.close(http2.constants.NGHTTP2_CANCEL), 50);
+            },
+            {
+              useHTTP2: true,
+            }
+          );
+
+          try {
+            const http2Axios = createHttp2Axios(`https://localhost:${server.address().port}`);
+
+            await assert.rejects(http2Axios.get('/'), (err) => {
+              assert.strictEqual(err.code, AxiosError.ERR_BAD_RESPONSE);
+              assert.strictEqual(err.message, 'stream has been aborted');
+              assert.strictEqual(err.response.status, 200);
+              return true;
+            });
+          } finally {
+            await stopHTTPServer(server);
+          }
+        });
       }
     });
 

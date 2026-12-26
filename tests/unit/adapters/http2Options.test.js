@@ -26,10 +26,12 @@ const stop = (server) => new Promise((resolve) => server.close(resolve));
 
 describe('HTTP/2 session options', () => {
   it('ignores inherited connection options', async () => {
-    const target = await listen('target');
-    const other = await listen('other');
+    let target;
+    let other;
     let session;
     try {
+      target = await listen('target');
+      other = await listen('other');
       Object.prototype.createConnection = () => net.connect(other.address().port, '127.0.0.1');
       Object.prototype.path = '/nonexistent.sock';
       Object.prototype.servername = 'other.example';
@@ -44,16 +46,17 @@ describe('HTTP/2 session options', () => {
       delete Object.prototype.path;
       delete Object.prototype.servername;
       session && session.destroy();
-      await stop(target);
-      await stop(other);
+      target && (await stop(target));
+      other && (await stop(other));
     }
   });
 
   it('ignores an inherited lookup', async () => {
-    const target = await listen('target');
+    let target;
     let calls = 0;
     let session;
     try {
+      target = await listen('target');
       // Node also emits a 'lookup' event; only count resolver calls.
       Object.prototype.lookup = function (hostname, options, callback) {
         if (typeof hostname === 'string') {
@@ -72,7 +75,7 @@ describe('HTTP/2 session options', () => {
     } finally {
       delete Object.prototype.lookup;
       session && session.destroy();
-      await stop(target);
+      target && (await stop(target));
     }
   });
 
@@ -106,9 +109,10 @@ describe('HTTP/2 session options', () => {
 
   it('turns server push off unless enabled', async () => {
     let remote;
-    const target = await listen('target', (s) => s.once('remoteSettings', (r) => (remote = r)));
+    let target;
     let session;
     try {
+      target = await listen('target', (s) => s.once('remoteSettings', (r) => (remote = r)));
       const settings = { initialWindowSize: 70000 };
       const res = await axios.get(`http://127.0.0.1:${target.address().port}/`, {
         httpVersion: 2,
@@ -121,7 +125,26 @@ describe('HTTP/2 session options', () => {
       assert.deepStrictEqual(settings, { initialWindowSize: 70000 });
     } finally {
       session && session.destroy();
-      await stop(target);
+      target && (await stop(target));
+    }
+  });
+
+  it('keeps server push off when enablePush is undefined', async () => {
+    let remote;
+    let target;
+    let session;
+    try {
+      target = await listen('target', (s) => s.once('remoteSettings', (r) => (remote = r)));
+      const res = await axios.get(`http://127.0.0.1:${target.address().port}/`, {
+        httpVersion: 2,
+        proxy: false,
+        http2Options: { settings: { enablePush: undefined } },
+      });
+      session = res.request.session;
+      assert.strictEqual(remote.enablePush, false);
+    } finally {
+      session && session.destroy();
+      target && (await stop(target));
     }
   });
 
@@ -161,7 +184,10 @@ describe('HTTP/2 session options', () => {
       const goaway = once(session, 'goaway');
       serverSession.goaway(http2.constants.NGHTTP2_INTERNAL_ERROR);
       await goaway;
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The session is destroyed shortly after; 'close' is not emitted for it.
+      while (!session.destroyed) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
       assert.strictEqual(session.destroyed, true);
     } finally {
       session && session.destroy();

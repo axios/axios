@@ -99,17 +99,18 @@ describe('http adapter: proxy CONNECT replies', () => {
       hits.push(req.url);
       res.end('ok');
     });
-    const targetPort = await listen(target);
-    const proxy = await startConnectReplyProxy(
-      `HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:${targetPort}/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
-    );
+    let proxy;
     for (const k of ['HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy'])
       savedEnv[k] = process.env[k];
     delete process.env.https_proxy;
     delete process.env.NO_PROXY;
     delete process.env.no_proxy;
-    process.env.HTTPS_PROXY = `http://127.0.0.1:${proxy.port}`;
     try {
+      const targetPort = await listen(target);
+      proxy = await startConnectReplyProxy(
+        `HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:${targetPort}/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`
+      );
+      process.env.HTTPS_PROXY = `http://127.0.0.1:${proxy.port}`;
       const err = await axios
         .post('https://origin.invalid/submit', { a: 1 }, { timeout: 4000 })
         .then(
@@ -121,8 +122,8 @@ describe('http adapter: proxy CONNECT replies', () => {
       assert.strictEqual(err.response, undefined);
       assert.deepStrictEqual(hits, []);
     } finally {
-      await proxy.stop();
-      await close(target);
+      proxy && (await proxy.stop());
+      target.listening && (await close(target));
     }
   });
 });

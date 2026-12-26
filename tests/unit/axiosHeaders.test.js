@@ -1006,7 +1006,7 @@ describe('AxiosHeaders', () => {
       }
     });
 
-    it('matches a single header without reading every other name', () => {
+    it('uses one findKey lookup for a single header', () => {
       const headers = new AxiosHeaders(raw);
       const spy = vi.spyOn(utils, 'findKey');
 

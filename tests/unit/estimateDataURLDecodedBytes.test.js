@@ -139,4 +139,10 @@ describe('estimateDataURLDecodedBytes', () => {
 
     assert.strictEqual(estimateDataURLBufferAllocation(url), Buffer.byteLength(body, 'base64'));
   });
+
+  it('should percent-encode C0 controls before matching the base64 marker', () => {
+    assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;base64\f,AAAA'), 4);
+    assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;base64\u0000,AAAA'), 4);
+    assert.strictEqual(estimateDataURLDecodedBytes('data:text/plain;base64é,AAAA'), 4);
+  });
 });

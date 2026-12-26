@@ -536,5 +536,27 @@ export default function formBodyLengthCases() {
         expect((await axios.get(url, { adapter: 'fetch', maxContentLength: 1 })).data).toBe('M');
       });
     });
+
+    it('percent-encodes control characters before detecting the base64 marker', async () => {
+      const url = 'data:text/plain;base64\f,AAAA';
+      expect(estimateDataURLDecodedBytes(new URL(url).href)).toBe(4);
+      expect(estimateDataURLDecodedBytes(url)).toBe(4);
+
+      let calls = 0;
+      await expect(
+        axios.get(url, {
+          adapter: 'fetch',
+          maxContentLength: 3,
+          env: {
+            fetch() {
+              calls++;
+              return Promise.resolve(new Response('unexpected'));
+            },
+          },
+        })
+      ).rejects.toMatchObject({ code: 'ERR_BAD_RESPONSE' });
+      expect(calls).toBe(0);
+      expect((await axios.get(url, { adapter: 'fetch', maxContentLength: 4 })).data).toBe('AAAA');
+    });
   });
 }

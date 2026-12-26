@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { getEventListeners } from 'node:events';
 import axios from '../../../index.js';
 
 describe('fetch adapter stream cleanup', () => {
@@ -55,4 +56,94 @@ describe('fetch adapter stream cleanup', () => {
       await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
     });
   }
+
+  const bodilessResponses = [
+    ['a 204 response', 'get', 204],
+    ['a HEAD request', 'head', 200],
+  ];
+
+  for (const [label, method, status] of bodilessResponses) {
+    it(`removes the abort listener of a stream response without a body (${label})`, async () => {
+      const controller = new AbortController();
+      const response = await axios.request({
+        url: 'http://localhost/no-content',
+        method,
+        adapter: 'fetch',
+        responseType: 'stream',
+        signal: controller.signal,
+        env: { fetch: async () => new Response(null, { status }) },
+      });
+
+      expect(response.data).toBeNull();
+      await vi.waitFor(() => expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0));
+    });
+  }
+
+  it('unsubscribes from the cancel token of a stream response without a body', async () => {
+    const { token } = axios.CancelToken.source();
+    const subscribe = vi.spyOn(token, 'subscribe');
+    const unsubscribe = vi.spyOn(token, 'unsubscribe');
+
+    const response = await axios.get('http://localhost/no-content', {
+      adapter: 'fetch',
+      responseType: 'stream',
+      cancelToken: token,
+      env: { fetch: async () => new Response(null, { status: 204 }) },
+    });
+
+    expect(response.data).toBeNull();
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    const [listener] = subscribe.mock.calls[0];
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledWith(listener));
+  });
+
+  it('keeps the abort listener of a stream response with a body until the request is aborted', async () => {
+    const controller = new AbortController();
+    await axios.get('http://localhost/download', {
+      adapter: 'fetch',
+      responseType: 'stream',
+      signal: controller.signal,
+      env: {
+        fetch: async () =>
+          new Response(
+            new ReadableStream({
+              start(streamController) {
+                streamController.enqueue(new Uint8Array(4));
+              },
+            })
+          ),
+      },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
+
+    controller.abort();
+    await vi.waitFor(() => expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0));
+  });
+
+  it('clears the timeout of a stream response without a body', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let fetchSignal;
+      const response = await axios.get('http://localhost/no-content', {
+        adapter: 'fetch',
+        responseType: 'stream',
+        timeout: 1000,
+        env: {
+          async fetch(input) {
+            fetchSignal = input.signal;
+            return new Response(null, { status: 204 });
+          },
+        },
+      });
+
+      expect(response.data).toBeNull();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchSignal.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

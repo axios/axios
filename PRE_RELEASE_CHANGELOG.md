@@ -10,7 +10,7 @@
 
 ## Documentation
 
-- **v1.23.0 release notes and docs:** Added the published v1.23.0 release notes to `CHANGELOG.md`, cleared the entries that release shipped from `PRE_RELEASE_CHANGELOG.md`, and applied and cleared both pending `PRE_RELEASE_DOCS.md` entries. The README and the English, Spanish, French, and Chinese docs now cover the `serializeErrorResponse` option (what the `AxiosError#toJSON()` response snapshot contains, how `redact` applies to it, which values are omitted, size limits per adapter, and use with pino) and the labels that replace Node agents in the serialized config. Documentation only; no runtime, public API, or type changes.
+- **v1.23.0 release notes and docs:** Added the published v1.23.0 release notes to `CHANGELOG.md`, cleared the entries that release shipped from `PRE_RELEASE_CHANGELOG.md`, and applied and cleared both pending `PRE_RELEASE_DOCS.md` entries. The README and the English, Spanish, French, and Chinese docs now cover the `serializeErrorResponse` option (what the `AxiosError#toJSON()` response snapshot contains, how `redact` applies to it, which values are omitted, size limits per adapter, and use with pino) and the labels that replace Node agents in the serialized config. Documentation only; no runtime, public API, or type changes. ([#11645](https://github.com/axios/axios/pull/11645))
 
 ## Maintenance
 

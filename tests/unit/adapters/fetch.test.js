@@ -12,6 +12,8 @@ import axios from '../../../index.js';
 import AxiosError from '../../../lib/core/AxiosError.js';
 import utils from '../../../lib/utils.js';
 import { getFetch } from '../../../lib/adapters/fetch.js';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
 import stream from 'stream';
 import { AbortController } from 'abortcontroller-polyfill/dist/cjs-ponyfill.js';
 import util from 'util';
@@ -1769,6 +1771,40 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       } finally {
         await stopHTTPServer(server);
       }
+    });
+
+    ['maxBodyLength', 'abort', 'timeout'].forEach((reason) => {
+      it(`should destroy the stream values of a form-data package object rejected by ${reason}`, async () => {
+        const current = new stream.Readable({
+          read() {
+            setTimeout(() => this.push(Buffer.alloc(1024)), 1);
+          },
+        });
+        const queued = fs.createReadStream(fileURLToPath(import.meta.url));
+        const form = new NodeFormData();
+        form.append('current', current, { filename: 'a.bin' });
+        form.append('queued', queued, { filename: 'b.js' });
+
+        const controller = new globalThis.AbortController();
+        const configs = {
+          maxBodyLength: { maxBodyLength: 4096 },
+          abort: { signal: controller.signal },
+          timeout: { timeout: 50 },
+        };
+        reason === 'abort' && setTimeout(() => controller.abort(), 20);
+
+        try {
+          await assert.rejects(
+            fetchAxios.post('http://localhost/form', form, configs[reason]),
+            (err) => err instanceof AxiosError
+          );
+          assert.strictEqual(current.destroyed, true);
+          assert.strictEqual(queued.destroyed, true);
+        } finally {
+          current.destroy();
+          queued.destroy();
+        }
+      });
     });
 
     it('should not send a partly read form-data package object when the abort has no reason', async () => {

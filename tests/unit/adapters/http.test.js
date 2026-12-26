@@ -6475,6 +6475,77 @@ describe('supports http with nodejs', () => {
       );
     });
 
+    describe('connection error codes', () => {
+      const getUnusedPort = async () => {
+        const srv = net.createServer();
+        await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+        const { port } = srv.address();
+        await new Promise((resolve) => srv.close(resolve));
+        return port;
+      };
+
+      for (const protocol of ['http', 'https']) {
+        it(`should report ECONNREFUSED for a refused ${protocol} connection`, async () => {
+          const unusedPort = await getUnusedPort();
+
+          await assert.rejects(
+            axios.get(`${protocol}://127.0.0.1:${unusedPort}/`, { httpVersion: 2, proxy: false }),
+            (error) => {
+              assert.ok(error instanceof AxiosError);
+              assert.strictEqual(error.code, AxiosError.ECONNREFUSED);
+              assert.match(error.message, new RegExp(`connect ECONNREFUSED 127\\.0\\.0\\.1:${unusedPort}`));
+              assert.strictEqual(error.cause.code, 'ERR_HTTP2_STREAM_CANCEL');
+              return true;
+            }
+          );
+        });
+      }
+
+      it('should report the TLS error code for a rejected certificate', async () => {
+        const server = await startHTTPServer((req, res) => res.end('OK'), { useHTTP2: true });
+
+        try {
+          const url = `https://localhost:${server.address().port}/`;
+          const getCode = (httpVersion) =>
+            axios.get(url, { httpVersion, proxy: false }).then(
+              () => assert.fail('request should be rejected'),
+              (error) => error.code
+            );
+
+          const http1Code = await getCode(1);
+
+          assert.ok(http1Code);
+          assert.strictEqual(await getCode(2), http1Code);
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
+      it('should keep the HTTP/2 code when the canceled stream has no cause', async () => {
+        const req = new stream.Writable({
+          autoDestroy: false,
+          write: (chunk, encoding, callback) => callback(),
+        });
+        req.setTimeout = () => {};
+        const canceled = Object.assign(new Error('The pending stream has been canceled'), {
+          code: 'ERR_HTTP2_STREAM_CANCEL',
+        });
+
+        await assert.rejects(
+          axios.get('http://127.0.0.1:1/', {
+            proxy: false,
+            transport: {
+              request: () => {
+                setImmediate(() => req.destroy(canceled));
+                return req;
+              },
+            },
+          }),
+          { code: 'ERR_HTTP2_STREAM_CANCEL' }
+        );
+      });
+    });
+
     it('should support request payload', async () => {
       const server = await startHTTPServer(null, {
         useHTTP2: true,

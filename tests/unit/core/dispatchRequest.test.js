@@ -266,6 +266,34 @@ describe('core::dispatchRequest', () => {
     });
   });
 
+  it.each([200, 422])(
+    'keeps transformResponse header edits when a custom adapter returns plain headers (%i)',
+    async (status) => {
+      const raw = { 'Content-Type': 'application/json' };
+      const client = axios.create({
+        adapter: async (config) => {
+          const response = { data: '{"total":42,"items":[]}', status, headers: raw, config };
+          if (status === 422) {
+            throw new AxiosError('invalid', AxiosError.ERR_BAD_REQUEST, config, null, response);
+          }
+          return response;
+        },
+        transformResponse(data, headers) {
+          const { total, items } = JSON.parse(data);
+          headers.set('X-Total-Count', total);
+          return items;
+        },
+      });
+
+      const result = await client.get('/items').catch((error) => error);
+      assert.strictEqual(axios.isAxiosError(result), status === 422);
+      const response = status === 422 ? result.response : result;
+      assert.strictEqual(response.headers.get('x-total-count'), '42');
+      assert.strictEqual(response.headers.getContentType(), 'application/json');
+      assert.deepStrictEqual(raw, { 'Content-Type': 'application/json' });
+    }
+  );
+
   describe('JSON parse failure on adapter resolution', () => {
     it('rejects with AxiosError carrying response and status', async () => {
       const response = {

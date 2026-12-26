@@ -76,6 +76,78 @@ describe('AxiosHeaders', () => {
       assert.strictEqual(headers.get('foo'), 'value2');
     });
 
+    it('should use a rewrite callback to decide whether to replace an existing header', () => {
+      const headers = new AxiosHeaders({ 'Content-Type': 'text/plain' });
+
+      headers.set('content-type', 'application/json', function (value, name, instance) {
+        assert.strictEqual(value, 'text/plain');
+        assert.strictEqual(name, 'Content-Type');
+        assert.strictEqual(this, headers);
+        assert.strictEqual(instance, headers);
+        return true;
+      });
+
+      assert.strictEqual(headers.getContentType(), 'application/json');
+
+      let called = false;
+      headers.setContentType('text/html', (value) => {
+        assert.strictEqual(value, 'application/json');
+        called = true;
+        return false;
+      });
+
+      assert.strictEqual(called, true);
+      assert.strictEqual(headers.getContentType(), 'application/json');
+    });
+
+    it('should match the current header value with string and regular expression rewrites', () => {
+      const headers = new AxiosHeaders({ 'Content-Type': 'text/plain' });
+
+      headers.setContentType('text/html', 'json');
+      assert.strictEqual(headers.getContentType(), 'text/plain');
+      headers.setContentType('text/html', '/plain');
+      assert.strictEqual(headers.getContentType(), 'text/html');
+
+      headers.setContentType('application/json', /^application\//);
+      assert.strictEqual(headers.getContentType(), 'text/html');
+      headers.setContentType('application/json', /^text\//);
+      assert.strictEqual(headers.getContentType(), 'application/json');
+    });
+
+    it('should preserve existing values when a bulk rewrite is not boolean', () => {
+      const headers = new AxiosHeaders({ 'X-First': 'old', 'X-Second': 'old' });
+      const matcher = /old/g;
+
+      headers.set({ 'X-First': 'new', 'X-Second': 'new', 'X-Third': 'new' }, matcher);
+
+      assert.strictEqual(headers.get('X-First'), 'old');
+      assert.strictEqual(headers.get('X-Second'), 'old');
+      assert.strictEqual(headers.get('X-Third'), 'new');
+      assert.strictEqual(matcher.lastIndex, 0);
+    });
+
+    it('should only run rewrite matchers for existing string values', () => {
+      const headers = new AxiosHeaders({
+        'X-Unset': undefined,
+        'X-Omitted': null,
+        'X-Disabled': false,
+        'X-Multiple': ['first', 'second'],
+      });
+      const matcher = () => assert.fail('Unexpected rewrite matcher call');
+
+      headers.set('X-New', 'new', matcher);
+      headers.set('X-Unset', 'new', matcher);
+      headers.set('X-Omitted', 'new', matcher);
+      headers.set('X-Disabled', 'new', matcher);
+      headers.set('X-Multiple', 'new', matcher);
+
+      assert.strictEqual(headers.get('X-New'), 'new');
+      assert.strictEqual(headers.get('X-Unset'), 'new');
+      assert.strictEqual(headers.get('X-Omitted'), null);
+      assert.strictEqual(headers.get('X-Disabled'), false);
+      assert.deepStrictEqual(headers.get('X-Multiple'), ['first', 'second']);
+    });
+
     it('should support iterables as a key-value source object', () => {
       const headers = new AxiosHeaders();
 

@@ -183,4 +183,10 @@ describe('helpers::fromDataURI', () => {
       (err) => err.code === 'ERR_INVALID_URL'
     );
   }, 1000);
+
+  it('should drop a fragment, which is not part of the payload', () => {
+    assert.strictEqual(fromDataURI('data:text/plain,hello#world', false).toString(), 'hello');
+    assert.strictEqual(fromDataURI('data:text/plain;base64,aGVsbG8=#world', false).toString(), 'hello');
+    assert.strictEqual(fromDataURI('data:text/plain,%23kept', false).toString(), '#kept');
+  });
 });

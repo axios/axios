@@ -72,6 +72,35 @@ describe('Axios', () => {
     assert.deepStrictEqual(client.defaults, {});
   });
 
+  describe('method alias config getters', () => {
+    it.each(['url', 'method', 'data'])('skips the overridden %s getter on post', async (key) => {
+      const { config } = await axios.post('/explicit', 'payload', {
+        adapter: echoHeaders,
+        get [key]() {
+          throw new Error('overridden getter should not run');
+        },
+      });
+
+      assert.strictEqual(config.url, '/explicit');
+      assert.strictEqual(config.method, 'post');
+      assert.strictEqual(config.data, 'payload');
+    });
+
+    it('reads the data getter only once on delete', async () => {
+      let reads = 0;
+      const { config } = await axios.delete('/delete', {
+        adapter: echoHeaders,
+        get data() {
+          reads++;
+          return 'payload';
+        },
+      });
+
+      assert.strictEqual(reads, 1);
+      assert.strictEqual(config.data, 'payload');
+    });
+  });
+
   describe('axios(url, config) shorthand', () => {
     const adapter = async (config) => ({
       data: config.url,

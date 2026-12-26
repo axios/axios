@@ -4,12 +4,9 @@ import http from 'http';
 import minimist from 'minimist';
 import url from 'url';
 
-const argv = minimist(process.argv.slice(2));
-let server;
-let dirs;
-
 const __filename = url.fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const dirs = listDirs(__dirname);
 
 function listDirs(root) {
   const files = fs.readdirSync(root);
@@ -69,19 +66,8 @@ function send404(res, body) {
   sendResponse(res, 404, body || '<h1>Not Found</h1>');
 }
 
-function pipeFileToResponse(res, file, type) {
+function pipeFileToResponse(res, resolvedPath, type) {
   try {
-    // Validate file path - prevent directory traversal
-    const safeBasePath = path.join(__dirname, 'examples');
-    const resolvedPath = path.resolve(path.join(safeBasePath, file));
-
-    // Ensure the resolved path is within intended directory
-    if (!resolvedPath.startsWith(safeBasePath)) {
-      res.writeHead(400);
-      res.end('Invalid file path');
-      return;
-    }
-
     // Check if file exists
     if (!fs.existsSync(resolvedPath)) {
       res.writeHead(404);
@@ -117,78 +103,53 @@ function pipeFileToResponse(res, file, type) {
   }
 }
 
-dirs = listDirs(__dirname);
+// Only serve known build outputs and files from the listed examples.
+const assets = new Map([
+  ['/axios.min.js', 'axios.min.js'],
+  ['/axios.min.js.map', 'axios.min.js.map'],
+  ['/axios.min.map', 'axios.min.js.map'],
+  ['/axios.amd.min.js', 'axios.amd.min.js'],
+  ['/axios.amd.min.map', 'axios.amd.min.map'],
+]);
 
-server = http.createServer(function (req, res) {
-  let url = req.url;
-
-  // Process axios itself
-  if (/axios\.min\.js$/.test(url)) {
-    pipeFileToResponse(res, '../dist/axios.min.js', 'text/javascript');
-    return;
-  }
-  if (/axios\.min\.map$/.test(url)) {
-    pipeFileToResponse(res, '../dist/axios.min.map', 'text/javascript');
-    return;
-  }
-  if (/axios\.amd\.min\.js$/.test(url)) {
-    pipeFileToResponse(res, '../dist/axios.amd.min.js', 'text/javascript');
-    return;
-  }
-  if (/axios\.amd\.min\.map$/.test(url)) {
-    pipeFileToResponse(res, '../dist/axios.amd.min.map', 'text/javascript');
-    return;
+export function handleRequest(req, res) {
+  const [pathname] = req.url.split('?', 1);
+  const asset = assets.get(pathname);
+  if (asset) {
+    const type = asset.endsWith('.map') ? 'application/json' : 'text/javascript';
+    return pipeFileToResponse(res, path.join(__dirname, '../dist', asset), type);
   }
 
-  // Process /
-  if (url === '/' || url === '/index.html') {
-    send200(res, getIndexTemplate());
-    return;
+  if (pathname === '/' || pathname === '/index.html') {
+    return send200(res, getIndexTemplate());
   }
 
-  // Format request */ -> */index.html
-  if (/\/$/.test(url)) {
-    url += 'index.html';
+  const [, name, file = '', extra] = pathname.split('/');
+  if (extra !== undefined || !dirs.includes(name)) {
+    return send404(res);
   }
 
-  // Format request /get -> /get/index.html
-  const parts = url.split('/');
-  if (dirs.indexOf(parts[parts.length - 1]) > -1) {
-    url += '/index.html';
+  if (!file || file === 'index.html') {
+    return pipeFileToResponse(res, path.join(__dirname, name, 'index.html'), 'text/html');
   }
 
-  // Process index.html request
-  if (/index\.html$/.test(url)) {
-    if (fs.existsSync(path.join(__dirname, url))) {
-      pipeFileToResponse(res, url, 'text/html');
-    } else {
+  const handler = path.join(__dirname, name, 'server.js');
+  if (file !== 'server' || !fs.existsSync(handler)) {
+    return send404(res);
+  }
+
+  import(url.pathToFileURL(handler).href)
+    .then((server) => server.default(req, res))
+    .catch((err) => {
+      console.error('Error importing server:', err);
       send404(res);
-    }
-    return;
-  }
+    });
+}
 
-  // Process server request
-  else if (new RegExp('(' + dirs.join('|') + ')\/server').test(url)) {
-    if (fs.existsSync(path.join(__dirname, url + '.js'))) {
-      import('file://' + path.join(__dirname, url + '.js'))
-        .then((server) => {
-          server.default(req, res);
-        })
-        .catch((err) => {
-          console.error('Error importing server:', err);
-          send404(res);
-        });
-    } else {
-      send404(res);
-    }
-    return;
-  } else {
-    send404(res);
-  }
-});
-
-const PORT = argv.p || 3000;
-
-server.listen(PORT, () => {
-  console.log(`Examples running on ${PORT}`);
-});
+if (process.argv[1] === __filename) {
+  const argv = minimist(process.argv.slice(2));
+  const port = argv.p || 3000;
+  http.createServer(handleRequest).listen(port, () => {
+    console.log(`Examples running on ${port}`);
+  });
+}

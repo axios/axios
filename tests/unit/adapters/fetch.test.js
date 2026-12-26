@@ -2365,8 +2365,9 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
             env: { fetch: spyFetch },
           }),
           (err) => {
+            assert.ok(err instanceof AxiosError);
             assert.strictEqual(err.code, AxiosError.ERR_BAD_RESPONSE);
-            assert.match(err.message, /maxContentLength size of 16 exceeded/);
+            assert.strictEqual(err.message, 'maxContentLength size of 16 exceeded');
             return true;
           }
         );
@@ -2383,7 +2384,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       assert.strictEqual(data, 'ok');
     });
 
-    it('should leave an unparsable URL to fetch when maxContentLength is set', async () => {
+    it('should leave an unparsable URL to Request/fetch when maxContentLength is set', async () => {
       // No ':' or '@' after '://', so only the maxContentLength check parses this URL.
       const url = 'http://exa mple.com/';
       const rejectionFor = async (config) => {
@@ -2415,6 +2416,38 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       assert.notStrictEqual(limited.code, AxiosError.ERR_BAD_RESPONSE);
       assert.deepStrictEqual(limited, unlimited);
       assert.deepStrictEqual(limited.fetchCalls, [url]);
+    });
+
+    it('should not fail a request when the URL implementation cannot report a protocol', async () => {
+      // React Native before 0.80 ships a URL whose protocol getter throws.
+      const NativeURL = globalThis.URL;
+      class URLWithoutProtocol extends NativeURL {
+        get protocol() {
+          throw new Error('URL.protocol is not implemented');
+        }
+      }
+
+      let fetchCalls = 0;
+      globalThis.URL = URLWithoutProtocol;
+      try {
+        const { data } = await axios.get('https://api.example.com/items', {
+          adapter: 'fetch',
+          maxContentLength: 1000,
+          env: {
+            Request: null,
+            fetch: async () => {
+              fetchCalls++;
+              return new Response('ok');
+            },
+          },
+        });
+
+        assert.strictEqual(data, 'ok');
+      } finally {
+        globalThis.URL = NativeURL;
+      }
+
+      assert.strictEqual(fetchCalls, 1);
     });
 
     it('should allow a response at or below maxContentLength', async () => {

@@ -66,6 +66,7 @@ describe('fetch response size errors', () => {
     for (const url of [
       'data://,' + payload,
       'DATA://,' + payload,
+      ' \tDATA://,' + payload,
       'data:text/plain,http://example.com/' + payload,
     ]) {
       let fetchCalls = 0;

@@ -171,4 +171,48 @@ describe('HTTP data URL protocol handling', function () {
     });
     assert.strictEqual(response.data, 'payload');
   });
+
+  describe.each(['http', 'fetch'])('responseType json through the %s adapter', (adapter) => {
+    const payload = { name: 'caf\u00e9', list: [1, null] };
+    const json = JSON.stringify(payload);
+
+    it.each([
+      ['base64', ';base64,' + Buffer.from(json).toString('base64')],
+      ['percent-encoded', ',' + encodeURIComponent(json)],
+      ['BOM-prefixed', ';base64,' + Buffer.from('\ufeff' + json).toString('base64')],
+    ])('parses a %s body', async (_name, body) => {
+      const { data } = await axios.get('data:application/json' + body, {
+        adapter,
+        responseType: 'json',
+      });
+      assert.deepStrictEqual(data, payload);
+    });
+
+    it('returns invalid JSON as a string by default', async () => {
+      const { data } = await axios.get('data:text/plain,Hello', { adapter, responseType: 'json' });
+      assert.strictEqual(data, 'Hello');
+    });
+
+    it('rejects invalid JSON when silentJSONParsing is disabled', async () => {
+      await assert.rejects(
+        axios.get('data:text/plain,Hello', {
+          adapter,
+          responseType: 'json',
+          transitional: { silentJSONParsing: false },
+        }),
+        { code: 'ERR_BAD_RESPONSE' }
+      );
+    });
+  });
+
+  it.each([undefined, 'arraybuffer'])(
+    'keeps returning a Buffer from the HTTP adapter for responseType %s',
+    async (responseType) => {
+      const { data } = await axios.get('data:application/json,{}', {
+        adapter: 'http',
+        responseType,
+      });
+      assert.deepStrictEqual(data, Buffer.from('{}'));
+    }
+  );
 });

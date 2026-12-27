@@ -267,7 +267,7 @@ describe('core::dispatchRequest', () => {
   });
 
   describe('JSON parse failure on adapter resolution', () => {
-    it('rejects with AxiosError carrying response and status', async () => {
+    it('rejects with AxiosError carrying the request, response and status', async () => {
       const response = {
         data: '{bad json',
         status: 418,
@@ -287,6 +287,7 @@ describe('core::dispatchRequest', () => {
 
       assert.ok(thrown instanceof AxiosError, 'must be AxiosError');
       assert.strictEqual(thrown.code, AxiosError.ERR_BAD_RESPONSE);
+      assert.strictEqual(thrown.request, response.request);
       assert.strictEqual(thrown.response, response, 'error.response must be the original response');
       assert.strictEqual(thrown.status, 418, 'error.status must equal response status');
     });
@@ -317,7 +318,7 @@ describe('core::dispatchRequest', () => {
   });
 
   describe('JSON parse failure on adapter rejection', () => {
-    it('rejects with AxiosError carrying response and status (rejection path)', async () => {
+    it('preserves the request, response and status when wrapping the parse error', async () => {
       const response = {
         data: '{bad json',
         status: 500,
@@ -326,8 +327,13 @@ describe('core::dispatchRequest', () => {
         config: null,
         request: {},
       };
-      const reason = new AxiosError('Request failed', AxiosError.ERR_BAD_RESPONSE);
-      reason.response = response;
+      const reason = new AxiosError(
+        'Request failed',
+        AxiosError.ERR_BAD_RESPONSE,
+        null,
+        response.request,
+        response
+      );
       const config = baseConfig({ adapter: () => Promise.reject(reason) });
 
       let thrown;
@@ -338,6 +344,9 @@ describe('core::dispatchRequest', () => {
       }
 
       assert.ok(thrown instanceof AxiosError, 'must be AxiosError');
+      assert.ok(thrown.cause instanceof SyntaxError);
+      assert.strictEqual(thrown.code, AxiosError.ERR_BAD_RESPONSE);
+      assert.strictEqual(thrown.request, response.request);
       assert.strictEqual(thrown.response, response, 'error.response must be the original response');
       assert.strictEqual(thrown.status, 500, 'error.status must equal response status');
     });

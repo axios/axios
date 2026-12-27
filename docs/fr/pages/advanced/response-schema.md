@@ -74,7 +74,8 @@ La mesure commence juste avant qu'axios invoque l'adaptateur, après l'exécutio
 - Pour les réponses mises en mémoire tampon, la valeur inclut la réception du corps de la réponse.
 - Pour les réponses streamées (`responseType: "stream"` dans les adaptateurs HTTP et fetch), elle ne mesure que le temps jusqu'à ce que le stream soit disponible. La consommation ultérieure du stream, ou son échec, ne met pas à jour la valeur.
 - Il ne s'agit pas d'une décomposition DNS, TCP, TLS ou du temps jusqu'au premier octet, ni du temps de traitement côté serveur.
-- La valeur est un temps réel approximatif mesuré avec `Date.now()`. Les ajustements d'horloge vers l'arrière sont ramenés à `0`, mais les ajustements vers l'avant peuvent gonfler la valeur.
+- La valeur est mesurée avec l'horloge monotone `performance.now()` et arrondie à la milliseconde entière, de sorte que les ajustements de l'horloge système ne l'affectent pas. Cela permet aussi à axios de rester utilisable pendant le prérendu de Next.js avec les Cache Components, qui refuse la lecture de `Date.now()`.
+- Les runtimes sans `performance.now()` se rabattent sur `Date.now()`. Dans ce cas, les ajustements d'horloge vers l'arrière sont ramenés à `0`, mais les ajustements vers l'avant peuvent gonfler la valeur.
 
 axios définit `duration` sur chaque réponse produite par un adaptateur, en écrasant toute propriété `duration` déjà définie par un adaptateur personnalisé. La propriété est optionnelle dans les déclarations TypeScript afin que les adaptateurs personnalisés et les réponses construites manuellement n'aient pas à la fournir. Les erreurs sans réponse, comme les erreurs réseau, les délais d'attente dépassés et les annulations, n'ont pas de durée ; consultez [Gestion des erreurs](/fr/pages/advanced/error-handling#duree-de-la-reponse-en-cas-d-erreur).
 

@@ -73,7 +73,8 @@ console.log(response.duration); // 例如 128
 - 对于缓冲的响应，该值包含接收响应体的时间。
 - 对于流式响应（HTTP 和 fetch 适配器中的 `responseType: "stream"`），它只测量到流可用为止的时间。之后消费该流或流发生错误都不会更新该值。
 - 它不是 DNS、TCP、TLS 或首字节时间（TTFB）的细分，也不是服务器处理时间。
-- 该值是使用 `Date.now()` 测量的大致挂钟时间。时钟向后调整会被限制为 `0`，但向前调整可能会使该值偏大。
+- 该值使用单调时钟 `performance.now()` 测量并四舍五入为整毫秒，因此不受系统时钟调整的影响。这也使 axios 能在 Next.js 使用 Cache Components 进行预渲染时正常工作，因为该模式不允许读取 `Date.now()`。
+- 不支持 `performance.now()` 的运行时会回退到 `Date.now()`。在这种情况下，时钟向后调整会被限制为 `0`，但向前调整可能会使该值偏大。
 
 axios 会在适配器生成的每个响应上设置 `duration`，覆盖自定义适配器已设置的任何 `duration` 属性。该属性在 TypeScript 声明中是可选的，因此自定义适配器和手动构造的响应无需提供它。没有响应的错误（例如网络错误、超时和取消）没有耗时；参阅[错误处理](/zh/pages/advanced/error-handling#错误中的响应耗时)。
 

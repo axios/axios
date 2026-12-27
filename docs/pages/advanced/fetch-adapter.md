@@ -10,7 +10,7 @@ const instance = axios.create({
 });
 ```
 
-The adapter supports the same functionality as the `xhr` adapter, including upload and download progress capturing. It also supports additional response types such as `stream` and `formdata` (if supported by the environment).
+Upload progress requires request stream support and is reported only for methods other than `GET` and `HEAD` with a non-empty request body. Download progress requires response stream support and a readable response body. The adapter also supports additional response types such as `stream` and `formdata` (if supported by the environment).
 
 When `auth` is omitted, the fetch adapter can read HTTP Basic auth credentials from the request URL, for example `https://user:pass@example.com`. Percent-encoded URL credentials are decoded before the `Authorization` header is generated, and `auth` takes precedence over URL-embedded credentials.
 
@@ -87,6 +87,8 @@ When using a custom `fetch` function, you may also need to supply matching `Requ
 **Note:** Setting `Request` and `Response` to `null` will make it impossible for the fetch adapter to capture upload and download progress.
 :::
 
+To get the adapter function itself for a custom `fetch`, pass the same `env` to [`getAdapter`](/pages/advanced/api-reference#getadapter): `getAdapter('fetch', { env: { fetch: customFetch } })`.
+
 ### Arguments passed to a custom fetch
 
 When a `Request` constructor is available, axios calls your `fetch` with the fully resolved `Request` as the first argument and a filtered copy of `fetchOptions` as the second. The second argument keeps your own custom fields, but omits the fields axios manages through the `Request`: `method`, `headers`, `body`, `signal`, `duplex`, and `credentials`. Read those values from the `Request`:
@@ -116,6 +118,8 @@ axios wraps the response body in a tracked `ReadableStream<Uint8Array>` and pass
 - `responseType` is `'stream'` or `'response'` and the request uses a `signal`, `cancelToken`, or `timeout`.
 
 A custom `Response` constructor must accept that stream and forward it unchanged; otherwise size limits, progress, and cancellation tracking cannot work. The TypeScript signature of `env.Response` keeps its legacy body type for compatibility, so a constructor that type-checks is not guaranteed to support stream bodies at runtime.
+
+When axios builds the adapter, and `env.Response` is a function and the runtime provides `fetch` and `ReadableStream`, it reads `new Response('').body` once to detect response stream support, then calls `cancel()` on that body. A custom `Response` should therefore return a fresh body for each instance. A missing or failing `cancel()` is ignored and does not change the detected support.
 
 ```js
 class CustomResponse extends Response {

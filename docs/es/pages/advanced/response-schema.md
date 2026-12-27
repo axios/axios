@@ -74,7 +74,8 @@ La medición comienza justo antes de que axios invoque el adaptador, después de
 - En las respuestas almacenadas en búfer, el valor incluye la recepción del cuerpo de la respuesta.
 - En las respuestas en stream (`responseType: "stream"` en los adaptadores HTTP y fetch), solo mide el tiempo hasta que el stream está disponible. Consumir el stream más tarde, o que el stream falle, no actualiza el valor.
 - No es un desglose de DNS, TCP, TLS o tiempo hasta el primer byte, ni el tiempo de procesamiento del servidor.
-- El valor es un tiempo de reloj aproximado medido con `Date.now()`. Los ajustes del reloj hacia atrás se limitan a `0`, pero los ajustes hacia adelante pueden inflar el valor.
+- El valor se mide con el reloj monótono `performance.now()` y se redondea a milisegundos enteros, por lo que los ajustes del reloj del sistema no le afectan. Esto también permite usar axios mientras Next.js prerenderiza con Cache Components, que rechaza la lectura de `Date.now()`.
+- Los entornos de ejecución sin `performance.now()` recurren a `Date.now()`. En ese caso, los ajustes del reloj hacia atrás se limitan a `0`, pero los ajustes hacia adelante pueden inflar el valor.
 
 axios establece `duration` en cada respuesta producida por un adaptador, sobrescribiendo cualquier propiedad `duration` que un adaptador personalizado ya hubiera establecido. La propiedad es opcional en las declaraciones de TypeScript para que los adaptadores personalizados y las respuestas construidas manualmente no necesiten proporcionarla. Los errores que no tienen respuesta, como los errores de red, los tiempos de espera agotados y las cancelaciones, no tienen duración; consulta [Manejo de errores](/es/pages/advanced/error-handling#duracion-de-la-respuesta-en-errores).
 

@@ -342,8 +342,13 @@ console.log(obj);
 通过名称或名称数组解析并返回一个适配器函数。axios 在内部使用此函数为当前环境选择最合适的适配器。
 
 ```ts
-getAdapter(adapters: string | string[]): AxiosAdapter;
+getAdapter(
+  adapters: AxiosAdapterConfig | AxiosAdapterConfig[] | undefined,
+  config?: AxiosRequestConfig
+): AxiosAdapter;
 ```
+
+`adapters` 可以是适配器名称、适配器函数，或由二者组成的数组。可选的 `config` 会传给适配器的获取函数。内置的 `fetch` 适配器会从中读取 `env.fetch`、`env.Request`、`env.Response` 和 `env.Blob`；`config.env` 未设置的项会使用对应的全局实现，省略 `config` 时则全部使用全局实现。解析内置 `fetch` 适配器时不会使用其他请求字段，这些字段会在使用请求配置调用返回的适配器时生效。自定义适配器的获取函数可以检查传入的任意字段。类型声明接受 `undefined`，但在运行时，`undefined` 和未知的适配器名称都会抛出 `AxiosError`（`Unknown adapter`）。
 
 ```js
 import { getAdapter } from 'axios';
@@ -353,7 +358,14 @@ const fetchAdapter = getAdapter('fetch');
 
 // 按优先级列表获取最合适的适配器
 const adapter = getAdapter(['fetch', 'xhr', 'http']);
+
+// 获取绑定到自定义 fetch 实现的 fetch 适配器
+const customFetchAdapter = getAdapter('fetch', { env: { fetch: customFetch } });
 ```
+
+::: tip
+axios 会为 `env.fetch`、`env.Request`、`env.Response` 和 `env.Blob` 的每一种不同组合创建并缓存一个 fetch 适配器，因此请复用同一个 `customFetch` 引用，而不要在每次调用时传入新的函数。
+:::
 
 ### `mergeConfig`
 

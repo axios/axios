@@ -370,6 +370,8 @@ await client.get('http://localhost/pods', { socketPath: '/var/run/kubelet.sock' 
 
 An empty array (`allowedSocketPaths: []`) blocks all socket paths.
 
+Paths are compared after resolving `.` and `..` segments, without following symlinks, and the request connects to that normalized path. For example, `/run/link/../app.sock` is checked and connected as `/run/app.sock`, even when `link` is a symlinked directory. An absolute `socketPath` connects to its normalized absolute path. A relative `socketPath` connects to its resolved absolute path. Only when that exceeds the 103-byte Unix socket path limit does it connect to the path relative to the current working directory instead, and only if that path is shorter. That relative path is resolved against the working directory when the connection opens, so avoid changing the working directory while such requests are pending. Windows named pipes and Linux abstract socket names (with a leading `\0`) are compared and connected to exactly as given. Without `allowedSocketPaths`, `socketPath` is used as given.
+
 ### `transport`
 
 The `transport` property defines the transport to use for the request. This is useful for making requests over a different protocol, such as `http2`.
@@ -470,7 +472,7 @@ The `transitional` property allows you to enable or disable certain transitional
   :::
 
 - `forcedJSONParsing`: Forces axios to parse the response string as JSON even if `responseType` is not `'json'`.
-- `clarifyTimeoutError`: Clarifies the error message when a request times out. This is useful when you are debugging timeout issues.
+- `clarifyTimeoutError`: Set to `true` to use `ETIMEDOUT` for timeouts in the `http` and `xhr` adapters. They use `ECONNABORTED` by default. The `fetch` adapter uses `ETIMEDOUT` regardless of this setting.
 - `validateStatusUndefinedResolves`: If set to `true` _(default)_, explicit `validateStatus: undefined` resolves every response status for backward compatibility. Set to `false` to treat explicit `undefined` as if `validateStatus` was omitted, so axios uses the configured/default validator. Use `validateStatus: null` or a validator that returns `true` when you intentionally want all statuses to resolve.
 - `advertiseZstdAcceptEncoding`: When set to `true`, axios adds `zstd` to the default `Accept-Encoding` request header when the current Node.js runtime supports zstd decompression. zstd responses are still decompressed automatically when supported and `decompress` is `true`.
 - `legacyInterceptorReqResOrdering`: When set to true we will use the legacy interceptor request/response ordering.

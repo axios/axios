@@ -10,7 +10,7 @@ const instance = axios.create({
 });
 ```
 
-该适配器支持与 `xhr` 适配器相同的功能，包括上传和下载进度捕获，还支持额外的响应类型，如 `stream` 和 `formdata`（如果环境支持）。
+跟踪上传进度需要环境支持请求流，且仅对 `GET` 和 `HEAD` 以外、请求体非空的请求报告。跟踪下载进度需要环境支持响应流，且响应体可读。该适配器还支持额外的响应类型，如 `stream` 和 `formdata`（如果环境支持）。
 
 当省略 `auth` 时，fetch 适配器可以从请求 URL 中读取 HTTP Basic 认证凭据，例如 `https://user:pass@example.com`。生成 `Authorization` 请求头前会先解码 URL 中经过百分号编码的凭据，并且 `auth` 优先于 URL 中的凭据。
 
@@ -87,6 +87,8 @@ console.log(response.status, response.headers.get('location'));
 **注意：** 将 `Request` 和 `Response` 设置为 `null` 后，fetch 适配器将无法捕获上传和下载进度。
 :::
 
+如需为自定义 `fetch` 获取适配器函数本身，请将相同的 `env` 传给 [`getAdapter`](/zh/pages/advanced/api-reference#getadapter)：`getAdapter('fetch', { env: { fetch: customFetch } })`。
+
 ### 传递给自定义 fetch 的参数
 
 当 `Request` 构造函数可用时，axios 调用你的 `fetch` 时会将完全解析后的 `Request` 作为第一个参数，将经过过滤的 `fetchOptions` 副本作为第二个参数。第二个参数会保留你自己的自定义字段，但会省略 axios 通过 `Request` 管理的字段：`method`、`headers`、`body`、`signal`、`duplex` 和 `credentials`。请从 `Request` 中读取这些值：
@@ -116,6 +118,8 @@ const instance = axios.create({
 - `responseType` 为 `'stream'` 或 `'response'`，且请求使用了 `signal`、`cancelToken` 或 `timeout`。
 
 自定义 `Response` 构造函数必须接受该流并原样转发；否则大小限制、进度和取消跟踪都无法生效。为保持兼容，`env.Response` 的 TypeScript 签名保留了旧版的响应体类型，因此能通过类型检查的构造函数并不保证在运行时支持流式响应体。
+
+axios 在构建适配器时，如果 `env.Response` 是函数且运行环境提供 `fetch` 和 `ReadableStream`，会读取一次 `new Response('').body` 来检测是否支持响应流，然后对该响应体调用 `cancel()`。因此，自定义 `Response` 应为每个实例返回新的响应体。缺少 `cancel()` 或调用失败都会被忽略，不会改变检测结果。
 
 ```js
 class CustomResponse extends Response {

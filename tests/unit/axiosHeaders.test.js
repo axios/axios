@@ -201,6 +201,38 @@ describe('AxiosHeaders', () => {
       }
     );
 
+    runIfNode18OrHigher('should store a single set-cookie value from Headers as an array', () => {
+      const nativeHeaders = new Headers([
+        ['set-cookie', 'session=abc; Path=/'],
+        ['content-type', 'text/plain'],
+      ]);
+
+      const headers = new AxiosHeaders(nativeHeaders);
+
+      assert.deepStrictEqual(headers.get('set-cookie'), ['session=abc; Path=/']);
+      assert.strictEqual(headers.get('content-type'), 'text/plain');
+    });
+
+    it('should store a single set-cookie value from an iterable as an array in any case', () => {
+      const headers = new AxiosHeaders(new Map([['Set-Cookie', 'session=abc; Path=/']]));
+
+      assert.deepStrictEqual(headers.get('set-cookie'), ['session=abc; Path=/']);
+    });
+
+    it('should not nest an iterable set-cookie value that is already an array', () => {
+      const headers = new AxiosHeaders([['set-cookie', ['session=abc', 'theme=dark']]]);
+
+      assert.deepStrictEqual(headers.get('set-cookie'), ['session=abc', 'theme=dark']);
+    });
+
+    it('should keep false and null set-cookie values from an iterable', () => {
+      const disabled = new AxiosHeaders(new Map([['set-cookie', false]]));
+      const cleared = new AxiosHeaders(new Map([['set-cookie', null]]));
+
+      assert.strictEqual(disabled.get('set-cookie'), false);
+      assert.strictEqual(cleared.get('set-cookie'), null);
+    });
+
     it('should sanitize invalid characters in header value', () => {
       const headers = new AxiosHeaders();
 

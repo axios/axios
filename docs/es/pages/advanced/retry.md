@@ -88,9 +88,12 @@ api.interceptors.response.use(
     config._retryCount += 1;
 
     const retryAfterHeader = error.response.headers["retry-after"];
-    const waitMs = retryAfterHeader
-      ? parseFloat(retryAfterHeader) * 1000  // header is in seconds
-      : 1000;                                // default to 1 second
+    const retryAfterSeconds = Number(retryAfterHeader);
+    const waitMs = !retryAfterHeader
+      ? 1000 // default to 1 second
+      : Number.isNaN(retryAfterSeconds)
+        ? Math.max(0, Date.parse(retryAfterHeader) - Date.now()) // HTTP-date
+        : retryAfterSeconds * 1000; // header is in seconds
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);

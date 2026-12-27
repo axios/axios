@@ -20,6 +20,8 @@
 
 ## Documentation
 
+- **Retry-After HTTP-date in rate-limit examples:** Updated the `429` retry examples in the English, Spanish, French, and Chinese advanced guides so `Retry-After` accepts both delay-seconds and an HTTP-date instead of parsing the header as seconds only, which passed `NaN` to `setTimeout` for a valid date. Documentation only; no runtime, public API, or type changes. ([#11656](https://github.com/axios/axios/issues/11656))
+
 - **Dead links in migration and upgrade guides:** Removed the "Migration Tools" links from `MIGRATION_GUIDE.md`; `axios/axios-migration-codemod` and `axios/eslint-plugin-axios` do not exist and both links returned 404. The English, Spanish, French, and Chinese upgrade guides told readers to report uncovered breaking changes on `github.com/axios/docs`, which also returns 404 now that the docs live in this repository, and to use a `breaking change` label that does not exist; they now link to the axios issue tracker. Documentation only; no runtime, public API, or type compatibility changes. ([#11458](https://github.com/axios/axios/pull/11458))
 
 - **AngularJS link:** The README's "Credits" sentence now links AngularJS to `https://docs.angularjs.org/` instead of `https://angularjs.org/`, which returns 404. Documentation only; no runtime, public API, or type changes. ([#11545](https://github.com/axios/axios/issues/11545), [#11546](https://github.com/axios/axios/pull/11546))

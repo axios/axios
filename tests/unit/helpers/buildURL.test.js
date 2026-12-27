@@ -2,6 +2,13 @@ import { describe, it, expect, vi } from 'vitest';
 import buildURL, { encode } from '../../../lib/helpers/buildURL.js';
 
 describe('helpers::buildURL', () => {
+  it('encodes plain and escaped components together without decoding literal escapes', () => {
+    expect(buildURL('/foo', { id: 42, ref: 'a_b-1', q: '%20 a:b' })).toBe(
+      '/foo?id=42&ref=a_b-1&q=%2520+a:b'
+    );
+    expect(() => encode('\uD800')).toThrow(URIError);
+  });
+
   it('should support null params', () => {
     expect(buildURL('/foo')).toEqual('/foo');
   });

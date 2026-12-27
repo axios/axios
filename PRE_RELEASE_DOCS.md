@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### BigInt values in `AxiosError#toJSON()` config snapshots
+
+- **Change:** The config snapshot converts primitive `bigint` values to decimal strings.
+- **Source:** “BigInt values in AxiosError config snapshots” in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** The `toJSON` examples in the README “Handling Errors” section and `docs/pages/advanced/error-handling.md`.
+- **Required content:** Explain that `error.toJSON()` preserves the full digits of bigint parameters as strings. Redacted keys stay masked and the live `error.config` retains the original values.
+- **Examples:** For `params: { id: 9007199254740993n }`, `error.toJSON().config.params.id` is `'9007199254740993'`.
+- **Notes:** Conversion applies only to values visited by the config serializer. Custom `toJSON()` methods remain responsible for returning JSON-safe values.
+
 ### Agents in `AxiosError#toJSON()` snapshots
 
 - **Change:** `AxiosError#toJSON()` replaces Node agents in the config snapshot with a `[ClassName]` label instead of serializing them.

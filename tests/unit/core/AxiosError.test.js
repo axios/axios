@@ -40,6 +40,23 @@ describe('core::AxiosError', () => {
     expect(json.response).toBeUndefined();
   });
 
+  it.each([
+    [{}, '42'],
+    [{ redact: ['token'] }, '[REDACTED ****]'],
+  ])('serializes bigint config values as strings with %j', (options, expectedToken) => {
+    const params = { id: 9007199254740993n, ids: [0n, -1n], token: 42n, page: 1 };
+    const error = new AxiosError('Boom!', 'ERR_BAD_REQUEST', { params, ...options });
+
+    expect(JSON.parse(JSON.stringify(error)).config.params).toEqual({
+      id: '9007199254740993',
+      ids: ['0', '-1'],
+      token: expectedToken,
+      page: 1,
+    });
+    expect(error.config.params.id).toBe(9007199254740993n);
+    expect(error.config.params.token).toBe(42n);
+  });
+
   describe('toJSON serializeErrorResponse via config.serializeErrorResponse', () => {
     it('includes a plain response snapshot when opted in', () => {
       const request = { path: '/foo' };

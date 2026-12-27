@@ -89,6 +89,28 @@ describe('utils', () => {
     });
 
     describe('replacer', () => {
+      it('applies the replacer through an inherited non-callable toJSON', () => {
+        const source = Object.create({ toJSON: false });
+        source.id = 42n;
+
+        assert.deepStrictEqual(utils.toJSONObject(source, String), { id: '42' });
+      });
+
+      it('leaves a toJSON getter for JSON.stringify to read once', () => {
+        let reads = 0;
+        const source = {
+          get toJSON() {
+            reads++;
+            return () => 'custom';
+          },
+        };
+
+        const result = utils.toJSONObject(source);
+        assert.strictEqual(reads, 0);
+        assert.strictEqual(JSON.stringify(result), '"custom"');
+        assert.strictEqual(reads, 1);
+      });
+
       it('should pass each child value and its key through a replacer function', () => {
         const calls = [];
         const result = utils.toJSONObject(

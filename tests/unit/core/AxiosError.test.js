@@ -57,6 +57,32 @@ describe('core::AxiosError', () => {
     expect(error.config.params.token).toBe(42n);
   });
 
+  it('serializes nested bigints when toJSON is a query parameter', () => {
+    const params = { toJSON: 'field', order: { id: 9007199254740993n } };
+    const error = new AxiosError('Boom!', 'ERR_BAD_REQUEST', { params });
+
+    expect(JSON.parse(JSON.stringify(error)).config.params).toEqual({
+      toJSON: 'field',
+      order: { id: '9007199254740993' },
+    });
+  });
+
+  it('redacts class fields when a non-callable toJSON shadows a method', () => {
+    class Params {
+      toJSON() {
+        return 'unused';
+      }
+    }
+    const params = Object.assign(new Params(), { toJSON: null, id: 1n, token: 2n });
+    const error = new AxiosError('Boom!', 'ERR_BAD_REQUEST', { params, redact: ['token'] });
+
+    expect(JSON.parse(JSON.stringify(error)).config.params).toEqual({
+      toJSON: null,
+      id: '1',
+      token: '[REDACTED ****]',
+    });
+  });
+
   describe('toJSON serializeErrorResponse via config.serializeErrorResponse', () => {
     it('includes a plain response snapshot when opted in', () => {
       const request = { path: '/foo' };

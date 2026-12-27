@@ -72,7 +72,7 @@ api.interceptors.response.use(
 
 ## 响应 429（限流）时使用 Retry-After
 
-当服务器返回 `429 Too Many Requests` 时，通常会在响应头中包含 `Retry-After` 字段，明确告知你需要等待多长时间：
+当服务器返回 `429 Too Many Requests` 时，通常会在响应头中包含 `Retry-After` 字段，明确告知你需要等待多长时间。该字段可以是秒数或 HTTP 日期：
 
 ```js
 api.interceptors.response.use(
@@ -87,13 +87,15 @@ api.interceptors.response.use(
 
     config._retryCount += 1;
 
-    const retryAfterHeader = error.response.headers["retry-after"];
+    const retryAfterHeader = error.response.headers["retry-after"] ?? "";
     const retryAfterSeconds = Number(retryAfterHeader);
-    const waitMs = !retryAfterHeader
-      ? 1000 // default to 1 second
-      : Number.isNaN(retryAfterSeconds)
-        ? Math.max(0, Date.parse(retryAfterHeader) - Date.now()) // HTTP-date
-        : retryAfterSeconds * 1000; // header is in seconds
+    let waitMs = 1000; // default to 1 second
+    if (/^\d+$/.test(retryAfterHeader) && Number.isFinite(retryAfterSeconds)) {
+      waitMs = retryAfterSeconds * 1000; // header is in seconds
+    } else if (retryAfterHeader && Number.isNaN(retryAfterSeconds)) {
+      const retryAt = Date.parse(retryAfterHeader); // HTTP-date
+      if (!Number.isNaN(retryAt)) waitMs = Math.max(0, retryAt - Date.now());
+    }
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);

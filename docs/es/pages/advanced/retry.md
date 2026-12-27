@@ -72,7 +72,7 @@ api.interceptors.response.use(
 
 ## Reintento en 429 (límite de tasa) con Retry-After
 
-Cuando el servidor responde con `429 Too Many Requests`, a menudo incluye un encabezado `Retry-After` que indica exactamente cuánto tiempo esperar:
+Cuando el servidor responde con `429 Too Many Requests`, a menudo incluye un encabezado `Retry-After` que indica exactamente cuánto tiempo esperar. El encabezado puede ser una cantidad de segundos o una fecha HTTP:
 
 ```js
 api.interceptors.response.use(
@@ -87,13 +87,15 @@ api.interceptors.response.use(
 
     config._retryCount += 1;
 
-    const retryAfterHeader = error.response.headers["retry-after"];
+    const retryAfterHeader = error.response.headers["retry-after"] ?? "";
     const retryAfterSeconds = Number(retryAfterHeader);
-    const waitMs = !retryAfterHeader
-      ? 1000 // default to 1 second
-      : Number.isNaN(retryAfterSeconds)
-        ? Math.max(0, Date.parse(retryAfterHeader) - Date.now()) // HTTP-date
-        : retryAfterSeconds * 1000; // header is in seconds
+    let waitMs = 1000; // default to 1 second
+    if (/^\d+$/.test(retryAfterHeader) && Number.isFinite(retryAfterSeconds)) {
+      waitMs = retryAfterSeconds * 1000; // header is in seconds
+    } else if (retryAfterHeader && Number.isNaN(retryAfterSeconds)) {
+      const retryAt = Date.parse(retryAfterHeader); // HTTP-date
+      if (!Number.isNaN(retryAt)) waitMs = Math.max(0, retryAt - Date.now());
+    }
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);

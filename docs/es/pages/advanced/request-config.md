@@ -280,7 +280,7 @@ La propiedad `redact` es un arreglo opcional de nombres de claves de configuraci
 
 La coincidencia recorre objetos planos (incluso los que definen `toJSON()`), arreglos, instancias de clases y `AxiosHeaders`, que primero se convierte en un objeto plano. Cualquier otro objeto que tenga un método `toJSON()`, como un objeto `URL` o una instancia de clase que define `toJSON()`, se serializa tal cual y su contenido no se examina. Además, `redact` solo compara nombres de claves, por lo que las credenciales dentro de una cadena de URL, como `url: 'http://user:pass@example.com'`, no se enmascaran. Para enmascarar un valor completo, incluye su clave padre, por ejemplo `redact: ['auth', 'proxy']`.
 
-Los agentes de Node se reemplazan por una etiqueta como `[Agent]` en lugar de recorrerse, y el valor de una clave enmascarada no se lee al serializar la configuración. Consulta [Manejo de errores](/es/pages/advanced/error-handling).
+Los agentes de Node se reemplazan por una etiqueta como `[Agent]` en lugar de recorrerse, y el valor de una clave de objeto enmascarada no se lee al serializar la configuración. `AxiosHeaders` y algunos otros valores son excepciones. Consulta [Manejo de errores](/es/pages/advanced/error-handling).
 
 `redact` solo afecta a la serialización del error. No modifica los datos de la solicitud, los encabezados ni el objeto de configuración original.
 

@@ -98,24 +98,31 @@ axios.get("/user/12345", {
 });
 ```
 
-`toJSON()` does not read the value of a redacted key when it serializes the config, so a getter on that key does not run. The exceptions are `redact` and `serializeErrorResponse`, which `toJSON()` must read to know what to do. In a response snapshot, getters on masked keys nested in `headers` or `data` still run.
+When it serializes the config, `toJSON()` masks a matching object key without reading its value, so a getter on that key does not run. The exceptions are:
+
+- `redact` and `serializeErrorResponse`, which `toJSON()` must read to know what to do.
+- Headers in an `AxiosHeaders` object, which is converted to a plain object before its keys are masked.
+- Array elements. Array indexes in the config are not matched, so `redact: ['0']` does not mask the first element of an array.
+- The contents of objects that are serialized as-is because they have a `toJSON()` method.
+
+In a response snapshot, getters on masked keys nested in `headers` or `data` still run.
 
 Node agents in the config appear as a label such as `[Agent]` or `[HttpsProxyAgent]` instead of their fields, because walking the socket pool of an agent in use could produce huge output or exhaust the heap. The label replaces:
 
-- Class instances without a `toJSON()` method under an `httpAgent` or `httpsAgent` key, at any depth.
+- Class instances under an `httpAgent` or `httpsAgent` key, at any depth, except `RegExp`, `URLSearchParams`, and values with a `toJSON()` method.
 - Any other reference to the agent set on `config.httpAgent` or `config.httpsAgent`.
 - Class instances without a `toJSON()` method that have the shape of a Node agent (an `addRequest()` method and own `sockets`, `freeSockets`, and `requests` data properties), such as an agent reached through a response stream sent as `data`.
 
 Under the agent keys, plain objects, arrays, `Date`, `RegExp`, and `URLSearchParams` values, and values with a `toJSON()` method, keep their usual serialization. If you need agent details in your logs, read them from the agent directly.
 
 ```js
-import http from 'node:http';
+import https from 'node:https';
 import axios from 'axios';
 
 try {
-  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
+  await axios.get('https://example.com/user/12345', { httpsAgent: new https.Agent() });
 } catch (error) {
-  console.log(error.toJSON().config.httpAgent); // '[Agent]'
+  console.log(error.toJSON().config.httpsAgent); // '[Agent]'
 }
 ```
 
@@ -179,7 +186,7 @@ If a body cannot be read, `data` or the whole `response` is left out and `toJSON
 The snapshot has no size limit of its own. Set [`maxContentLength`](/pages/advanced/request-config#maxcontentlength) to bound the response body, and note that enforcement depends on the adapter:
 
 - The Node.js HTTP adapter enforces it.
-- The fetch adapter enforces it when it can determine the size: from a declared `Content-Length`, by measuring the body as it reads it, from the length of a `data:` URL, or, in environments without response stream support, from the body after reading it.
+- The fetch adapter enforces it when it can determine the size: from a declared `Content-Length`, by measuring the body as it reads it, from the estimated decoded size of a `data:` URL, or, in environments without response stream support, from the body after reading it.
 - The XHR adapter does not enforce it, so the snapshot body has no size bound in browsers that use XHR.
 
 A value reached through several properties is copied once per property, as `JSON.stringify` does. Data from a custom `transformResponse` that reuses objects heavily can therefore produce a large snapshot.

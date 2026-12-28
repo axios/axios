@@ -96,24 +96,31 @@ axios.get("/user/12345", {
 });
 ```
 
-`toJSON()` 在序列化配置时不会读取被脱敏键的值，因此该键上的 getter 不会执行。`redact` 和 `serializeErrorResponse` 除外，因为 `toJSON()` 必须读取它们才能确定如何处理。在响应快照中，嵌套在 `headers` 或 `data` 内的被脱敏键，其 getter 仍会执行。
+序列化配置时，`toJSON()` 会直接对匹配的对象键进行脱敏，而不读取其值，因此该键上的 getter 不会执行。以下情况除外：
+
+- `redact` 和 `serializeErrorResponse`，因为 `toJSON()` 必须读取它们才能确定如何处理。
+- `AxiosHeaders` 对象中的请求头，因为该对象会先被转换为普通对象，然后才对其键进行脱敏。
+- 数组元素。配置中的数组索引不参与匹配，因此 `redact: ['0']` 不会对数组的第一个元素进行脱敏。
+- 因带有 `toJSON()` 方法而按原样序列化的对象，其内容仍会被读取。
+
+在响应快照中，嵌套在 `headers` 或 `data` 内的被脱敏键，其 getter 仍会执行。
 
 配置中的 Node agent 会显示为 `[Agent]` 或 `[HttpsProxyAgent]` 之类的标签，而不是其字段，因为遍历正在使用的 agent 的套接字池可能会产生极大的输出，甚至耗尽堆内存。以下内容会被替换为标签：
 
-- 任意深度上位于 `httpAgent` 或 `httpsAgent` 键下、且没有 `toJSON()` 方法的类实例。
+- 任意深度上位于 `httpAgent` 或 `httpsAgent` 键下的类实例，但 `RegExp`、`URLSearchParams` 以及带有 `toJSON()` 方法的值除外。
 - 对 `config.httpAgent` 或 `config.httpsAgent` 上所设 agent 的任何其他引用。
 - 没有 `toJSON()` 方法、但具有 Node agent 结构的类实例（具有 `addRequest()` 方法，以及自有数据属性 `sockets`、`freeSockets` 和 `requests`），例如通过作为 `data` 发送的响应流访问到的 agent。
 
 在 agent 键下，普通对象、数组、`Date`、`RegExp` 和 `URLSearchParams` 值，以及带有 `toJSON()` 方法的值，仍按原有方式序列化。如果需要在日志中记录 agent 的详细信息，请直接从 agent 读取。
 
 ```js
-import http from 'node:http';
+import https from 'node:https';
 import axios from 'axios';
 
 try {
-  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
+  await axios.get('https://example.com/user/12345', { httpsAgent: new https.Agent() });
 } catch (error) {
-  console.log(error.toJSON().config.httpAgent); // '[Agent]'
+  console.log(error.toJSON().config.httpsAgent); // '[Agent]'
 }
 ```
 
@@ -177,7 +184,7 @@ try {
 快照本身没有大小限制。请设置 [`maxContentLength`](/zh/pages/advanced/request-config#maxcontentlength) 来限制响应体大小，并注意该限制是否生效取决于适配器：
 
 - Node.js HTTP 适配器会执行该限制。
-- fetch 适配器在能够确定大小时执行该限制：根据已声明的 `Content-Length`、在读取响应体时测量、根据 `data:` URL 的长度，或在不支持响应流的环境中根据读取完成后的响应体。
+- fetch 适配器在能够确定大小时执行该限制：根据已声明的 `Content-Length`、在读取响应体时测量、根据 `data:` URL 解码后的估算大小，或在不支持响应流的环境中根据读取完成后的响应体。
 - XHR 适配器不执行该限制，因此在使用 XHR 的浏览器中，快照的响应体没有大小上限。
 
 与 `JSON.stringify` 一样，通过多个属性访问到的同一个值会按属性各复制一次。因此，如果自定义 `transformResponse` 生成的数据大量复用对象，快照可能会很大。

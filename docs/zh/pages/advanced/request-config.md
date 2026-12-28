@@ -280,7 +280,7 @@ axios.get('/user', { withCredentials: true, withXSRFToken: true });
 
 匹配会遍历普通对象（即使它定义了 `toJSON()`）、数组、类实例以及 `AxiosHeaders`（会先被转换为普通对象）。其他带有 `toJSON()` 方法的对象（例如 `URL` 对象，或定义了 `toJSON()` 的类实例）会按原样序列化，其内容不会被扫描。此外，`redact` 只匹配键名，因此 URL 字符串中的凭据（例如 `url: 'http://user:pass@example.com'`）不会被脱敏。如需脱敏整个值，请列出它的父级键，例如 `redact: ['auth', 'proxy']`。
 
-Node agent 会被替换为 `[Agent]` 之类的标签，而不会被遍历；序列化配置时不会读取被脱敏键的值。参阅[错误处理](/zh/pages/advanced/error-handling)。
+Node agent 会被替换为 `[Agent]` 之类的标签，而不会被遍历；序列化配置时不会读取被脱敏的对象键的值，但 `AxiosHeaders` 和少数其他值除外。参阅[错误处理](/zh/pages/advanced/error-handling)。
 
 `redact` 仅影响错误序列化，不会修改请求数据、请求头或原始配置对象。
 

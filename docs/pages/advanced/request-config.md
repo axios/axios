@@ -280,7 +280,7 @@ The `redact` property is an optional array of config key names to mask when an `
 
 Matching walks plain objects (even ones that define `toJSON()`), arrays, class instances, and `AxiosHeaders`, which is converted to a plain object first. Any other object that has a `toJSON()` method, such as a `URL` object or a class instance that defines `toJSON()`, is serialized as-is, and its contents are not scanned. `redact` also matches key names only, so credentials inside a URL string, such as `url: 'http://user:pass@example.com'`, are not masked. To mask a whole value, list its parent key, for example `redact: ['auth', 'proxy']`.
 
-Node agents are replaced with a label such as `[Agent]` instead of being walked, and the value of a redacted key is not read while the config is serialized. See [Error handling](/pages/advanced/error-handling).
+Node agents are replaced with a label such as `[Agent]` instead of being walked, and the value of a redacted object key is not read while the config is serialized. `AxiosHeaders` and a few other values are exceptions. See [Error handling](/pages/advanced/error-handling).
 
 `redact` only affects error serialization. It does not change request data, headers, or the original config object.
 

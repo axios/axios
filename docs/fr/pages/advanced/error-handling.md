@@ -98,24 +98,31 @@ axios.get("/user/12345", {
 });
 ```
 
-`toJSON()` ne lit pas la valeur d'une clé masquée lorsqu'elle sérialise la configuration : un getter défini sur cette clé n'est donc pas exécuté. Les exceptions sont `redact` et `serializeErrorResponse`, que `toJSON()` doit lire pour savoir quoi faire. Dans un instantané de la réponse, les getters des clés masquées imbriquées dans `headers` ou `data` sont tout de même exécutés.
+Lorsqu'elle sérialise la configuration, `toJSON()` masque une clé d'objet correspondante sans lire sa valeur : un getter défini sur cette clé n'est donc pas exécuté. Les exceptions sont :
+
+- `redact` et `serializeErrorResponse`, que `toJSON()` doit lire pour savoir quoi faire.
+- Les en-têtes d'un objet `AxiosHeaders`, qui est converti en objet simple avant que ses clés soient masquées.
+- Les éléments des tableaux. Les index des tableaux de la configuration ne sont pas comparés : `redact: ['0']` ne masque donc pas le premier élément d'un tableau.
+- Le contenu des objets sérialisés tels quels parce qu'ils ont une méthode `toJSON()`.
+
+Dans un instantané de la réponse, les getters des clés masquées imbriquées dans `headers` ou `data` sont tout de même exécutés.
 
 Les agents Node présents dans la configuration apparaissent sous forme d'étiquette, comme `[Agent]` ou `[HttpsProxyAgent]`, au lieu de leurs champs, car parcourir le pool de sockets d'un agent en cours d'utilisation pouvait produire une sortie énorme ou épuiser la mémoire. L'étiquette remplace :
 
-- Les instances de classe sans méthode `toJSON()` sous une clé `httpAgent` ou `httpsAgent`, à n'importe quelle profondeur.
+- Les instances de classe sous une clé `httpAgent` ou `httpsAgent`, à n'importe quelle profondeur, sauf `RegExp`, `URLSearchParams` et les valeurs dotées d'une méthode `toJSON()`.
 - Toute autre référence à l'agent défini dans `config.httpAgent` ou `config.httpsAgent`.
 - Les instances de classe sans méthode `toJSON()` qui ont la forme d'un agent Node (une méthode `addRequest()` et des propriétés de données propres `sockets`, `freeSockets` et `requests`), comme un agent atteint via un flux de réponse envoyé comme `data`.
 
 Sous les clés d'agent, les objets simples, les tableaux, les valeurs `Date`, `RegExp` et `URLSearchParams`, ainsi que les valeurs dotées d'une méthode `toJSON()`, conservent leur sérialisation habituelle. Si vous avez besoin des détails de l'agent dans vos logs, lisez-les directement sur l'agent.
 
 ```js
-import http from 'node:http';
+import https from 'node:https';
 import axios from 'axios';
 
 try {
-  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
+  await axios.get('https://example.com/user/12345', { httpsAgent: new https.Agent() });
 } catch (error) {
-  console.log(error.toJSON().config.httpAgent); // '[Agent]'
+  console.log(error.toJSON().config.httpsAgent); // '[Agent]'
 }
 ```
 
@@ -179,7 +186,7 @@ Si un corps ne peut pas être lu, `data` ou l'ensemble de `response` est omis et
 L'instantané n'a pas de limite de taille propre. Définissez [`maxContentLength`](/fr/pages/advanced/request-config#maxcontentlength) pour borner le corps de la réponse, en sachant que son application dépend de l'adaptateur :
 
 - L'adaptateur HTTP Node.js l'applique.
-- L'adaptateur fetch l'applique lorsqu'il peut déterminer la taille : à partir d'un `Content-Length` déclaré, en mesurant le corps pendant sa lecture, à partir de la longueur d'une URL `data:` ou, dans les environnements sans prise en charge des flux de réponse, à partir du corps une fois lu.
+- L'adaptateur fetch l'applique lorsqu'il peut déterminer la taille : à partir d'un `Content-Length` déclaré, en mesurant le corps pendant sa lecture, à partir de la taille décodée estimée d'une URL `data:` ou, dans les environnements sans prise en charge des flux de réponse, à partir du corps une fois lu.
 - L'adaptateur XHR ne l'applique pas : le corps de l'instantané n'a donc aucune limite de taille dans les navigateurs qui utilisent XHR.
 
 Une valeur atteinte par plusieurs propriétés est copiée une fois par propriété, comme le fait `JSON.stringify`. Les données d'un `transformResponse` personnalisé qui réutilise beaucoup les mêmes objets peuvent donc produire un instantané volumineux.

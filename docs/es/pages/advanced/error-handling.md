@@ -98,24 +98,31 @@ axios.get("/user/12345", {
 });
 ```
 
-`toJSON()` no lee el valor de una clave incluida en `redact` al serializar la configuración, por lo que no se ejecuta ningún getter en esa clave. Las excepciones son `redact` y `serializeErrorResponse`, que `toJSON()` debe leer para saber qué hacer. En una instantánea de la respuesta, los getters de las claves enmascaradas anidadas en `headers` o `data` sí se ejecutan.
+Al serializar la configuración, `toJSON()` enmascara una clave de objeto coincidente sin leer su valor, por lo que no se ejecuta ningún getter en esa clave. Las excepciones son:
+
+- `redact` y `serializeErrorResponse`, que `toJSON()` debe leer para saber qué hacer.
+- Los encabezados de un objeto `AxiosHeaders`, que se convierte en un objeto plano antes de enmascarar sus claves.
+- Los elementos de los arreglos. Los índices de los arreglos de la configuración no se comparan, por lo que `redact: ['0']` no enmascara el primer elemento de un arreglo.
+- El contenido de los objetos que se serializan tal cual porque tienen un método `toJSON()`.
+
+En una instantánea de la respuesta, los getters de las claves enmascaradas anidadas en `headers` o `data` sí se ejecutan.
 
 Los agentes de Node en la configuración aparecen como una etiqueta, por ejemplo `[Agent]` o `[HttpsProxyAgent]`, en lugar de sus campos, porque recorrer el grupo de sockets de un agente en uso podía producir una salida enorme o agotar la memoria. La etiqueta reemplaza:
 
-- Las instancias de clases sin método `toJSON()` bajo una clave `httpAgent` o `httpsAgent`, a cualquier profundidad.
+- Las instancias de clases bajo una clave `httpAgent` o `httpsAgent`, a cualquier profundidad, excepto `RegExp`, `URLSearchParams` y los valores con un método `toJSON()`.
 - Cualquier otra referencia al agente establecido en `config.httpAgent` o `config.httpsAgent`.
 - Las instancias de clases sin método `toJSON()` que tienen la forma de un agente de Node (un método `addRequest()` y propiedades de datos propias `sockets`, `freeSockets` y `requests`), como un agente al que se llega a través de un stream de respuesta enviado como `data`.
 
 Bajo las claves de agente, los objetos planos, los arreglos, los valores `Date`, `RegExp` y `URLSearchParams`, y los valores con un método `toJSON()` conservan su serialización habitual. Si necesitas detalles del agente en tus logs, léelos directamente del agente.
 
 ```js
-import http from 'node:http';
+import https from 'node:https';
 import axios from 'axios';
 
 try {
-  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
+  await axios.get('https://example.com/user/12345', { httpsAgent: new https.Agent() });
 } catch (error) {
-  console.log(error.toJSON().config.httpAgent); // '[Agent]'
+  console.log(error.toJSON().config.httpsAgent); // '[Agent]'
 }
 ```
 
@@ -179,7 +186,7 @@ Si un cuerpo no se puede leer, se omite `data` o toda la `response`, y `toJSON()
 La instantánea no tiene un límite de tamaño propio. Establece [`maxContentLength`](/es/pages/advanced/request-config#maxcontentlength) para acotar el cuerpo de la respuesta, y ten en cuenta que su aplicación depende del adaptador:
 
 - El adaptador HTTP de Node.js lo aplica.
-- El adaptador fetch lo aplica cuando puede determinar el tamaño: a partir de un `Content-Length` declarado, midiendo el cuerpo mientras lo lee, a partir de la longitud de una URL `data:` o, en entornos sin soporte para streams de respuesta, a partir del cuerpo ya leído.
+- El adaptador fetch lo aplica cuando puede determinar el tamaño: a partir de un `Content-Length` declarado, midiendo el cuerpo mientras lo lee, a partir del tamaño decodificado estimado de una URL `data:` o, en entornos sin soporte para streams de respuesta, a partir del cuerpo ya leído.
 - El adaptador XHR no lo aplica, por lo que el cuerpo de la instantánea no tiene límite de tamaño en los navegadores que usan XHR.
 
 Un valor al que se llega por varias propiedades se copia una vez por propiedad, igual que hace `JSON.stringify`. Por eso, los datos de un `transformResponse` personalizado que reutiliza mucho los mismos objetos pueden producir una instantánea grande.

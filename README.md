@@ -1681,24 +1681,31 @@ axios
   });
 ```
 
-`toJSON()` does not read the value of a redacted key when it serializes the config, so a getter on that key does not run. The exceptions are `redact` and `serializeErrorResponse`, which `toJSON()` must read to know what to do. In a response snapshot, getters on masked keys nested in `headers` or `data` still run.
+When it serializes the config, `toJSON()` masks a matching object key without reading its value, so a getter on that key does not run. The exceptions are:
+
+- `redact` and `serializeErrorResponse`, which `toJSON()` must read to know what to do.
+- Headers in an `AxiosHeaders` object, which is converted to a plain object before its keys are masked.
+- Array elements. Array indexes in the config are not matched, so `redact: ['0']` does not mask the first element of an array.
+- The contents of objects that are serialized as-is because they have a `toJSON()` method.
+
+In a response snapshot, getters on masked keys nested in `headers` or `data` still run.
 
 Node agents in the config appear as a label such as `[Agent]` or `[HttpsProxyAgent]` instead of their fields, because walking the socket pool of an agent in use could produce huge output or exhaust the heap. The label replaces:
 
-- Class instances without a `toJSON()` method under an `httpAgent` or `httpsAgent` key, at any depth.
+- Class instances under an `httpAgent` or `httpsAgent` key, at any depth, except `RegExp`, `URLSearchParams`, and values with a `toJSON()` method.
 - Any other reference to the agent set on `config.httpAgent` or `config.httpsAgent`.
 - Class instances without a `toJSON()` method that have the shape of a Node agent (an `addRequest()` method and own `sockets`, `freeSockets`, and `requests` data properties), such as an agent reached through a response stream sent as `data`.
 
 Under the agent keys, plain objects, arrays, `Date`, `RegExp`, and `URLSearchParams` values, and values with a `toJSON()` method, keep their usual serialization. If you need agent details in your logs, read them from the agent directly.
 
 ```js
-import http from 'node:http';
+import https from 'node:https';
 import axios from 'axios';
 
 try {
-  await axios.get('http://example.com/user/12345', { httpAgent: new http.Agent() });
+  await axios.get('https://example.com/user/12345', { httpsAgent: new https.Agent() });
 } catch (error) {
-  console.log(error.toJSON().config.httpAgent); // '[Agent]'
+  console.log(error.toJSON().config.httpsAgent); // '[Agent]'
 }
 ```
 

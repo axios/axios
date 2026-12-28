@@ -1243,6 +1243,86 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
         }
       }, 15000);
 
+      it('keeps Content-Length and follows a 307 redirect with onUploadProgress', async () => {
+        const requests = [];
+        const server = await startHTTPServer((req, res) => {
+          let size = 0;
+
+          req.on('data', (chunk) => {
+            size += chunk.length;
+          });
+
+          req.on('end', () => {
+            requests.push({
+              url: req.url,
+              method: req.method,
+              contentLength: req.headers['content-length'],
+              transferEncoding: req.headers['transfer-encoding'],
+              size,
+            });
+
+            if (req.url === '/moved') {
+              res.writeHead(307, { Location: '/upload' });
+              return res.end();
+            }
+
+            res.end('uploaded');
+          });
+        });
+
+        try {
+          const origin = `http://127.0.0.1:${server.address().port}`;
+          const events = [];
+          const onUploadProgress = ({ loaded, total }) => events.push({ loaded, total });
+
+          const direct = await fetchAxios.post(`${origin}/upload`, 'hello', {
+            onUploadProgress,
+          });
+
+          assert.strictEqual(direct.data, 'uploaded');
+          assert.deepStrictEqual(requests, [
+            {
+              url: '/upload',
+              method: 'POST',
+              contentLength: '5',
+              transferEncoding: undefined,
+              size: 5,
+            },
+          ]);
+
+          requests.length = 0;
+          events.length = 0;
+
+          const redirected = await fetchAxios.post(`${origin}/moved`, 'hello', {
+            onUploadProgress,
+          });
+
+          await setTimeoutAsync(50);
+
+          assert.strictEqual(redirected.data, 'uploaded');
+          assert.deepStrictEqual(requests, [
+            {
+              url: '/moved',
+              method: 'POST',
+              contentLength: '5',
+              transferEncoding: undefined,
+              size: 5,
+            },
+            {
+              url: '/upload',
+              method: 'POST',
+              contentLength: '5',
+              transferEncoding: undefined,
+              size: 5,
+            },
+          ]);
+          assert.ok(events.length > 0);
+          assert.deepStrictEqual(events[events.length - 1], { loaded: 5, total: 5 });
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
       it('should not fail with get method', async () => {
         const server = await startHTTPServer((req, res) => res.end('OK'), { port: SERVER_PORT });
 

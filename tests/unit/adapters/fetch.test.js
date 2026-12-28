@@ -3203,6 +3203,33 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       await assertReleased(probes[0]);
     });
 
+    it('should cancel the bodies created by the null body probe', async () => {
+      const probes = [];
+
+      class ProbeRequest extends Request {
+        constructor(input, init) {
+          super(input, init);
+
+          // This probe builds a request with a body, then copies it with `body: null`.
+          if (
+            init &&
+            (init.body === 'x' || (init.body === null && input instanceof ProbeRequest))
+          ) {
+            probes.push(trackCancel(super.body));
+          }
+        }
+      }
+
+      getFetch({ env: { fetch: async () => new Response('ok'), Request: ProbeRequest } });
+      await setTimeoutAsync(50);
+
+      assert.strictEqual(probes.length, 2, 'the null body probe should build two requests');
+      probes.forEach((probe) => {
+        assert.strictEqual(probe.calls, 1, 'each probe body should be cancelled exactly once');
+        assert.match(util.inspect(probe.stream), /state: 'closed'/);
+      });
+    });
+
     it('should not emit an unhandled rejection when the request probe body cannot be cancelled', async () => {
       // A locked stream rejects cancel(), as a polyfilled stream can when the
       // runtime has already taken a reader on the request body.

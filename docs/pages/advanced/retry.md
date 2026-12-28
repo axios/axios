@@ -98,7 +98,9 @@ const parseHttpDate = (value) => {
   } else {
     return NaN;
   }
-  const leap = Number(second) === 60; // leap seconds are written as 23:59:60
+  const leap = Number(second) === 60 && Number(hour) === 23 && Number(minute) === 59; // leap seconds are written as 23:59:60
+  // reject out-of-range clock fields such as 08:99:00 instead of letting them roll over
+  if (Number(hour) > 23 || Number(minute) > 59 || (Number(second) > 59 && !leap)) return NaN;
   const time = Date.UTC(Number(year), MONTHS.indexOf(month), Number(day), Number(hour), Number(minute), leap ? 59 : Number(second));
   const date = new Date(time);
   // reject out-of-range fields such as 31 Feb instead of letting them roll over

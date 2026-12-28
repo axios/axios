@@ -27,3 +27,5 @@
 ## Maintenance
 
 <!-- Record test-only changes, internal refactors, tooling, dependency updates, and CI changes without a user-visible behavior change here. -->
+
+- **Release tooling - README CDN examples:** `gulp version` now also sets the pinned jsDelivr and unpkg script tags in `README.md` to the version being released, so the examples no longer fall behind between manual updates. Prerelease versions leave the examples on the last stable release. The release pull request now includes this README change. No runtime, public API, or type changes.

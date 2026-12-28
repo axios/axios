@@ -74,6 +74,31 @@ const env = gulp.task('env', async function () {
   );
 });
 
-const version = gulp.series('env', 'package');
+// Keeps the pinned CDN examples in the README on the version being released.
+const readme = gulp.task('readme', async function () {
+  const npm = JSON.parse(await fs.readFile('package.json'));
+  const releaseVersion = (argv.bump || npm.version).replace(/^v/, '');
 
-export { env, clear, version, packageJSON };
+  // The examples should always load a stable release.
+  if (releaseVersion.includes('-')) {
+    return;
+  }
+
+  const content = await fs.readFile('README.md', 'utf8');
+  const cdnPin =
+    /(https:\/\/(?:cdn\.jsdelivr\.net\/npm|unpkg\.com)\/axios@)[^/\s"]+(?=\/dist\/axios\.min\.js)/g;
+
+  if (content.search(cdnPin) === -1) {
+    console.warn('No pinned CDN examples found in README.md');
+    return;
+  }
+
+  await fs.writeFile(
+    'README.md',
+    content.replace(cdnPin, (_, prefix) => prefix + releaseVersion)
+  );
+});
+
+const version = gulp.series('env', 'readme', 'package');
+
+export { env, clear, version, packageJSON, readme };

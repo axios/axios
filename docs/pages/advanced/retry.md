@@ -75,6 +75,17 @@ api.interceptors.response.use(
 When the server responds with `429 Too Many Requests`, it often includes a `Retry-After` header telling you exactly how long to wait. The header can be a number of seconds or an HTTP-date:
 
 ```js
+// HTTP-date formats: IMF-fixdate, obsolete RFC 850, and asctime (RFC 9110)
+const HTTP_DATE =
+  /^(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT|(?:Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), \d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT|(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/;
+const MAX_TIMEOUT = 2 ** 31 - 1;
+
+const parseHttpDate = (value) => {
+  if (!HTTP_DATE.test(value)) return NaN;
+  // asctime dates have no timezone and are always GMT in HTTP
+  return Date.parse(value.endsWith(" GMT") ? value : `${value} GMT`);
+};
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -88,14 +99,15 @@ api.interceptors.response.use(
     config._retryCount += 1;
 
     const retryAfterHeader = error.response.headers["retry-after"] ?? "";
-    const retryAfterSeconds = Number(retryAfterHeader);
     let waitMs = 1000; // default to 1 second
-    if (/^\d+$/.test(retryAfterHeader) && Number.isFinite(retryAfterSeconds)) {
-      waitMs = retryAfterSeconds * 1000; // header is in seconds
-    } else if (retryAfterHeader && Number.isNaN(retryAfterSeconds)) {
-      const retryAt = Date.parse(retryAfterHeader); // HTTP-date
+    if (/^\d+$/.test(retryAfterHeader)) {
+      waitMs = Number(retryAfterHeader) * 1000; // header is in seconds
+    } else {
+      const retryAt = parseHttpDate(retryAfterHeader);
       if (!Number.isNaN(retryAt)) waitMs = Math.max(0, retryAt - Date.now());
     }
+    // Cap to the maximum timer delay so large values do not retry immediately
+    waitMs = Math.min(waitMs, MAX_TIMEOUT);
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);

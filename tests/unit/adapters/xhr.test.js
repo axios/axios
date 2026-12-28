@@ -46,6 +46,7 @@ class StubXMLHttpRequest extends StubEventTarget {
     this.responseText = '';
     this.response = '';
     this.timeout = 0;
+    this.onload = null;
     this.onloadend = null;
     this.onabort = null;
     this.onerror = null;
@@ -81,6 +82,7 @@ class StubXMLHttpRequest extends StubEventTarget {
     this.responseText = responseText;
     this.response = responseText;
     this.onreadystatechange && this.onreadystatechange();
+    this.onload && this.onload();
     this.onloadend && this.onloadend();
   }
 
@@ -88,6 +90,7 @@ class StubXMLHttpRequest extends StubEventTarget {
     setTimeout(() => {
       this.readyState = 4;
       this.onreadystatechange && this.onreadystatechange();
+      this.onload && this.onload();
       this.onloadend && this.onloadend();
     });
   }
@@ -144,6 +147,22 @@ describe('xhr adapter status 0 handling', () => {
     const reason = await axios
       .get('https://api.example.com/things', { adapter: 'xhr' })
       .catch((error) => error);
+    expect(reason).toBeInstanceOf(axios.AxiosError);
+    expect(reason.code).toBe(axios.AxiosError.ECONNABORTED);
+  });
+
+  it('should reject with ECONNABORTED when loadend fires without load at a 2xx status', async () => {
+    const axios = await importAxiosForPage('http://localhost/index.html');
+    vi.spyOn(StubXMLHttpRequest.prototype, 'send').mockImplementation(function () {
+      setTimeout(() => {
+        this.readyState = 4;
+        this.status = 200;
+        this.responseText = '';
+        this.onreadystatechange && this.onreadystatechange();
+        this.onloadend && this.onloadend(new Event('loadend'));
+      });
+    });
+    const reason = await axios.get('data.json', { adapter: 'xhr' }).catch((error) => error);
     expect(reason).toBeInstanceOf(axios.AxiosError);
     expect(reason.code).toBe(axios.AxiosError.ECONNABORTED);
   });

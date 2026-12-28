@@ -185,4 +185,11 @@ describe('encoded body length', function () {
       );
     });
   });
+
+  it('keeps the raw base64 Allocation estimate for non-ASCII URL text', async function () {
+    var url = 'data:text/plain;base64,TQ==é';
+    assert.strictEqual(estimate(url), 3);
+    var response = await axios.get(url, { maxContentLength: 3 });
+    assert.deepStrictEqual(response.data, Buffer.from('M'));
+  });
 });

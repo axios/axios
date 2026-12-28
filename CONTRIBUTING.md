@@ -39,12 +39,14 @@ We keep the 7-day Dependabot delay for these updates unless a critical vulnerabi
 
 Use the examples for manual testing.
 
-Run the examples:
+The example pages load `dist/axios.min.js`. Build it before starting the server and rebuild it after changing the source.
 
 ```bash
-> npm run examples
-# Open 127.0.0.1:3000
+npm run build
+npm run examples
 ```
+
+Open `http://127.0.0.1:3000` in your browser.
 
 ## Running the sandbox
 

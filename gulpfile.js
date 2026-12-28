@@ -2,6 +2,7 @@ import gulp from 'gulp';
 import fs from 'fs-extra';
 import axios from './scripts/axios-build-instance.js';
 import minimist from 'minimist';
+import { resolveReleaseVersion, updateCDNPins } from './scripts/release-version.js';
 
 const argv = minimist(process.argv.slice(2));
 
@@ -65,7 +66,7 @@ const env = gulp.task('env', async function () {
   await fs.writeFile(
     envFilePath,
     Object.entries({
-      VERSION: (argv.bump || npm.version).replace(/^v/, ''),
+      VERSION: resolveReleaseVersion(npm.version, argv.bump),
     })
       .map(([key, value]) => {
         return `export const ${key} = ${JSON.stringify(value)};`;
@@ -77,25 +78,11 @@ const env = gulp.task('env', async function () {
 // Keeps the pinned CDN examples in the README on the version being released.
 const readme = gulp.task('readme', async function () {
   const npm = JSON.parse(await fs.readFile('package.json'));
-  const releaseVersion = (argv.bump || npm.version).replace(/^v/, '');
-
-  // The examples should always load a stable release.
-  if (releaseVersion.includes('-')) {
-    return;
-  }
-
   const content = await fs.readFile('README.md', 'utf8');
-  const cdnPin =
-    /(https:\/\/(?:cdn\.jsdelivr\.net\/npm|unpkg\.com)\/axios@)[^/\s"]+(?=\/dist\/axios\.min\.js)/g;
-
-  if (content.search(cdnPin) === -1) {
-    console.warn('No pinned CDN examples found in README.md');
-    return;
-  }
 
   await fs.writeFile(
     'README.md',
-    content.replace(cdnPin, (_, prefix) => prefix + releaseVersion)
+    updateCDNPins(content, resolveReleaseVersion(npm.version, argv.bump))
   );
 });
 

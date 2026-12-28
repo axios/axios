@@ -25,7 +25,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Change:** Surrounding whitespace is trimmed from every rendered form key segment, including ancestor segments.
 - **Source:** [PR #11256](https://github.com/axios/axios/pull/11256), `PRE_RELEASE_CHANGELOG.md`.
 - **Status:** Pending.
-- **Docs targets:** README multipart/form-data automatic serialization and `formSerializer` options; corresponding docs site section.
+- **Docs targets:** README multipart/form-data automatic serialization and `formSerializer` options; `docs/pages/advanced/multipart-form-data-format.md` (automatic serialization and serializer options) and `docs/pages/advanced/request-config.md` (`formSerializer`), plus the matching `docs/es`, `docs/fr`, and `docs/zh` pages.
 - **Required content:** Rendered field names normalize surrounding whitespace; do not imply arbitrary whitespace is preserved. Keys that differ only by surrounding whitespace can render identically. Custom visitors still receive the original, untrimmed source keys in `path`.
 - **Examples:** `{ a: { ' b ': { c: 1 } } }` renders `a[b][c]`, or `a.b.c` with `dots: true`.
 - **Notes:** Apply during release preparation; no API or type changes.

@@ -76,14 +76,34 @@ Cuando el servidor responde con `429 Too Many Requests`, a menudo incluye un enc
 
 ```js
 // HTTP-date formats: IMF-fixdate, obsolete RFC 850, and asctime (RFC 9110)
-const HTTP_DATE =
-  /^(?:(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT|(?:Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), \d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT|(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const IMF_FIXDATE = new RegExp(`^(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat), (\\d{2}) (${MONTHS.join("|")}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$`);
+const RFC850_DATE = new RegExp(`^(?:Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), (\\d{2})-(${MONTHS.join("|")})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$`);
+const ASCTIME_DATE = new RegExp(`^(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) (${MONTHS.join("|")}) ([ \\d]\\d) (\\d{2}):(\\d{2}):(\\d{2}) (\\d{4})$`);
 const MAX_TIMEOUT = 2 ** 31 - 1;
 
 const parseHttpDate = (value) => {
-  if (!HTTP_DATE.test(value)) return NaN;
-  // asctime dates have no timezone and are always GMT in HTTP
-  return Date.parse(value.endsWith(" GMT") ? value : `${value} GMT`);
+  let m;
+  let year, month, day, hour, minute, second;
+  if ((m = IMF_FIXDATE.exec(value))) {
+    [, day, month, year, hour, minute, second] = m;
+  } else if ((m = RFC850_DATE.exec(value))) {
+    [, day, month, year, hour, minute, second] = m;
+    // RFC 9110: a two-digit year more than 50 years ahead means the past century
+    const thisYear = new Date().getUTCFullYear();
+    year = Math.floor(thisYear / 100) * 100 + Number(year);
+    if (year - thisYear > 50) year -= 100;
+  } else if ((m = ASCTIME_DATE.exec(value))) {
+    [, month, day, hour, minute, second, year] = m;
+  } else {
+    return NaN;
+  }
+  const leap = Number(second) === 60; // leap seconds are written as 23:59:60
+  const time = Date.UTC(Number(year), MONTHS.indexOf(month), Number(day), Number(hour), Number(minute), leap ? 59 : Number(second));
+  const date = new Date(time);
+  // reject out-of-range fields such as 31 Feb instead of letting them roll over
+  if (date.getUTCMonth() !== MONTHS.indexOf(month) || date.getUTCDate() !== Number(day)) return NaN;
+  return time + (leap ? 1000 : 0);
 };
 
 api.interceptors.response.use(

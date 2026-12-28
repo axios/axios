@@ -19,3 +19,10 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Notes:** Constraints, release-only wording, translation follow-up, etc.
 
 ## Unreleased
+
+- **Change:** Same-origin cookies in the Fetch adapter.
+- **Source:** [#11493](https://github.com/axios/axios/issues/11493)
+- **Status:** Pending
+- **Docs targets:** README request config and the `withCredentials` section of the request config docs and translations.
+- **Required content:** Use "same-origin" and "cross-origin" to describe the browser behavior. The default and `false` keep same-origin cookies. Set `true` to include credentials across origins.
+- **Examples:** JavaScript callers who relied on `false` to suppress same-origin cookies can use `{ adapter: 'fetch', withCredentials: 'omit' }`. This string is specific to Fetch. The TypeScript option remains boolean.

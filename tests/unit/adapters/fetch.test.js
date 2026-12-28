@@ -313,6 +313,27 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     assert.strictEqual(captured.argumentCount, 2);
   });
 
+  it.each([
+    [undefined, 'same-origin'],
+    [false, 'same-origin'],
+    [true, 'include'],
+    ['omit', 'omit'],
+  ])('should map withCredentials %s to %s', async (withCredentials, expected) => {
+    let captured;
+
+    await fetchAxios.get('/credentials', {
+      withCredentials,
+      env: {
+        fetch(input) {
+          captured = input;
+          return Promise.resolve(new Response('ok'));
+        },
+      },
+    });
+
+    assert.strictEqual(captured.credentials, expected);
+  });
+
   it('should ignore Request options inherited only from Object.prototype', async () => {
     let captured;
 

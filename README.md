@@ -369,7 +369,6 @@
 <div align="center">
 
 [![npm version](https://img.shields.io/npm/v/axios.svg?style=flat-square)](https://www.npmjs.org/package/axios)
-[![Build status](https://img.shields.io/github/actions/workflow/status/axios/axios/ci.yml?branch=v1.x&label=CI&logo=github&style=flat-square)](https://github.com/axios/axios/actions/workflows/ci.yml)
 [![Gitpod Ready-to-Code](https://img.shields.io/badge/Gitpod-Ready--to--Code-blue?logo=gitpod&style=flat-square)](https://gitpod.io/#https://github.com/axios/axios)
 [![install size](https://img.shields.io/badge/dynamic/json?url=https://packagephobia.com/v2/api.json?p=axios&query=$.install.pretty&label=install%20size&style=flat-square)](https://packagephobia.now.sh/result?p=axios)
 [![npm bundle size](https://img.shields.io/bundlephobia/minzip/axios?style=flat-square)](https://bundlephobia.com/package/axios@latest)
@@ -395,6 +394,7 @@
 - [Creating an instance](#creating-an-instance)
 - [Instance methods](#instance-methods)
 - [Request config](#request-config)
+- [HTTP/2 support](#http2-support)
 - [Response schema](#response-schema)
 - [Config defaults](#config-defaults)
   - [Global axios defaults](#global-axios-defaults)
@@ -423,7 +423,6 @@
   - [Custom fetch](#custom-fetch)
     - [Using with Tauri](#using-with-tauri)
     - [Using with SvelteKit](#using-with-sveltekit)
-- [HTTP/2 support](#http2-support)
 - [Semver](#semver)
 - [Promises](#promises)
 - [TypeScript](#typescript)
@@ -970,7 +969,13 @@ These config options are available for requests. Only `url` is required. Request
 
   // `redact` masks matching config keys when AxiosError#toJSON() is called.
   // Matching is case-insensitive and recursive. It does not change the request.
+  // It also applies to the response snapshot when `serializeErrorResponse` is `true`.
   redact: ['authorization', 'password'],
+
+  // `serializeErrorResponse` adds a `response` snapshot (`status`, `statusText`,
+  // `headers`, and `data`) to AxiosError#toJSON(). The snapshot includes headers
+  // such as `set-cookie` and the response body, so list sensitive keys in `redact`.
+  serializeErrorResponse: false, // default
 
   // `validateStatus` defines whether to resolve or reject the promise for a given
   // HTTP response status code. If `validateStatus` returns `true` or is set to
@@ -1219,13 +1224,24 @@ const client = axios.create({
 
 ## HTTP/2 support
 
-Axios has experimental HTTP/2 support in the Node.js HTTP adapter.
+Axios has experimental HTTP/2 support in the Node.js `http` adapter. Set
+`httpVersion: 2` to opt in; the adapter defaults to HTTP/1.1. Use an endpoint
+that supports HTTP/2.
 
-Support depends on the runtime environment and Node.js version. Redirects and some adapter behavior may differ from HTTP/1.1.
+```js
+import axios from 'axios';
 
-Options like `httpVersion` and `http2Options` are adapter-specific and may not work the same way in every environment.
+const { data } = await axios.get('https://example.com', {
+  adapter: 'http',
+  httpVersion: 2,
+});
+```
 
-If you need HTTP/2, check runtime support or use a custom adapter.
+`http2Options` is specific to this adapter. HTTP/2 redirects are not supported.
+
+HTTP/2 support was added in v1.13.0. It relies on Node.js APIs, so it works in
+supported Node.js versions but may not work in other runtimes such as Bun or
+Deno.
 
 ## Response schema
 
@@ -1483,9 +1499,9 @@ axios.interceptors.request.use(
 
 Request and response interceptors use different execution orders.
 
-Request interceptors run in reverse order (LIFO: last in, first out). The last interceptor added runs first.
+By default, request interceptors run in reverse registration order (LIFO). Set `transitional.legacyInterceptorReqResOrdering` to `false` to run them in registration order (FIFO) instead.
 
-Response interceptors run in the order they were added (FIFO: first in, first out). The first interceptor added runs first.
+Response interceptors always run in registration order (FIFO).
 
 Example:
 
@@ -1504,11 +1520,12 @@ instance.interceptors.response.use(interceptor('Response Interceptor 1'));
 instance.interceptors.response.use(interceptor('Response Interceptor 2'));
 instance.interceptors.response.use(interceptor('Response Interceptor 3'));
 
-// Console output:
+await instance.get('/user');
+
+// Console output for a successful request with the default ordering:
 // Request Interceptor 3
 // Request Interceptor 2
 // Request Interceptor 1
-// [HTTP request is made]
 // Response Interceptor 1
 // Response Interceptor 2
 // Response Interceptor 3
@@ -1588,7 +1605,7 @@ Axios rejects an `http:` or `https:` request `url` or `baseURL` that omits `//` 
 
 The error identifies the malformed URL, for example `Invalid URL "https:example.com": missing "//" after protocol`. To keep logs useful without leaking secrets, Axios reports the control-character-normalized URL with credentials, query parameter values, and fragment contents redacted; the scheme, host, path, and query parameter names remain visible.
 
-Use `validateStatus` to override the default condition (`status >= 200 && status < 300`) and choose which HTTP status codes should reject.
+Use `validateStatus` to override the default condition (`status >= 200 && status < 300`). For responses with an HTTP status code, return `true` to resolve the response promise, or `false` to reject it.
 
 ```js
 axios.get('/user/12345', {
@@ -1597,6 +1614,8 @@ axios.get('/user/12345', {
   },
 });
 ```
+
+In this example, a `404` response resolves, while a `500` response rejects.
 
 By default, explicit `validateStatus: undefined` keeps legacy behavior and resolves every response status because `transitional.validateStatusUndefinedResolves` defaults to `true`. Set it to `false` to make explicit `validateStatus: undefined` behave like the option was omitted, so Axios uses the configured/default validator and rejects non-2xx responses by default.
 
@@ -1661,6 +1680,75 @@ axios
     console.log(error.toJSON().config.headers.Authorization); // [REDACTED ****]
   });
 ```
+
+When it serializes the config, `toJSON()` masks a matching object key without reading its value, so a getter on that key does not run. The exceptions are:
+
+- `redact` and `serializeErrorResponse`, which `toJSON()` must read to know what to do.
+- Headers in an `AxiosHeaders` object, which is converted to a plain object before its keys are masked.
+- Array elements. Array indexes in the config are not matched, so `redact: ['0']` does not mask the first element of an array.
+- The contents of objects that are serialized as-is because they have a `toJSON()` method.
+
+In a response snapshot, getters on masked keys nested in `headers` or `data` still run.
+
+Node agents in the config appear as a label such as `[Agent]` or `[HttpsProxyAgent]` instead of their fields, because walking the socket pool of an agent in use could produce huge output or exhaust the heap. The label replaces:
+
+- Class instances under an `httpAgent` or `httpsAgent` key, at any depth, except `RegExp`, `URLSearchParams`, and values with a `toJSON()` method.
+- Any other reference to the agent set on `config.httpAgent` or `config.httpsAgent`.
+- Class instances without a `toJSON()` method that have the shape of a Node agent (an `addRequest()` method and own `sockets`, `freeSockets`, and `requests` data properties), such as an agent reached through a response stream sent as `data`.
+
+Under the agent keys, plain objects, arrays, `Date`, `RegExp`, and `URLSearchParams` values, and values with a `toJSON()` method, keep their usual serialization. If you need agent details in your logs, read them from the agent directly.
+
+```js
+import https from 'node:https';
+import axios from 'axios';
+
+try {
+  await axios.get('https://example.com/user/12345', { httpsAgent: new https.Agent() });
+} catch (error) {
+  console.log(error.toJSON().config.httpsAgent); // '[Agent]'
+}
+```
+
+### Including the response in `toJSON()`
+
+By default, `error.toJSON()` leaves out `response` to avoid circular JSON. Set `serializeErrorResponse: true` in the request config or instance defaults to include a `response` snapshot with `status`, `statusText`, `headers`, and `data`. The snapshot never includes `response.config` or `response.request`. Non-boolean values are rejected with `ERR_BAD_OPTION_VALUE`.
+
+```js
+try {
+  await axios.get('/user/12345', {
+    serializeErrorResponse: true,
+    redact: ['authorization', 'set-cookie', 'token'],
+  });
+} catch (error) {
+  console.log(error.toJSON().response);
+  // { status: 422, statusText: '...', headers: { ... }, data: { ... } }
+}
+```
+
+The snapshot includes response headers such as `set-cookie` and the response body, apart from the omitted values listed below. Before you send it to a log, add `set-cookie` and any sensitive body keys to `redact`:
+
+- `redact` matches keys case-insensitively at any depth of `headers` and `data`. Listing `data`, `headers`, or `statusText` replaces that whole field. `status` is never redacted.
+- One `redact` list covers both the config and the response, so listing `data` or `headers` to hide the request body or headers also hides those of the response.
+- String bodies, such as text responses or JSON that failed to parse, are copied as is and never scanned. List `data` to hide the whole body.
+
+Values are serialized much as `JSON.stringify` would, and `toJSON()` methods in the body are expanded before `redact` runs. Unlike `JSON.stringify`, a `Set` becomes an array of its values, bigints become strings, and `__proto__`, `constructor`, and `prototype` keys are dropped. Stream and binary bodies, nested Axios errors, circular references, and values nested more than 100 levels deep are left out.
+
+The snapshot has no size limit of its own, so set `maxContentLength` to bound the body. The `http` adapter enforces it, the `fetch` adapter enforces it when it can determine the size (for example, from a declared `Content-Length` or by measuring the body as it reads it), and the `xhr` adapter does not enforce it.
+
+The default `err` serializer in pino-std-serializers 7.1.0 and earlier, which pino 10.4.0 uses, never calls `toJSON()`, so it ignores `serializeErrorResponse` and `redact` and logs the raw `response`. Later releases may call `toJSON()`. A custom serializer that calls it works with any version:
+
+```js
+import axios from 'axios';
+import pino from 'pino';
+
+const logger = pino({
+  serializers: {
+    err: (err) => (axios.isAxiosError(err) ? err.toJSON() : pino.stdSerializers.err(err)),
+  },
+});
+```
+
+See [Error response snapshots](https://axios.rest/pages/advanced/error-handling.html#error-response-snapshots) for the full serialization rules.
 
 ## Handling timeouts
 
@@ -2688,32 +2776,6 @@ export async function load({ fetch }) {
 }
 ```
 
-#### HTTP/2 support
-
-Axios supports HTTP/2 through the Node.js `http` adapter, introduced in v1.13.0.
-
-Support depends on the runtime environment. Axios relies on Node.js APIs, so HTTP/2 works in supported Node.js versions but may not work in other environments such as Bun or Deno.
-
-Options like `httpVersion` and `http2Options` are adapter-specific and may not behave the same way in every environment.
-
-Note: HTTP/2 redirects are currently not supported by the HTTP/2 adapter.
-
-```js
-const form = new FormData();
-
-form.append('foo', '123');
-
-const { data, headers, status } = await axios.post('https://httpbin.org/post', form, {
-  onUploadProgress(e) {
-    console.log('upload progress', e);
-  },
-  onDownloadProgress(e) {
-    console.log('download progress', e);
-  },
-  responseType: 'arraybuffer',
-});
-```
-
 ## Semver
 
 Axios follows [semver](https://semver.org/) since `v1.0.0`.
@@ -2902,7 +2964,7 @@ Do not remove `ignore-scripts=true` from `.npmrc` to "fix" this. That reopens th
 
 ## Credits
 
-axios is heavily inspired by the [$http service](https://docs.angularjs.org/api/ng/service/$http) in [AngularJS](https://angularjs.org/). It provides a standalone `$http`-like service for use outside AngularJS.
+axios is heavily inspired by the [$http service](https://docs.angularjs.org/api/ng/service/$http) in [AngularJS](https://docs.angularjs.org/). It provides a standalone `$http`-like service for use outside AngularJS.
 
 ## License
 

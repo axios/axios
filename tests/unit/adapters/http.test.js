@@ -1493,13 +1493,44 @@ describe('supports http with nodejs', () => {
         });
       }
 
-      // sends the first byte as its own TCP write so the client receives it as a
-      // separate chunk; res.write() followed at once by res.end() is coalesced
-      const writeFirstByteAlone = async (res, body) => {
-        res.flushHeaders();
-        await new Promise((resolve) => res.write(body.subarray(0, 1), resolve));
-        await setTimeoutAsync(50);
-        res.end(body.subarray(1));
+      // Requests a deflate body whose first byte reaches the adapter as its own
+      // chunk: the server sends the rest only once the client has received that
+      // byte, so the two writes cannot be merged in transit.
+      const getWithFirstByteAlone = async (body) => {
+        let sendRest;
+        const chunkLengths = [];
+
+        const server = await startHTTPServer(
+          (req, res) => {
+            sendRest = () => res.end(body.subarray(1));
+            res.setHeader('Content-Encoding', 'deflate');
+            res.write(body.subarray(0, 1));
+          },
+          { port: SERVER_PORT }
+        );
+
+        const transport = {
+          request: (options, handleResponse) =>
+            http.request(options, (res) => {
+              res.on('data', (chunk) => {
+                chunkLengths.push(chunk.length);
+                if (chunkLengths.length === 1) {
+                  sendRest();
+                }
+              });
+              handleResponse(res);
+            }),
+        };
+
+        try {
+          const { data } = await axios.get(`http://localhost:${server.address().port}`, {
+            transport,
+          });
+          assert.strictEqual(chunkLengths[0], 1);
+          return data;
+        } finally {
+          await stopHTTPServer(server);
+        }
       };
 
       it('should decompress a deflate body written with a window smaller than 32K', async () => {
@@ -1526,39 +1557,13 @@ describe('supports http with nodejs', () => {
       it('should decompress a deflate body when the zlib header arrives split across chunks', async () => {
         const zipped = zlib.deflateSync(responseBody, { windowBits: 9 });
 
-        const server = await startHTTPServer(
-          async (req, res) => {
-            res.setHeader('Content-Encoding', 'deflate');
-            await writeFirstByteAlone(res, zipped);
-          },
-          { port: SERVER_PORT }
-        );
-
-        try {
-          const { data } = await axios.get(`http://localhost:${server.address().port}`);
-          assert.strictEqual(data, responseBody);
-        } finally {
-          await stopHTTPServer(server);
-        }
+        assert.strictEqual(await getWithFirstByteAlone(zipped), responseBody);
       });
 
       it('should decompress a raw deflate body when its first byte arrives alone', async () => {
         const rawDeflate = zlib.deflateRawSync(responseBody, { windowBits: 9 });
 
-        const server = await startHTTPServer(
-          async (req, res) => {
-            res.setHeader('Content-Encoding', 'deflate');
-            await writeFirstByteAlone(res, rawDeflate);
-          },
-          { port: SERVER_PORT }
-        );
-
-        try {
-          const { data } = await axios.get(`http://localhost:${server.address().port}`);
-          assert.strictEqual(data, responseBody);
-        } finally {
-          await stopHTTPServer(server);
-        }
+        assert.strictEqual(await getWithFirstByteAlone(rawDeflate), responseBody);
       });
     });
   });

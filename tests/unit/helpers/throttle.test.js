@@ -60,6 +60,9 @@ describe('helpers::throttle', () => {
     throttled('pending');
     vi.advanceTimersByTime(100);
     flush();
+
+    expect(vi.getTimerCount()).toBe(0);
+
     vi.advanceTimersByTime(100);
     throttled('next');
     vi.advanceTimersByTime(800);
@@ -84,34 +87,81 @@ describe('helpers::throttle', () => {
     expect(() => vi.advanceTimersByTime(1000)).toThrow('boom');
   });
 
-  // https://github.com/axios/axios/issues/11338
-  it('should skip trailing timers whose ids were dropped by a wrapped setTimeout', () => {
-    const listener = vi.fn();
+  it('should not redeliver pending arguments after the listener throws', () => {
+    const listener = vi.fn((value) => {
+      if (value === 'boom') {
+        throw new Error('boom');
+      }
+    });
     const [throttled, flush] = throttle(listener, 1);
-    // beforeEach installed Vitest's fake timers, so this is the fake setTimeout:
-    // the wrapper below still schedules on the fake clock, and vi.runAllTimers()
-    // fires the orphan timers synchronously inside this test.
-    const originalSetTimeout = globalThis.setTimeout;
-    // Third-party wrapper that schedules the callback but drops the timer id,
-    // so clearTimeout inside invoke()/flush() cannot cancel the trailing timer
-    // and every call inside the window queues another orphan timer.
-    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, ms, ...rest) => {
-      originalSetTimeout(fn, ms, ...rest);
-      return undefined;
+
+    throttled('first');
+    throttled('boom');
+
+    expect(() => flush()).toThrow('boom');
+
+    flush();
+    vi.runAllTimers();
+
+    expect(listener.mock.calls).toEqual([['first'], ['boom']]);
+  });
+
+  // https://github.com/axios/axios/issues/11338
+  describe.each([
+    ['no timer id', undefined],
+    ['a timer id that clearTimeout cannot cancel', 12345],
+  ])('when a wrapped setTimeout returns %s', (_, returnedId) => {
+    let spy;
+
+    beforeEach(() => {
+      // The outer beforeEach installed Vitest's fake timers, so this wraps the fake
+      // setTimeout: orphan timers stay on the fake clock and only the id is lost.
+      const originalSetTimeout = globalThis.setTimeout;
+      spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, ms, ...rest) => {
+        originalSetTimeout(fn, ms, ...rest);
+        return returnedId;
+      });
     });
 
-    try {
+    afterEach(() => {
+      spy.mockRestore();
+    });
+
+    it('should not throw when orphaned trailing timers fire after their arguments were delivered', () => {
+      const listener = vi.fn();
+      const [throttled, flush] = throttle(listener, 1);
+
       throttled('first');
       throttled('second');
       throttled('pending');
+
+      expect(spy).toHaveBeenCalledTimes(1);
+
       flush();
 
-      expect(spy).toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(1);
       expect(() => vi.runAllTimers()).not.toThrow();
-    } finally {
-      spy.mockRestore();
-    }
+      expect(listener.mock.calls).toEqual([['first'], ['pending']]);
+    });
 
-    expect(listener.mock.calls).toEqual([['first'], ['pending']]);
+    it('should not let an orphaned trailing timer deliver later arguments early', () => {
+      const listener = vi.fn();
+      const [throttled, flush] = throttle(listener, 1);
+
+      throttled('first');
+      vi.advanceTimersByTime(100);
+      throttled('pending');
+      vi.advanceTimersByTime(400);
+      flush();
+      vi.advanceTimersByTime(100);
+      throttled('next');
+      vi.advanceTimersByTime(899);
+
+      expect(listener.mock.calls).toEqual([['first'], ['pending']]);
+
+      vi.advanceTimersByTime(1);
+
+      expect(listener.mock.calls).toEqual([['first'], ['pending'], ['next']]);
+    });
   });
 });

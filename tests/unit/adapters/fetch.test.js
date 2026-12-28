@@ -12,9 +12,12 @@ import axios from '../../../index.js';
 import AxiosError from '../../../lib/core/AxiosError.js';
 import utils from '../../../lib/utils.js';
 import { getFetch } from '../../../lib/adapters/fetch.js';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
 import stream from 'stream';
 import { AbortController } from 'abortcontroller-polyfill/dist/cjs-ponyfill.js';
 import util from 'util';
+import { getEventListeners } from 'events';
 import NodeFormData from 'form-data';
 import { VERSION } from '../../../lib/env/data.js';
 
@@ -1465,6 +1468,447 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
+    it('should send the fields of a form-data package object', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      form.append('file', Buffer.from('file content'), {
+        filename: 'a.txt',
+        contentType: 'text/plain',
+      });
+
+      const server = await startHTTPServer(
+        async (req, res) => {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          try {
+            const received = await new Response(Buffer.concat(chunks), {
+              headers: { 'Content-Type': req.headers['content-type'] },
+            }).formData();
+            const file = received.get('file');
+            res.end(
+              JSON.stringify({ foo: received.get('foo'), file: await file.text(), name: file.name })
+            );
+          } catch (err) {
+            res.end(JSON.stringify({ error: err.message, body: Buffer.concat(chunks).toString() }));
+          }
+        },
+        { port: SERVER_PORT }
+      );
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form
+        );
+
+        assert.deepStrictEqual(data, { foo: 'bar', file: 'file content', name: 'a.txt' });
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should send objects serialized by postForm as multipart fields', async () => {
+      const server = await startHTTPServer(
+        async (req, res) => {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          try {
+            const received = await new Response(Buffer.concat(chunks), {
+              headers: { 'Content-Type': req.headers['content-type'] },
+            }).formData();
+            res.end(JSON.stringify([...received.entries()]));
+          } catch (err) {
+            res.end(JSON.stringify({ error: err.message, body: Buffer.concat(chunks).toString() }));
+          }
+        },
+        { port: SERVER_PORT }
+      );
+
+      try {
+        const { data } = await fetchAxios.postForm(
+          `http://localhost:${server.address().port}/form`,
+          { foo: 'bar', list: ['a', 'b'] }
+        );
+
+        assert.deepStrictEqual(data, [
+          ['foo', 'bar'],
+          ['list[]', 'a'],
+          ['list[]', 'b'],
+        ]);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    // Responds with the received byte count and the parsed multipart fields, with file
+    // fields as { name, text }.
+    const startFormServer = () =>
+      startHTTPServer(
+        async (req, res) => {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const body = Buffer.concat(chunks);
+          try {
+            const received = await new Response(body, {
+              headers: { 'Content-Type': req.headers['content-type'] },
+            }).formData();
+            const fields = {};
+            for (const [key, value] of received) {
+              fields[key] =
+                typeof value === 'string' ? value : { name: value.name, text: await value.text() };
+            }
+            res.end(JSON.stringify({ length: body.length, fields }));
+          } catch (err) {
+            res.end(JSON.stringify({ length: body.length, error: err.message }));
+          }
+        },
+        { port: SERVER_PORT }
+      );
+
+    it('should check the declared length against maxBodyLength before reading a form-data package object', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'x'.repeat(200));
+      let read = false;
+      form.resume = () => {
+        read = true;
+      };
+
+      const server = await startFormServer();
+
+      try {
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+            maxBodyLength: 50,
+            timeout: 5000,
+          }),
+          (err) =>
+            err instanceof AxiosError &&
+            err.code === AxiosError.ERR_BAD_REQUEST &&
+            /maxBodyLength/.test(err.message)
+        );
+        assert.strictEqual(read, false);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should count the bytes read from a form-data package object against maxBodyLength', async () => {
+      const form = new NodeFormData();
+      // The value never ends, so only the count kept while reading can reject the request.
+      const value = new stream.PassThrough();
+      value.write('x'.repeat(500));
+      form.append('file', value, { filename: 'a.txt' });
+      let formErrors = 0;
+      form.on('error', () => formErrors++);
+
+      const server = await startFormServer();
+
+      try {
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+            maxBodyLength: 300,
+            timeout: 5000,
+          }),
+          (err) =>
+            err instanceof AxiosError &&
+            err.code === AxiosError.ERR_BAD_REQUEST &&
+            /maxBodyLength/.test(err.message)
+        );
+        // getLengthSync() reports an error on a form with unknown lengths, so it must not run.
+        assert.strictEqual(formErrors, 0);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should send a form-data package object whose length equals maxBodyLength', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      const length = form.getLengthSync();
+
+      const server = await startFormServer();
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form,
+          { maxBodyLength: length }
+        );
+
+        assert.deepStrictEqual(data, { length, fields: { foo: 'bar' } });
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should report the size of a form-data package object to onUploadProgress', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      form.append('file', Buffer.alloc(1024), { filename: 'a.bin' });
+      const expectedLength = form.getLengthSync();
+      const events = [];
+
+      const server = await startFormServer();
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form,
+          {
+            onUploadProgress: ({ loaded, total }) => events.push({ loaded, total }),
+          }
+        );
+
+        assert.strictEqual(data.length, expectedLength);
+        assert.ok(events.length > 0);
+        assert.deepStrictEqual(events[events.length - 1], {
+          loaded: expectedLength,
+          total: expectedLength,
+        });
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should send stream values of a form-data package object', async () => {
+      const form = new NodeFormData();
+      form.append('first', stream.Readable.from(['unknown length']), { filename: 'a.txt' });
+      form.append('second', stream.Readable.from(['known length']), {
+        filename: 'b.txt',
+        knownLength: 12,
+      });
+
+      const server = await startFormServer();
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form
+        );
+
+        assert.deepStrictEqual(data.fields, {
+          first: { name: 'a.txt', text: 'unknown length' },
+          second: { name: 'b.txt', text: 'known length' },
+        });
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should pass the bytes of a form-data package object to a custom fetch', async () => {
+      const form = new NodeFormData();
+      form.append('file', stream.Readable.from(['file content']), { filename: 'a.txt' });
+      let body;
+
+      const server = await startFormServer();
+
+      try {
+        const { data } = await fetchAxios.post(
+          `http://localhost:${server.address().port}/form`,
+          form,
+          {
+            env: {
+              fetch: (url, options) => {
+                body = options.body;
+                return fetch(url, options);
+              },
+              Request: null,
+            },
+          }
+        );
+
+        assert.ok(body instanceof Uint8Array);
+        assert.deepStrictEqual(data.fields, { file: { name: 'a.txt', text: 'file content' } });
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should keep the cause when a stream value of a form-data package object fails', async () => {
+      const failure = new Error('read failed');
+      const form = new NodeFormData();
+      form.append(
+        'file',
+        new stream.Readable({
+          read() {
+            this.destroy(failure);
+          },
+        }),
+        { filename: 'a.txt' }
+      );
+
+      const server = await startFormServer();
+
+      try {
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form),
+          (err) => err instanceof AxiosError && err.cause === failure
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should destroy the queued stream values of a form-data package object when another one fails', async () => {
+      const failure = new Error('read failed');
+      const failing = new stream.Readable({
+        read() {
+          setTimeout(() => this.destroy(failure), 1);
+        },
+      });
+      const queued = fs.createReadStream(fileURLToPath(import.meta.url));
+      const form = new NodeFormData();
+      form.append('failing', failing, { filename: 'a.bin' });
+      form.append('queued', queued, { filename: 'b.js' });
+
+      try {
+        await assert.rejects(
+          fetchAxios.post('http://localhost/form', form),
+          (err) => err instanceof AxiosError && err.cause === failure
+        );
+        assert.strictEqual(queued.destroyed, true);
+      } finally {
+        failing.destroy();
+        queued.destroy();
+      }
+    });
+
+    it('should stop reading a form-data package object when the request is aborted', async () => {
+      const form = new NodeFormData();
+      form.append('file', new stream.PassThrough(), { filename: 'a.txt' });
+      const controller = new globalThis.AbortController();
+
+      const server = await startFormServer();
+
+      try {
+        const request = fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+          signal: controller.signal,
+          timeout: 5000,
+        });
+        setTimeout(() => controller.abort(), 50);
+
+        await assert.rejects(
+          request,
+          (err) => err instanceof AxiosError && err.code === AxiosError.ERR_CANCELED
+        );
+        assert.strictEqual(getEventListeners(controller.signal, 'abort').length, 0);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    ['maxBodyLength', 'abort', 'timeout'].forEach((reason) => {
+      it(`should destroy the stream values of a form-data package object rejected by ${reason}`, async () => {
+        const current = new stream.Readable({
+          read() {
+            setTimeout(() => this.push(Buffer.alloc(1024)), 1);
+          },
+        });
+        const queued = fs.createReadStream(fileURLToPath(import.meta.url));
+        const form = new NodeFormData();
+        form.append('current', current, { filename: 'a.bin' });
+        form.append('queued', queued, { filename: 'b.js' });
+
+        const controller = new globalThis.AbortController();
+        const configs = {
+          maxBodyLength: { maxBodyLength: 4096 },
+          abort: { signal: controller.signal },
+          timeout: { timeout: 50 },
+        };
+        reason === 'abort' && setTimeout(() => controller.abort(), 20);
+
+        try {
+          await assert.rejects(
+            fetchAxios.post('http://localhost/form', form, configs[reason]),
+            (err) => err instanceof AxiosError
+          );
+          assert.strictEqual(current.destroyed, true);
+          assert.strictEqual(queued.destroyed, true);
+        } finally {
+          current.destroy();
+          queued.destroy();
+        }
+      });
+    });
+
+    it('should not send a partly read form-data package object when the abort has no reason', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      form.append('file', new stream.PassThrough(), { filename: 'a.txt' });
+      const controller = new globalThis.AbortController();
+      const descriptor = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'reason');
+      let sent = false;
+
+      Object.defineProperty(AbortSignal.prototype, 'reason', {
+        configurable: true,
+        get: () => undefined,
+      });
+
+      try {
+        const request = fetchAxios.post('http://localhost/form', form, {
+          signal: controller.signal,
+          env: {
+            fetch: async () => {
+              sent = true;
+              return new Response('OK');
+            },
+          },
+        });
+        setTimeout(() => controller.abort(), 20);
+
+        await assert.rejects(request, (err) => err.code === AxiosError.ERR_CANCELED);
+        assert.strictEqual(sent, false);
+      } finally {
+        Object.defineProperty(AbortSignal.prototype, 'reason', descriptor);
+      }
+    });
+
+    it('should not read a form-data package object for a GET request', async () => {
+      const form = new NodeFormData();
+      form.append('foo', 'bar');
+      let read = false;
+      form.resume = () => {
+        read = true;
+      };
+
+      const server = await startFormServer();
+
+      try {
+        await assert.rejects(
+          fetchAxios.request({
+            url: `http://localhost:${server.address().port}/form`,
+            method: 'get',
+            data: form,
+            timeout: 5000,
+          })
+        );
+        assert.strictEqual(read, false);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should not use a resume() method inherited from Object.prototype on a form-data object', async () => {
+      const server = await startFormServer();
+
+      Object.prototype.resume = () => {};
+
+      try {
+        const form = new NodeFormData();
+        form.append('foo', 'bar');
+
+        await assert.rejects(
+          fetchAxios.post(`http://localhost:${server.address().port}/form`, form, {
+            timeout: 5000,
+          }),
+          (err) => err instanceof AxiosError && err.code === AxiosError.ERR_NOT_SUPPORT
+        );
+      } finally {
+        delete Object.prototype.resume;
+        await stopHTTPServer(server);
+      }
+    });
+
     it('should remove manually set Content-Type without boundary for FormData', async () => {
       const form = new FormData();
       form.append('foo', 'bar');
@@ -1715,6 +2159,64 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       } finally {
         await stopHTTPServer(server);
       }
+    });
+  });
+
+  describe('fetch adapter - credentials', () => {
+    const captureCredentials = async (withCredentials) => {
+      let credentials;
+
+      await fetchAxios.get('http://localhost/credentials', {
+        withCredentials,
+        env: {
+          fetch: async (request) => {
+            credentials = request.credentials;
+            return new Response('ok');
+          },
+        },
+      });
+
+      return credentials;
+    };
+
+    it('should keep same-origin credentials when withCredentials is false', async () => {
+      assert.strictEqual(await captureCredentials(false), 'same-origin');
+    });
+
+    it('should use same-origin credentials when withCredentials is not set', async () => {
+      assert.strictEqual(await captureCredentials(undefined), 'same-origin');
+    });
+
+    it('should keep same-origin credentials for other falsy withCredentials values', async () => {
+      assert.strictEqual(await captureCredentials(null), 'same-origin');
+      assert.strictEqual(await captureCredentials(0), 'same-origin');
+    });
+
+    it('should include credentials when withCredentials is true', async () => {
+      assert.strictEqual(await captureCredentials(true), 'include');
+    });
+
+    it('should pass string withCredentials values through unchanged', async () => {
+      assert.strictEqual(await captureCredentials('omit'), 'omit');
+      assert.strictEqual(await captureCredentials('include'), 'include');
+    });
+
+    it('should not let fetchOptions.credentials override withCredentials', async () => {
+      let captured;
+
+      await fetchAxios.get('http://localhost/credentials', {
+        withCredentials: false,
+        fetchOptions: { credentials: 'omit' },
+        env: {
+          fetch: async (request, init) => {
+            captured = { request, init };
+            return new Response('ok');
+          },
+        },
+      });
+
+      assert.strictEqual(captured.request.credentials, 'same-origin');
+      assert.strictEqual(captured.init.credentials, undefined);
     });
   });
 
@@ -2335,6 +2837,179 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       });
 
       assert.strictEqual(data, '\u20ac');
+    });
+
+    it('should reject oversized data: URLs with // or embedded :// before calling fetch', async () => {
+      const payload = 'A'.repeat(64);
+      const base64Payload = Buffer.from(payload).toString('base64');
+      const cases = [
+        { url: 'data://,' + payload },
+        { url: 'DATA://,' + payload },
+        { url: ' \tDATA://,' + payload },
+        { url: 'd\na\rt\ta://,' + payload },
+        { url: 'DaTa://text/plain,' + payload },
+        { url: 'DATA://;base64,' + base64Payload },
+        { url: 'data:text/plain,http://example.com/' + payload },
+        { url: 'DATA://,' + payload, baseURL: 'https://example.com' },
+      ];
+
+      for (const { url, baseURL } of cases) {
+        let fetchCalls = 0;
+        const spyFetch = (...args) => {
+          fetchCalls++;
+          return fetch(...args);
+        };
+
+        const bareAxios = axios.create({ adapter: 'fetch', baseURL });
+        await assert.rejects(
+          bareAxios.get(url, {
+            maxContentLength: 16,
+            env: { fetch: spyFetch },
+          }),
+          (err) => {
+            assert.ok(err instanceof AxiosError);
+            assert.strictEqual(err.code, AxiosError.ERR_BAD_RESPONSE);
+            assert.strictEqual(err.message, 'maxContentLength size of 16 exceeded');
+            return true;
+          }
+        );
+        assert.strictEqual(fetchCalls, 0, `expected fetch not to be called for ${url}`);
+      }
+    });
+
+    it('should allow a data:// URL at or below maxContentLength', async () => {
+      const bareAxios = axios.create({ adapter: 'fetch' });
+      const { data } = await bareAxios.get('DATA://,ok', {
+        maxContentLength: 2,
+      });
+
+      assert.strictEqual(data, 'ok');
+    });
+
+    it('should ignore whitespace around a data: URL when enforcing maxContentLength', async () => {
+      const { data } = await axios.get(' data:text/plain,ok \t\n ', {
+        adapter: 'fetch',
+        maxContentLength: 2,
+      });
+
+      assert.strictEqual(data, 'ok');
+    });
+
+    it('should reject oversized data: URLs when the URL implementation does not report data:', async () => {
+      // React Native's URL resolves a data: URL against the base as if it were relative.
+      // Its protocol getter throws before 0.80 and reports the base's protocol after that.
+      const NativeURL = globalThis.URL;
+      class ReactNativeURL {
+        constructor(url, base) {
+          this.href = `${base}/${url}`;
+        }
+        get protocol() {
+          return 'http:';
+        }
+      }
+      class LegacyReactNativeURL extends ReactNativeURL {
+        get protocol() {
+          throw new Error('URL.protocol is not implemented');
+        }
+      }
+
+      const payload = 'A'.repeat(64);
+      for (const URLImplementation of [ReactNativeURL, LegacyReactNativeURL]) {
+        for (const url of ['data://,' + payload, 'data:text/plain,http://example.com/' + payload]) {
+          let fetchCalls = 0;
+          let error;
+          globalThis.URL = URLImplementation;
+          try {
+            error = await axios
+              .get(url, {
+                adapter: 'fetch',
+                maxContentLength: 16,
+                env: {
+                  Request: null,
+                  fetch: async () => {
+                    fetchCalls++;
+                    return new Response(payload);
+                  },
+                },
+              })
+              .catch((err) => err);
+          } finally {
+            globalThis.URL = NativeURL;
+          }
+
+          const label = `${URLImplementation.name} ${url}`;
+          assert.ok(error instanceof AxiosError, label);
+          assert.strictEqual(error.code, AxiosError.ERR_BAD_RESPONSE, label);
+          assert.strictEqual(error.message, 'maxContentLength size of 16 exceeded', label);
+          assert.strictEqual(fetchCalls, 0, label);
+        }
+      }
+    });
+
+    it('should leave an unparsable URL to Request/fetch when maxContentLength is set', async () => {
+      // No ':' or '@' after '://', so the credential check does not parse this URL.
+      const url = 'http://exa mple.com/';
+      const rejectionFor = async (config) => {
+        const fetchCalls = [];
+        const spyFetch = (...args) => {
+          fetchCalls.push(args[0]);
+          return Promise.reject(new Error('fetch rejected the URL'));
+        };
+
+        const err = await axios
+          .get(url, {
+            adapter: 'fetch',
+            // Disable Request so the URL reaches the injected fetch instead of
+            // being rejected before the fetch invocation.
+            env: { Request: null, fetch: spyFetch },
+            ...config,
+          })
+          .then(
+            () => assert.fail('expected the request to reject'),
+            (e) => e
+          );
+
+        return { code: err.code, message: err.message, fetchCalls };
+      };
+
+      const limited = await rejectionFor({ maxContentLength: 16 });
+      const unlimited = await rejectionFor({});
+
+      assert.notStrictEqual(limited.code, AxiosError.ERR_BAD_RESPONSE);
+      assert.deepStrictEqual(limited, unlimited);
+      assert.deepStrictEqual(limited.fetchCalls, [url]);
+    });
+
+    it('should not fail a request when the URL implementation cannot report a protocol', async () => {
+      // React Native before 0.80 ships a URL whose protocol getter throws.
+      const NativeURL = globalThis.URL;
+      class URLWithoutProtocol extends NativeURL {
+        get protocol() {
+          throw new Error('URL.protocol is not implemented');
+        }
+      }
+
+      let fetchCalls = 0;
+      globalThis.URL = URLWithoutProtocol;
+      try {
+        const { data } = await axios.get('https://api.example.com/items', {
+          adapter: 'fetch',
+          maxContentLength: 1000,
+          env: {
+            Request: null,
+            fetch: async () => {
+              fetchCalls++;
+              return new Response('ok');
+            },
+          },
+        });
+
+        assert.strictEqual(data, 'ok');
+      } finally {
+        globalThis.URL = NativeURL;
+      }
+
+      assert.strictEqual(fetchCalls, 1);
     });
 
     it('should allow a response at or below maxContentLength', async () => {

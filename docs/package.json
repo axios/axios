@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@splidejs/splide": "^4.1.4",
-    "axios": "^1.15.2",
+    "axios": "^1.23.0",
     "vitepress": "^1.6.4"
   },
   "devDependencies": {

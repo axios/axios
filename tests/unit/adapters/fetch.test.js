@@ -617,6 +617,30 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       assert.strictEqual(response.data, 'hi');
     });
 
+    it('ignores these options for a data URL that the URL implementation misreports', async () => {
+      // React Native's URL resolves a data: URL against the base as if it were relative.
+      vi.stubGlobal(
+        'URL',
+        class {
+          get protocol() {
+            return 'http:';
+          }
+        }
+      );
+
+      try {
+        const response = await request(' DATA:text/plain,hi', {
+          httpAgent: {},
+          proxy: {},
+          env: { Request: null, fetch: async () => new Response('hi') },
+        });
+
+        assert.strictEqual(response.data, 'hi');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('applies the checks on Node.js when browser globals are defined', async () => {
       vi.resetModules();
       vi.stubGlobal('window', { location: { href: 'http://localhost/' } });

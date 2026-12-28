@@ -229,8 +229,9 @@ const mergedParamsConfig = axios.mergeConfig<SearchBody, SearchParams>(
 const mergedQuery: string = mergedParamsConfig.params!.query;
 
 axios.interceptors.request.use((requestConfig) => {
-  requestConfig.headers.someCustomHeader = 'ok';
-  return requestConfig;
+  const headers = new AxiosHeaders(requestConfig.headers);
+  headers.someCustomHeader = 'ok';
+  return { ...requestConfig, headers };
 });
 
 void customHeader;

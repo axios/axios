@@ -79,6 +79,47 @@ describe('fetch adapter stream cleanup', () => {
     });
   }
 
+  it("removes the abort listener of a 'response' type response without a body", async () => {
+    const controller = new AbortController();
+    const response = await axios.get('http://localhost/no-content', {
+      adapter: 'fetch',
+      responseType: 'response',
+      signal: controller.signal,
+      env: { fetch: async () => new Response(null, { status: 204 }) },
+    });
+
+    expect(response.status).toBe(204);
+    await vi.waitFor(() => expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0));
+  });
+
+  it('keeps the timeout armed while a text body is read', async () => {
+    let closeTimer;
+
+    await expect(
+      axios.get('http://localhost/slow', {
+        adapter: 'fetch',
+        timeout: 50,
+        env: {
+          async fetch({ signal }) {
+            return new Response(
+              new ReadableStream({
+                start(streamController) {
+                  streamController.enqueue(new Uint8Array(1));
+                  // Ends the body if the timeout was released too early, so the test fails fast.
+                  closeTimer = setTimeout(() => streamController.close(), 500);
+                  signal.addEventListener('abort', () => {
+                    clearTimeout(closeTimer);
+                    streamController.error(signal.reason);
+                  });
+                },
+              })
+            );
+          },
+        },
+      })
+    ).rejects.toMatchObject({ code: 'ETIMEDOUT' });
+  });
+
   it('unsubscribes from the cancel token of a stream response without a body', async () => {
     const { token } = axios.CancelToken.source();
     const subscribe = vi.spyOn(token, 'subscribe');

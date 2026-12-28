@@ -323,7 +323,13 @@ export interface GenericAbortSignal {
 }
 
 export interface FormDataVisitorHelpers {
-  defaultVisitor: SerializerVisitor;
+  defaultVisitor: (
+    this: GenericFormData,
+    value: any,
+    key: string | number,
+    path: null | Array<string | number>,
+    helpers?: FormDataVisitorHelpers
+  ) => boolean;
   convertValue: (value: any) => any;
   isVisitable: (value: any) => boolean;
 }

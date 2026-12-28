@@ -77,6 +77,13 @@ class CustomBlob {
 const serializerOptions: axios.FormSerializerOptions = {
   maxDepth: 2,
   Blob: CustomBlob,
+  visitor(value, key, path, helpers) {
+    const args: Parameters<typeof helpers.defaultVisitor> = [value, key, path];
+    if (helpers.isVisitable(value)) {
+      return helpers.defaultVisitor.call(this, value, key, path, helpers);
+    }
+    return helpers.defaultVisitor.call(this, ...args);
+  },
 };
 
 axios.toFormData({ file: new Uint8Array([1]) }, undefined, serializerOptions);

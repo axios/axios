@@ -88,15 +88,30 @@ api.interceptors.response.use(
     config._retryCount += 1;
 
     const retryAfterHeader = error.response.headers["retry-after"];
-    const waitMs = retryAfterHeader
-      ? parseFloat(retryAfterHeader) * 1000  // 请求头单位为秒
-      : 1000;                                // 默认等待 1 秒
+    let waitMs = 1000; // Default for missing or unparseable values.
+
+    if (retryAfterHeader) {
+      const value = retryAfterHeader.trim();
+      const seconds = /^\d+$/.test(value) ? Number(value) : NaN;
+      // The obsolete asctime HTTP-date has no zone, but still means GMT.
+      const dateValue = /^\w{3} \w{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(value)
+        ? `${value} GMT`
+        : value;
+      const date = /^[A-Za-z]/.test(value) ? Date.parse(dateValue) : NaN;
+      const delay = Number.isFinite(seconds) ? seconds * 1000 : date - Date.now();
+
+      // Longer waits need an external scheduler, not an overflowing setTimeout.
+      if (seconds === Infinity || delay > 2147483647) return Promise.reject(error);
+      if (Number.isFinite(delay)) waitMs = Math.max(0, delay);
+    }
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);
   }
 );
 ```
+
+`Retry-After` 可以是整数秒数或 HTTP 日期。此示例使用 `Date.parse` 解析日期；值缺失或无法解析时默认等待一秒。过去的日期无需等待。如果延迟超过单个定时器的上限（2,147,483,647 毫秒），则拒绝原始错误，而不是提前重试；更长的等待应使用外部调度器。
 
 ## 针对特定请求禁用重试
 

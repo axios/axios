@@ -88,15 +88,30 @@ api.interceptors.response.use(
     config._retryCount += 1;
 
     const retryAfterHeader = error.response.headers["retry-after"];
-    const waitMs = retryAfterHeader
-      ? parseFloat(retryAfterHeader) * 1000  // l'en-tête est en secondes
-      : 1000;                                // par défaut 1 seconde
+    let waitMs = 1000; // Default for missing or unparseable values.
+
+    if (retryAfterHeader) {
+      const value = retryAfterHeader.trim();
+      const seconds = /^\d+$/.test(value) ? Number(value) : NaN;
+      // The obsolete asctime HTTP-date has no zone, but still means GMT.
+      const dateValue = /^\w{3} \w{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(value)
+        ? `${value} GMT`
+        : value;
+      const date = /^[A-Za-z]/.test(value) ? Date.parse(dateValue) : NaN;
+      const delay = Number.isFinite(seconds) ? seconds * 1000 : date - Date.now();
+
+      // Longer waits need an external scheduler, not an overflowing setTimeout.
+      if (seconds === Infinity || delay > 2147483647) return Promise.reject(error);
+      if (Number.isFinite(delay)) waitMs = Math.max(0, delay);
+    }
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);
   }
 );
 ```
+
+`Retry-After` peut contenir un nombre entier de secondes ou une date HTTP. Cet exemple utilise `Date.parse` pour les dates et attend une seconde si la valeur est absente ou illisible. Une date passée ne nécessite aucune attente. Au-delà de la limite du minuteur (2 147 483 647 ms), l’erreur initiale est rejetée pour éviter une nouvelle tentative prématurée ; utilisez un planificateur externe pour les attentes plus longues.
 
 ## Désactiver les nouvelles tentatives pour une requête spécifique
 

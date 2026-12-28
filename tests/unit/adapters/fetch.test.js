@@ -1749,6 +1749,30 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
+    it('should destroy the queued stream values of a form-data package object when another one fails', async () => {
+      const failure = new Error('read failed');
+      const failing = new stream.Readable({
+        read() {
+          setTimeout(() => this.destroy(failure), 1);
+        },
+      });
+      const queued = fs.createReadStream(fileURLToPath(import.meta.url));
+      const form = new NodeFormData();
+      form.append('failing', failing, { filename: 'a.bin' });
+      form.append('queued', queued, { filename: 'b.js' });
+
+      try {
+        await assert.rejects(
+          fetchAxios.post('http://localhost/form', form),
+          (err) => err instanceof AxiosError && err.cause === failure
+        );
+        assert.strictEqual(queued.destroyed, true);
+      } finally {
+        failing.destroy();
+        queued.destroy();
+      }
+    });
+
     it('should stop reading a form-data package object when the request is aborted', async () => {
       const form = new NodeFormData();
       form.append('file', new stream.PassThrough(), { filename: 'a.txt' });

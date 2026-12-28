@@ -1718,6 +1718,64 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     });
   });
 
+  describe('fetch adapter - credentials', () => {
+    const captureCredentials = async (withCredentials) => {
+      let credentials;
+
+      await fetchAxios.get('http://localhost/credentials', {
+        withCredentials,
+        env: {
+          fetch: async (request) => {
+            credentials = request.credentials;
+            return new Response('ok');
+          },
+        },
+      });
+
+      return credentials;
+    };
+
+    it('should keep same-origin credentials when withCredentials is false', async () => {
+      assert.strictEqual(await captureCredentials(false), 'same-origin');
+    });
+
+    it('should use same-origin credentials when withCredentials is not set', async () => {
+      assert.strictEqual(await captureCredentials(undefined), 'same-origin');
+    });
+
+    it('should keep same-origin credentials for other falsy withCredentials values', async () => {
+      assert.strictEqual(await captureCredentials(null), 'same-origin');
+      assert.strictEqual(await captureCredentials(0), 'same-origin');
+    });
+
+    it('should include credentials when withCredentials is true', async () => {
+      assert.strictEqual(await captureCredentials(true), 'include');
+    });
+
+    it('should pass string withCredentials values through unchanged', async () => {
+      assert.strictEqual(await captureCredentials('omit'), 'omit');
+      assert.strictEqual(await captureCredentials('include'), 'include');
+    });
+
+    it('should not let fetchOptions.credentials override withCredentials', async () => {
+      let captured;
+
+      await fetchAxios.get('http://localhost/credentials', {
+        withCredentials: false,
+        fetchOptions: { credentials: 'omit' },
+        env: {
+          fetch: async (request, init) => {
+            captured = { request, init };
+            return new Response('ok');
+          },
+        },
+      });
+
+      assert.strictEqual(captured.request.credentials, 'same-origin');
+      assert.strictEqual(captured.init.credentials, undefined);
+    });
+  });
+
   describe('env config', () => {
     it('should fallback to globalThis when utils.global is temporarily undefined', () => {
       const originalGlobal = utils.global;

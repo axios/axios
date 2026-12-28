@@ -153,7 +153,7 @@ describe('xhr adapter status 0 handling', () => {
 
   it('should reject with ECONNABORTED when loadend fires without load at a 2xx status', async () => {
     const axios = await importAxiosForPage('http://localhost/index.html');
-    vi.spyOn(StubXMLHttpRequest.prototype, 'send').mockImplementation(function () {
+    const sendSpy = vi.spyOn(StubXMLHttpRequest.prototype, 'send').mockImplementation(function () {
       setTimeout(() => {
         this.readyState = 4;
         this.status = 200;
@@ -165,6 +165,7 @@ describe('xhr adapter status 0 handling', () => {
     const reason = await axios.get('data.json', { adapter: 'xhr' }).catch((error) => error);
     expect(reason).toBeInstanceOf(axios.AxiosError);
     expect(reason.code).toBe(axios.AxiosError.ECONNABORTED);
+    sendSpy.mockRestore();
   });
 
   it.each([

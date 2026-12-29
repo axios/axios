@@ -205,9 +205,13 @@ describe('defaults (vitest browser)', () => {
     await finishRequest(request, promise);
   });
 
+  // Local time zone names can contain characters that XHR headers cannot represent.
+  const date = new Date(0);
+  Object.defineProperty(date, 'toString', { value: date.toUTCString });
+
   for (const [shape, link] of Object.entries({
     string: '<https://example.com/resource>; rel="type"',
-    Date: new Date(0),
+    Date: date,
     Uint8Array: new Uint8Array([65, 66]),
     'application class': new (class {
       toString() {

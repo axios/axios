@@ -866,6 +866,10 @@ These config options are available for requests. Only `url` is required. Request
   // If the request takes longer than `timeout`, Axios aborts it.
   timeout: 1000, // default is `0` (no timeout)
 
+  // `timeoutErrorMessage` overrides the default timeout message in the XHR and HTTP adapters.
+  // The fetch adapter uses its own timeout message.
+  timeoutErrorMessage: 'The request took too long',
+
   // `withCredentials` indicates whether or not cross-site Access-Control requests
   // should be made using credentials
   // This only controls whether the browser sends credentials.

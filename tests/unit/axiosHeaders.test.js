@@ -735,6 +735,24 @@ describe('AxiosHeaders', () => {
   });
 
   describe('toJSON', () => {
+    it('should preserve header arrays when nested in JSON', () => {
+      const cookies = ['a=1; Expires=Wed, 21 Oct 2037 07:28:00 GMT', 'b=2'];
+      const headers = new AxiosHeaders({ 'Set-Cookie': cookies });
+
+      assert.deepStrictEqual(
+        JSON.parse(JSON.stringify({ headers })).headers['Set-Cookie'],
+        cookies
+      );
+      assert.deepStrictEqual(JSON.parse(JSON.stringify([headers]))[0]['Set-Cookie'], cookies);
+    });
+
+    it('should join header arrays only when explicitly requested', () => {
+      const headers = new AxiosHeaders({ Accept: ['text/plain', 'application/json'] });
+
+      assert.deepStrictEqual(headers.toJSON(false).Accept, ['text/plain', 'application/json']);
+      assert.strictEqual(headers.toJSON(true).Accept, 'text/plain, application/json');
+    });
+
     it('should return headers object with original headers case', () => {
       const headers = new AxiosHeaders({
         Foo: 'x',

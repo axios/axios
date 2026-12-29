@@ -863,7 +863,7 @@ describe('core::AxiosError', () => {
       expect(JSON.parse(JSON.stringify(response.headers))).toEqual(
         JSON.parse(JSON.stringify({ headers }).slice('{"headers":'.length, -1))
       );
-      expect(response.headers['Set-Cookie']).toBe('a=1, b=2');
+      expect(response.headers['Set-Cookie']).toEqual(['a=1', 'b=2']);
     });
 
     it('unwraps boxed primitives like JSON.stringify', () => {

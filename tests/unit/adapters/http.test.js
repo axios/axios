@@ -1,4 +1,4 @@
-import { describe, it } from 'vitest';
+import { describe, it, vi } from 'vitest';
 import assert from 'assert';
 import {
   startHTTPServer,
@@ -1492,6 +1492,79 @@ describe('supports http with nodejs', () => {
           });
         });
       }
+
+      // Requests a deflate body whose first byte reaches the adapter as its own
+      // chunk: the server sends the rest only once the client has received that
+      // byte, so the two writes cannot be merged in transit.
+      const getWithFirstByteAlone = async (body) => {
+        let sendRest;
+        const chunkLengths = [];
+
+        const server = await startHTTPServer(
+          (req, res) => {
+            sendRest = () => res.end(body.subarray(1));
+            res.setHeader('Content-Encoding', 'deflate');
+            res.write(body.subarray(0, 1));
+          },
+          { port: SERVER_PORT }
+        );
+
+        const transport = {
+          request: (options, handleResponse) =>
+            http.request(options, (res) => {
+              res.on('data', (chunk) => {
+                chunkLengths.push(chunk.length);
+                if (chunkLengths.length === 1) {
+                  sendRest();
+                }
+              });
+              handleResponse(res);
+            }),
+        };
+
+        try {
+          const { data } = await axios.get(`http://localhost:${server.address().port}`, {
+            transport,
+          });
+          assert.strictEqual(chunkLengths[0], 1);
+          return data;
+        } finally {
+          await stopHTTPServer(server);
+        }
+      };
+
+      it('should decompress a deflate body written with a window smaller than 32K', async () => {
+        // a zlib stream written with windowBits < 15 has a CMF byte of 0x18-0x68,
+        // not the 0x78 the header detection used to require
+        const zipped = zlib.deflateSync(responseBody, { windowBits: 9 });
+
+        const server = await startHTTPServer(
+          (req, res) => {
+            res.setHeader('Content-Encoding', 'deflate');
+            res.end(zipped);
+          },
+          { port: SERVER_PORT }
+        );
+
+        try {
+          const { data } = await axios.get(`http://localhost:${server.address().port}`);
+          assert.strictEqual(data, responseBody);
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
+      it('should decompress a deflate body when the zlib header arrives split across chunks', async () => {
+        const zipped = zlib.deflateSync(responseBody, { windowBits: 9 });
+
+        assert.strictEqual(await getWithFirstByteAlone(zipped), responseBody);
+      });
+
+      it('should decompress a raw deflate body when its first byte arrives alone', async () => {
+        const rawDeflate = zlib.deflateRawSync(responseBody, { windowBits: 9 });
+
+        assert.strictEqual(await getWithFirstByteAlone(rawDeflate), responseBody);
+      });
     });
   });
 
@@ -7650,6 +7723,181 @@ describe('supports http with nodejs', () => {
       });
 
       assert.strictEqual(result.status, 200);
+    });
+
+    describe('with several copies of the http adapter loaded', () => {
+      // An application can load several copies of axios in one process (nested
+      // node_modules, SDKs that bundle axios, bundles evaluated in their own vm
+      // context), and every copy uses the same pooled sockets of Node's agents.
+      async function loadHttpAdapterCopies(count) {
+        const copies = [];
+
+        for (let i = 0; i < count; i++) {
+          vi.resetModules();
+          const { default: adapter } = await import('../../../lib/adapters/http.js');
+          copies.push(adapter);
+        }
+
+        return copies;
+      }
+
+      function createPooledSocket() {
+        const noop = () => {};
+        const socket = new EventEmitter();
+        socket.setKeepAlive = noop;
+        socket.on('error', noop);
+
+        return socket;
+      }
+
+      // `emitClose: false` mirrors follow-redirects, which emits no 'close' after a
+      // successful response.
+      function createTransport(socket, createdRequests, { respond, emitClose = true }) {
+        return {
+          request(_, cb) {
+            const req = new (class MockRequest extends EventEmitter {
+              constructor() {
+                super();
+                this.destroyed = false;
+              }
+
+              setTimeout() {}
+              write() {}
+
+              end() {
+                this.emit('socket', socket);
+
+                setImmediate(() => {
+                  if (!respond) {
+                    socket.emit('error', Object.assign(new Error('boom'), { code: 'EPIPE' }));
+                    return;
+                  }
+
+                  const response = stream.Readable.from(['ok']);
+                  response.statusCode = 200;
+                  response.headers = {};
+                  cb(response);
+                  emitClose && this.emit('close');
+                  // On a keep-alive socket, Node's ClientRequest then emits 'free' and the
+                  // agent takes the socket back.
+                  socket.emit('free');
+                });
+              }
+
+              destroy(err) {
+                if (this.destroyed) return;
+                this.destroyed = true;
+                err && this.emit('error', err);
+                this.emit('close');
+              }
+            })();
+
+            createdRequests.push(req);
+
+            return req;
+          },
+        };
+      }
+
+      it('should add a single socket error listener across all the copies', async () => {
+        const socket = createPooledSocket();
+        const baseErrorListenerCount = socket.listenerCount('error');
+        const baseFreeListenerCount = socket.listenerCount('free');
+        const transport = createTransport(socket, [], { respond: true });
+        const adapters = [httpAdapter, ...(await loadHttpAdapterCopies(11))];
+
+        assert.strictEqual(
+          new Set(adapters).size,
+          adapters.length,
+          'every adapter should come from a separately evaluated module'
+        );
+
+        for (const adapter of adapters) {
+          const result = await axios.get('http://example.com/', {
+            adapter,
+            transport,
+            maxRedirects: 0,
+          });
+          assert.strictEqual(result.status, 200);
+        }
+
+        assert.strictEqual(
+          socket.listenerCount('error'),
+          baseErrorListenerCount + 1,
+          `expected one axios socket error listener for ${adapters.length} adapter copies, got ${socket.listenerCount('error') - baseErrorListenerCount}`
+        );
+        // The listener that releases the socket owner when the agent frees the socket
+        // is installed with the error listener, so the copies share it too.
+        assert.strictEqual(
+          socket.listenerCount('free'),
+          baseFreeListenerCount + 1,
+          `expected one axios socket free listener for ${adapters.length} adapter copies, got ${socket.listenerCount('free') - baseFreeListenerCount}`
+        );
+      });
+
+      // The listener count is the regression check here. The other assertions guard
+      // the contract between copies: the first copy's listener acts on whichever
+      // copy's request owns the socket.
+      it('should route a socket error to the request of the copy that currently owns the socket', async () => {
+        const socket = createPooledSocket();
+        const baseErrorListenerCount = socket.listenerCount('error');
+        const createdRequests = [];
+        const [otherCopy] = await loadHttpAdapterCopies(1);
+
+        // The first copy installs the socket listener and releases the socket.
+        await axios.get('http://example.com/first', {
+          adapter: httpAdapter,
+          transport: createTransport(socket, createdRequests, { respond: true }),
+          maxRedirects: 0,
+        });
+
+        // The other copy's request owns the socket when the socket fails.
+        const err = await axios
+          .get('http://example.com/second', {
+            adapter: otherCopy,
+            transport: createTransport(socket, createdRequests, { respond: false }),
+            maxRedirects: 0,
+          })
+          .catch((e) => e);
+
+        assert.ok(axios.isAxiosError(err), 'the second request should reject with an AxiosError');
+        assert.strictEqual(err.code, 'EPIPE');
+        assert.strictEqual(createdRequests[0].destroyed, false);
+        assert.strictEqual(createdRequests[1].destroyed, true);
+        assert.strictEqual(socket.listenerCount('error'), baseErrorListenerCount + 1);
+      });
+
+      it("should release another copy's socket ownership when the agent frees the socket", async () => {
+        const socket = createPooledSocket();
+        const baseFreeListenerCount = socket.listenerCount('free');
+        const createdRequests = [];
+        const [otherCopy] = await loadHttpAdapterCopies(1);
+
+        // The first copy installs the socket listeners.
+        await axios.get('http://example.com/first', {
+          adapter: httpAdapter,
+          transport: createTransport(socket, createdRequests, { respond: true }),
+          maxRedirects: 0,
+        });
+
+        // The other copy's request finishes without 'close', so only the first
+        // copy's 'free' listener can release its ownership of the socket.
+        const result = await axios.get('http://example.com/second', {
+          adapter: otherCopy,
+          transport: createTransport(socket, createdRequests, {
+            respond: true,
+            emitClose: false,
+          }),
+          maxRedirects: 0,
+        });
+        assert.strictEqual(result.status, 200);
+
+        // An error on the idle pooled socket must not reach the finished request.
+        socket.emit('error', Object.assign(new Error('idle boom'), { code: 'ECONNRESET' }));
+
+        assert.strictEqual(createdRequests[1].destroyed, false);
+        assert.strictEqual(socket.listenerCount('free'), baseFreeListenerCount + 1);
+      });
     });
 
     // Shared by the keep-alive regression tests below: the slow response must outlast the

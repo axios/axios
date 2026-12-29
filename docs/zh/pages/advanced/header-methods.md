@@ -139,7 +139,7 @@ delete(header: string | string[], matcher?: AxiosHeaderMatcher): boolean;
 
 ## Clear
 
-`clear` 方法用于在不传入任何参数时删除 `AxiosHeaders` 实例中的所有请求头。如果传入匹配器，则只移除与匹配器匹配的请求头，此时匹配器用于匹配请求头名称而非值。
+不传参数时，`clear()` 会移除所有请求头。传入字符串时，会检查请求头名称是否包含该字符串。传入正则表达式时，会用它匹配请求头名称。传入函数时，函数会依次收到请求头的值和名称 `(value, name)`，返回真值时移除该请求头。
 
 ```js
 clear(matcher?: AxiosHeaderMatcher): boolean;

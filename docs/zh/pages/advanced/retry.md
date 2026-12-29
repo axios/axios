@@ -87,23 +87,21 @@ api.interceptors.response.use(
 
     config._retryCount += 1;
 
-    const retryAfterHeader = error.response.headers["retry-after"];
-    let waitMs = 1000; // Default for missing or unparseable values.
+    const retryAfterHeader = String(error.response.headers["retry-after"] ?? "").trim();
+    let waitMs = 1000; // 响应头缺失、无效或日期已过去时的默认等待时间。
 
-    if (retryAfterHeader) {
-      const value = retryAfterHeader.trim();
-      const seconds = /^\d+$/.test(value) ? Number(value) : NaN;
-      // The obsolete asctime HTTP-date has no zone, but still means GMT.
-      const dateValue = /^\w{3} \w{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(value)
-        ? `${value} GMT`
-        : value;
-      const date = /^[A-Za-z]/.test(value) ? Date.parse(dateValue) : NaN;
-      const delay = Number.isFinite(seconds) ? seconds * 1000 : date - Date.now();
-
-      // Longer waits need an external scheduler, not an overflowing setTimeout.
-      if (seconds === Infinity || delay > 2147483647) return Promise.reject(error);
-      if (Number.isFinite(delay)) waitMs = Math.max(0, delay);
+    if (/^\d+$/.test(retryAfterHeader)) {
+      waitMs = Number(retryAfterHeader) * 1000;
+    } else {
+      const date = new Date(retryAfterHeader);
+      // 仅接受标准 HTTP 日期格式，例如 "Mon, 28 Dec 2026 12:00:00 GMT"。
+      if (date.toUTCString() === retryAfterHeader && date > Date.now()) {
+        waitMs = date - Date.now();
+      }
     }
+
+    // setTimeout 无法等待这么久，避免提前重试。
+    if (waitMs > 2147483647) return Promise.reject(error);
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);
@@ -111,7 +109,7 @@ api.interceptors.response.use(
 );
 ```
 
-`Retry-After` 可以是整数秒数或 HTTP 日期。此示例使用 `Date.parse` 解析日期；值缺失或无法解析时默认等待一秒。过去的日期无需等待。如果延迟超过单个定时器的上限（2,147,483,647 毫秒），则拒绝原始错误，而不是提前重试；更长的等待应使用外部调度器。
+`Retry-After` 可以是整数秒数或 HTTP 日期。当值缺失、无效或为过去的日期时，此示例等待一秒。日期已过可能只是因为客户端时钟比服务器快，此时立即重试可能会在限流仍然生效时耗尽所有重试次数。`Retry-After: 0` 表示无需等待，直接重试。仅接受标准日期格式（`Mon, 28 Dec 2026 12:00:00 GMT`）；服务器不应再发送的过时格式同样等待一秒。如果延迟超过 `setTimeout` 的上限（2,147,483,647 毫秒，约 24.8 天），则拒绝原始错误，而不是提前重试；更长的等待应使用外部调度器。
 
 ## 针对特定请求禁用重试
 

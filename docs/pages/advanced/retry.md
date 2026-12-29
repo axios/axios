@@ -87,23 +87,21 @@ api.interceptors.response.use(
 
     config._retryCount += 1;
 
-    const retryAfterHeader = error.response.headers["retry-after"];
-    let waitMs = 1000; // Default for missing or unparseable values.
+    const retryAfterHeader = String(error.response.headers["retry-after"] ?? "").trim();
+    let waitMs = 1000; // Used when the header is missing, invalid or in the past.
 
-    if (retryAfterHeader) {
-      const value = retryAfterHeader.trim();
-      const seconds = /^\d+$/.test(value) ? Number(value) : NaN;
-      // The obsolete asctime HTTP-date has no zone, but still means GMT.
-      const dateValue = /^\w{3} \w{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(value)
-        ? `${value} GMT`
-        : value;
-      const date = /^[A-Za-z]/.test(value) ? Date.parse(dateValue) : NaN;
-      const delay = Number.isFinite(seconds) ? seconds * 1000 : date - Date.now();
-
-      // Longer waits need an external scheduler, not an overflowing setTimeout.
-      if (seconds === Infinity || delay > 2147483647) return Promise.reject(error);
-      if (Number.isFinite(delay)) waitMs = Math.max(0, delay);
+    if (/^\d+$/.test(retryAfterHeader)) {
+      waitMs = Number(retryAfterHeader) * 1000;
+    } else {
+      const date = new Date(retryAfterHeader);
+      // Accept only the standard HTTP date format, e.g. "Mon, 28 Dec 2026 12:00:00 GMT".
+      if (date.toUTCString() === retryAfterHeader && date > Date.now()) {
+        waitMs = date - Date.now();
+      }
     }
+
+    // setTimeout cannot wait this long, so do not retry too early.
+    if (waitMs > 2147483647) return Promise.reject(error);
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);
@@ -111,7 +109,7 @@ api.interceptors.response.use(
 );
 ```
 
-`Retry-After` can contain whole seconds or an HTTP date. This example uses `Date.parse` for dates and a one-second fallback for missing or unparseable values. A past date needs no wait. Delays above the single-timer limit (2,147,483,647 ms) reject the original error instead of retrying too early; use an external scheduler for longer waits.
+`Retry-After` can contain whole seconds or an HTTP date. This example waits one second when the value is missing, invalid or a date in the past. A past date can simply mean that the client clock runs ahead of the server, so retrying immediately could use up every attempt while the limit still applies. `Retry-After: 0` retries without waiting. Only the standard date format (`Mon, 28 Dec 2026 12:00:00 GMT`) is accepted; the obsolete formats that servers must no longer send also wait one second. Delays above the `setTimeout` limit (2,147,483,647 ms, about 24.8 days) reject the original error instead of retrying too early; use an external scheduler for longer waits.
 
 ## Opting out of retries per request
 

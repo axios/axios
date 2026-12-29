@@ -19,9 +19,26 @@ const cases = [
   ['infinite seconds', 'Infinity', 1000],
   ['numeric overflow', '9'.repeat(400), null],
   ['future HTTP date', 'Mon, 28 Dec 2026 12:01:00 GMT', 60000],
-  ['past HTTP date', 'Mon, 28 Dec 2026 11:59:00 GMT', 0],
-  ['obsolete RFC850 date', 'Monday, 28-Dec-26 12:01:00 GMT', 60000],
-  ['obsolete asctime date', 'Mon Dec 28 12:01:00 2026', 60000],
+  ['padded HTTP date', ' Mon, 28 Dec 2026 12:01:00 GMT ', 60000],
+  // A client clock that runs ahead makes a pending date look past, so it must not retry at once.
+  ['past HTTP date', 'Mon, 28 Dec 2026 11:59:00 GMT', 1000],
+  ['current HTTP date', 'Mon, 28 Dec 2026 12:00:00 GMT', 1000],
+  ['obsolete RFC850 date', 'Monday, 28-Dec-26 12:01:00 GMT', 1000],
+  ['obsolete asctime date', 'Mon Dec 28 12:01:00 2026', 1000],
+  // Date.parse accepts or normalizes these, but they are not HTTP dates.
+  ['non-HTTP date text', 'foo 2027', 1000],
+  ['impossible calendar date', 'Wed, 31 Feb 2027 12:00:00 GMT', 1000],
+  ['wrong weekday', 'Tue, 28 Dec 2026 12:01:00 GMT', 1000],
+  ['date without a timezone', 'Mon, 28 Dec 2026 12:01:00', 1000],
+  ['ISO date', '2026-12-28T12:01:00Z', 1000],
+  ['invalid date text', 'Invalid Date', 1000],
+  // Custom adapters can supply values that are not strings.
+  ['single-value array', ['60'], 60000],
+  ['single-date array', ['Mon, 28 Dec 2026 12:01:00 GMT'], 60000],
+  ['multi-value array', ['60', '120'], 1000],
+  ['empty array', [], 1000],
+  ['number', 60, 60000],
+  ['number zero', 0, 0],
   ['large seconds', '2147484', null],
   ['distant date', 'Tue, 28 Dec 2027 12:00:00 GMT', null],
 ];
@@ -60,6 +77,7 @@ for (const language of ['', 'es/', 'fr/', 'zh/']) {
       assert.equal(await handler(error), 'retried');
       assert.deepEqual(waits, [expected]);
       assert.equal(config._retryCount, 1);
+      assert.equal(requests.length, 1);
       assert.equal(requests[0], config);
     });
   }

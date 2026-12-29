@@ -87,23 +87,21 @@ api.interceptors.response.use(
 
     config._retryCount += 1;
 
-    const retryAfterHeader = error.response.headers["retry-after"];
-    let waitMs = 1000; // Default for missing or unparseable values.
+    const retryAfterHeader = String(error.response.headers["retry-after"] ?? "").trim();
+    let waitMs = 1000; // Utilisé si l'en-tête est absent, invalide ou indique une date passée.
 
-    if (retryAfterHeader) {
-      const value = retryAfterHeader.trim();
-      const seconds = /^\d+$/.test(value) ? Number(value) : NaN;
-      // The obsolete asctime HTTP-date has no zone, but still means GMT.
-      const dateValue = /^\w{3} \w{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(value)
-        ? `${value} GMT`
-        : value;
-      const date = /^[A-Za-z]/.test(value) ? Date.parse(dateValue) : NaN;
-      const delay = Number.isFinite(seconds) ? seconds * 1000 : date - Date.now();
-
-      // Longer waits need an external scheduler, not an overflowing setTimeout.
-      if (seconds === Infinity || delay > 2147483647) return Promise.reject(error);
-      if (Number.isFinite(delay)) waitMs = Math.max(0, delay);
+    if (/^\d+$/.test(retryAfterHeader)) {
+      waitMs = Number(retryAfterHeader) * 1000;
+    } else {
+      const date = new Date(retryAfterHeader);
+      // N'accepte que le format de date HTTP standard, ex. "Mon, 28 Dec 2026 12:00:00 GMT".
+      if (date.toUTCString() === retryAfterHeader && date > Date.now()) {
+        waitMs = date - Date.now();
+      }
     }
+
+    // setTimeout ne peut pas attendre aussi longtemps ; ne pas réessayer trop tôt.
+    if (waitMs > 2147483647) return Promise.reject(error);
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);
@@ -111,7 +109,7 @@ api.interceptors.response.use(
 );
 ```
 
-`Retry-After` peut contenir un nombre entier de secondes ou une date HTTP. Cet exemple utilise `Date.parse` pour les dates et attend une seconde si la valeur est absente ou illisible. Une date passée ne nécessite aucune attente. Au-delà de la limite du minuteur (2 147 483 647 ms), l’erreur initiale est rejetée pour éviter une nouvelle tentative prématurée ; utilisez un planificateur externe pour les attentes plus longues.
+`Retry-After` peut contenir un nombre entier de secondes ou une date HTTP. Cet exemple attend une seconde si la valeur est absente, invalide ou correspond à une date passée. Une date passée peut simplement signifier que l'horloge du client est en avance sur celle du serveur ; réessayer immédiatement pourrait alors épuiser toutes les tentatives alors que la limite s'applique encore. `Retry-After: 0` réessaie sans attendre. Seul le format de date standard (`Mon, 28 Dec 2026 12:00:00 GMT`) est accepté ; les formats obsolètes, que les serveurs ne doivent plus envoyer, entraînent aussi une attente d'une seconde. Au-delà de la limite de `setTimeout` (2 147 483 647 ms, environ 24,8 jours), l'erreur initiale est rejetée pour éviter une nouvelle tentative prématurée ; utilisez un planificateur externe pour les attentes plus longues.
 
 ## Désactiver les nouvelles tentatives pour une requête spécifique
 

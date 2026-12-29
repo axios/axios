@@ -87,23 +87,21 @@ api.interceptors.response.use(
 
     config._retryCount += 1;
 
-    const retryAfterHeader = error.response.headers["retry-after"];
-    let waitMs = 1000; // Default for missing or unparseable values.
+    const retryAfterHeader = String(error.response.headers["retry-after"] ?? "").trim();
+    let waitMs = 1000; // Se usa si el encabezado falta, no es válido o indica una fecha pasada.
 
-    if (retryAfterHeader) {
-      const value = retryAfterHeader.trim();
-      const seconds = /^\d+$/.test(value) ? Number(value) : NaN;
-      // The obsolete asctime HTTP-date has no zone, but still means GMT.
-      const dateValue = /^\w{3} \w{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(value)
-        ? `${value} GMT`
-        : value;
-      const date = /^[A-Za-z]/.test(value) ? Date.parse(dateValue) : NaN;
-      const delay = Number.isFinite(seconds) ? seconds * 1000 : date - Date.now();
-
-      // Longer waits need an external scheduler, not an overflowing setTimeout.
-      if (seconds === Infinity || delay > 2147483647) return Promise.reject(error);
-      if (Number.isFinite(delay)) waitMs = Math.max(0, delay);
+    if (/^\d+$/.test(retryAfterHeader)) {
+      waitMs = Number(retryAfterHeader) * 1000;
+    } else {
+      const date = new Date(retryAfterHeader);
+      // Acepta solo el formato de fecha HTTP estándar, p. ej. "Mon, 28 Dec 2026 12:00:00 GMT".
+      if (date.toUTCString() === retryAfterHeader && date > Date.now()) {
+        waitMs = date - Date.now();
+      }
     }
+
+    // setTimeout no admite una espera tan larga; no reintentar antes de tiempo.
+    if (waitMs > 2147483647) return Promise.reject(error);
 
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     return api(config);
@@ -111,7 +109,7 @@ api.interceptors.response.use(
 );
 ```
 
-`Retry-After` puede contener segundos enteros o una fecha HTTP. Este ejemplo utiliza `Date.parse` para las fechas y espera un segundo si el valor falta o no se puede interpretar. Una fecha pasada no requiere espera. Si la espera supera el límite del temporizador (2.147.483.647 ms), se rechaza el error original sin reintentar antes de tiempo; utiliza un planificador externo para esperas más largas.
+`Retry-After` puede contener segundos enteros o una fecha HTTP. Este ejemplo espera un segundo si el valor falta, no es válido o es una fecha pasada. Una fecha pasada puede significar simplemente que el reloj del cliente está adelantado respecto al del servidor, por lo que reintentar de inmediato podría agotar todos los intentos mientras el límite sigue vigente. `Retry-After: 0` reintenta sin esperar. Solo se acepta el formato de fecha estándar (`Mon, 28 Dec 2026 12:00:00 GMT`); con los formatos obsoletos, que los servidores ya no deben enviar, también se espera un segundo. Si la espera supera el límite de `setTimeout` (2.147.483.647 ms, unos 24,8 días), se rechaza el error original en lugar de reintentar antes de tiempo; utiliza un planificador externo para esperas más largas.
 
 ## Desactivar reintentos por solicitud
 

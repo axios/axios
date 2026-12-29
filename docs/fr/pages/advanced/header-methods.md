@@ -139,7 +139,7 @@ Retourne true si au moins un en-tête a été supprimé.
 
 ## Clear
 
-La méthode `clear` est utilisée pour supprimer tous les en-têtes de l'instance d'`AxiosHeaders` si rien n'est passé. Si un matcher est passé, seuls les en-têtes correspondant au matcher sont supprimés ; dans ce cas, le matcher est utilisé pour correspondre au nom de l'en-tête plutôt qu'à sa valeur.
+Sans argument, `clear()` supprime tous les en-têtes. Une chaîne de caractères est recherchée dans le nom de l’en-tête. Une expression régulière s’applique au nom. Une fonction reçoit `(value, name)` et l’en-tête est supprimé si elle renvoie une valeur évaluée à vrai.
 
 ```js
 clear(matcher?: AxiosHeaderMatcher): boolean;

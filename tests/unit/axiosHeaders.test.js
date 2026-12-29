@@ -1,6 +1,9 @@
-import { describe, it } from 'vitest';
+import { describe, it, vi } from 'vitest';
 import assert from 'assert';
 import AxiosHeaders from '../../lib/core/AxiosHeaders.js';
+import transformData from '../../lib/core/transformData.js';
+import defaults from '../../lib/defaults/index.js';
+import utils from '../../lib/utils.js';
 
 const [nodeMajorVersion] = process.versions.node.split('.').map((v) => parseInt(v, 10));
 
@@ -960,6 +963,81 @@ describe('AxiosHeaders', () => {
 
     it('should return empty set-cookie', () => {
       assert.deepStrictEqual(new AxiosHeaders().getSetCookie(), []);
+    });
+  });
+
+  describe('large header sets', () => {
+    const count = 2000;
+    const raw = Object.fromEntries(Array.from({ length: count }, (_, i) => [`X-Header-${i}`, 'v']));
+
+    it('builds and normalizes them without per-header key scans', () => {
+      const toLowerCase = String.prototype.toLowerCase;
+      let calls = 0;
+
+      try {
+        String.prototype.toLowerCase = function () {
+          calls++;
+          return toLowerCase.call(this);
+        };
+
+        const headers = new AxiosHeaders(raw);
+        headers.normalize();
+        headers.normalize(true);
+        transformData.call({ ...defaults, headers: {} }, defaults.transformResponse, {
+          headers,
+          data: '',
+        });
+      } finally {
+        String.prototype.toLowerCase = toLowerCase;
+      }
+
+      assert.ok(calls < 20 * count, `toLowerCase called ${calls} times`);
+    });
+
+    it('normalizes them without findKey lookups', () => {
+      const headers = new AxiosHeaders(raw);
+      const spy = vi.spyOn(utils, 'findKey');
+
+      try {
+        headers.normalize();
+        assert.strictEqual(spy.mock.calls.length, 0);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('uses one findKey lookup for a single header', () => {
+      const headers = new AxiosHeaders(raw);
+      const spy = vi.spyOn(utils, 'findKey');
+
+      try {
+        headers.set('x-header-0', 'changed');
+        assert.strictEqual(spy.mock.calls.length, 1);
+        assert.strictEqual(headers['X-Header-0'], 'changed');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('keeps the first casing and merges case variants', () => {
+      const headers = new AxiosHeaders({ 'X-Name': 'first' });
+
+      headers.set({ 'x-name': 'second', 'X-NAME': 'third' });
+      headers['X-name'] = 'direct';
+      headers.normalize();
+
+      assert.deepStrictEqual(Object.keys(headers), ['X-Name']);
+      assert.strictEqual(headers.get('x-name'), 'direct');
+    });
+
+    it('keeps reserved and set-cookie names working in one call', () => {
+      const headers = new AxiosHeaders();
+
+      headers.set({ set: 'a', Set: 'b', 'set-cookie': ['c', 'd'], constructor: 'e' });
+
+      assert.strictEqual(headers.get('set'), 'b');
+      assert.deepStrictEqual(headers.get('set-cookie'), ['c', 'd']);
+      assert.strictEqual(Object.getPrototypeOf(headers), AxiosHeaders.prototype);
     });
   });
 });

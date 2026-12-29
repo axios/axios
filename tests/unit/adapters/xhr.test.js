@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The xhr adapter fixes `isXHRAdapterSupported` and `platform.origin` at module load,
 // so each case stubs the globals first and imports axios into a fresh module registry.
-// The stub fires only readystatechange and loadend with status 0, which is both the
-// Firefox 152 navigation-cancel shape (https://bugzilla.mozilla.org/show_bug.cgi?id=1505389)
-// and the shape of a successful file: read in an environment without responseURL.
+// By default the stub fires readystatechange, load and loadend with status 0, the
+// shape of a successful file: read in an environment without responseURL. Tests
+// override send() to fire loadend without load, the Firefox 152 navigation-cancel
+// shape (https://bugzilla.mozilla.org/show_bug.cgi?id=1505389).
 
 // Use native dispatch semantics, including removal during event delivery.
 const $listeners = Symbol('listeners');
@@ -162,10 +163,13 @@ describe('xhr adapter status 0 handling', () => {
         this.onloadend && this.onloadend(new Event('loadend'));
       });
     });
-    const reason = await axios.get('data.json', { adapter: 'xhr' }).catch((error) => error);
-    expect(reason).toBeInstanceOf(axios.AxiosError);
-    expect(reason.code).toBe(axios.AxiosError.ECONNABORTED);
-    sendSpy.mockRestore();
+    try {
+      const reason = await axios.get('data.json', { adapter: 'xhr' }).catch((error) => error);
+      expect(reason).toBeInstanceOf(axios.AxiosError);
+      expect(reason.code).toBe(axios.AxiosError.ECONNABORTED);
+    } finally {
+      sendSpy.mockRestore();
+    }
   });
 
   it.each([

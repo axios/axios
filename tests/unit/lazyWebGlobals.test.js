@@ -1,6 +1,6 @@
 import { afterEach, describe, it, vi } from 'vitest';
 import assert from 'assert';
-import http from 'http';
+import { startHTTPServer, stopHTTPServer } from '../setup/server.js';
 
 // In Node.js these globals are lazy: the first read of any of them loads the bundled undici.
 const LAZY_GLOBALS = ['Request', 'Response', 'FormData'];
@@ -10,15 +10,14 @@ const watchGlobals = () => {
   const originals = LAZY_GLOBALS.map((name) => [
     name,
     Object.getOwnPropertyDescriptor(globalThis, name),
-    globalThis[name],
   ]);
 
-  originals.forEach(([name, , value]) => {
+  originals.forEach(([name, descriptor]) => {
     Object.defineProperty(globalThis, name, {
       configurable: true,
       get() {
         reads.push(name);
-        return value;
+        return descriptor.value;
       },
     });
   });
@@ -33,39 +32,37 @@ const watchGlobals = () => {
 };
 
 describe('lazy web globals', () => {
-  let watched;
-  let server;
-
-  afterEach(async () => {
-    watched && watched.restore();
-    server && (await new Promise((resolve) => server.close(resolve)));
-    watched = server = undefined;
+  afterEach(() => {
     vi.resetModules();
   });
 
   it('are not read by importing axios or by requests through the http adapter', async () => {
-    server = http.createServer((req, res) => {
+    const server = await startHTTPServer((req, res) => {
       req.resume();
       req.on('end', () => res.end('{"ok":true}'));
     });
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const url = `http://127.0.0.1:${server.address().port}/`;
+    const url = `http://localhost:${server.address().port}/`;
 
     vi.resetModules();
-    watched = watchGlobals();
+    const watched = watchGlobals();
 
-    const { default: axios } = await import('../../index.js');
-    assert.deepStrictEqual(watched.reads, [], 'read on import');
+    try {
+      const { default: axios } = await import('../../index.js');
+      assert.deepStrictEqual(watched.reads, [], 'read on import');
 
-    await axios.get(url);
-    await axios.post(url, { a: 1 });
-    await axios.post(url, 'a=1');
-    await axios.post(url, Buffer.from('a'));
-    await axios.post(url, new URLSearchParams({ a: '1' }));
-    assert.deepStrictEqual(watched.reads, [], 'read by the http adapter');
+      await axios.get(url);
+      await axios.post(url, { a: 1 });
+      await axios.post(url, 'a=1');
+      await axios.post(url, Buffer.from('a'));
+      await axios.post(url, new URLSearchParams({ a: '1' }));
+      assert.deepStrictEqual(watched.reads, [], 'read by the http adapter');
 
-    await axios.get(url, { adapter: 'fetch' });
-    assert.ok(watched.reads.includes('Request'), 'the fetch adapter reads Request when used');
+      await axios.get(url, { adapter: 'fetch' });
+      assert.ok(watched.reads.includes('Request'), 'the fetch adapter reads Request when used');
+    } finally {
+      watched.restore();
+      await stopHTTPServer(server);
+    }
   });
 
   it('still recognizes a global FormData without a toStringTag', async () => {

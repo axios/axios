@@ -7,18 +7,46 @@ let server;
 /**
  * Pipes a file to the HTTP response.
  *
+ * Responds with 404 if the file does not exist, for example when the browser
+ * bundle has not been built yet, or 500 if it cannot be read.
+ *
  * @param {http.ServerResponse} res - The HTTP response object.
  * @param {string} file - The relative path to the file to be served.
  * @param {string} [type] - Optional MIME type for the response.
  */
 function pipeFileToResponse(res, file, type) {
-  if (type) {
-    res.writeHead(200, {
-      'Content-Type': type,
-    });
-  }
+  const filePath = path.join(path.resolve(), 'sandbox', file);
+  const stream = fs.createReadStream(filePath);
 
-  fs.createReadStream(path.join(path.resolve(), 'sandbox', file)).pipe(res);
+  stream.on('open', () => {
+    if (type) {
+      res.writeHead(200, {
+        'Content-Type': type,
+      });
+    }
+
+    stream.pipe(res);
+  });
+
+  stream.on('error', (error) => {
+    console.error('Error:', error.message);
+
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+
+    const missing = error.code === 'ENOENT';
+    const message = missing
+      ? `${path.relative(path.resolve(), filePath)} not found. Run "npm run build" if you have not built the browser bundle yet.`
+      : 'Unable to read file.';
+
+    console.error(message);
+    res.writeHead(missing ? 404 : 500, {
+      'Content-Type': 'text/plain',
+    });
+    res.end(message);
+  });
 }
 
 /**

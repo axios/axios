@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import formDataToJSON from '../../../lib/helpers/formDataToJSON.js';
 import AxiosError from '../../../lib/core/AxiosError.js';
 
@@ -52,6 +52,51 @@ describe('formDataToJSON', () => {
         bar: ['1', '2', '3'],
       },
     });
+  });
+
+  it('should not enumerate each prefix of a repeated field while collecting values', () => {
+    const formData = new FormData();
+    const values = Array.from({ length: 32 }, (_, i) => String(i));
+    for (const value of values) {
+      formData.append('tags', value);
+      formData.append('user[roles]', value);
+    }
+
+    // Count intermediate scans instead of relying on a wall-clock threshold.
+    const keys = vi.spyOn(Object, 'keys');
+    try {
+      const result = formDataToJSON(formData);
+      const prefixes = keys.mock.calls.filter(
+        ([obj], i) =>
+          Array.isArray(obj) && obj[0] === '0' && keys.mock.results[i].value.length < values.length
+      );
+      expect(prefixes).toHaveLength(0);
+      expect(result).toEqual({ tags: values, user: { roles: values } });
+    } finally {
+      keys.mockRestore();
+    }
+  });
+
+  it('should normalize a repeated field after an indexed write makes it sparse', () => {
+    const formData = new FormData();
+    formData.append('tags', 'a');
+    formData.append('tags', 'b');
+    formData.append('tags[5]', 'c');
+    formData.append('tags', 'd');
+
+    expect(formDataToJSON(formData)).toEqual({ tags: [{ 0: 'a', 1: 'b', 5: 'c' }, 'd'] });
+  });
+
+  it('should not append to an array supplied by a custom iterator', () => {
+    const formData = new FormData();
+    const shared = Object.freeze(['a']);
+    formData[Symbol.iterator] = function* () {
+      yield ['tags', shared];
+      yield ['tags', shared];
+      yield ['tags', 'b'];
+    };
+
+    expect(formDataToJSON(formData)).toEqual({ tags: ['a', 'a', 'b'] });
   });
 
   it('should convert props with empty brackets to arrays', () => {

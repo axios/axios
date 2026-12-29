@@ -48,13 +48,13 @@ In the node.js build, the ([`form-data`](https://github.com/form-data/form-data)
 
 ```js
 const axios = require('axios');
-var FormData = require('form-data');
 
 axios
   .post(
     'https://httpbin.org/post',
     { x: 1, buf: Buffer.alloc(10) },
     {
+      env: { FormData: globalThis.FormData }, // Node.js 18+
       headers: {
         'Content-Type': 'multipart/form-data',
       },

@@ -22,6 +22,7 @@
 
 ## Documentation
 
+- **Retry-After example:** The English, Spanish, French and Chinese 429 retry snippets now honor a `Retry-After` HTTP date as well as whole seconds; a date previously produced `NaN` and retried immediately. Dates must use the standard HTTP format. Missing, invalid, obsolete-format and past values wait one second, so a client clock that runs ahead of the server does not use up every retry at once. Delays beyond the 2,147,483,647 ms `setTimeout` limit reject the original error instead of retrying too early. Added executable tests of the documentation snippets. Documentation only; no Axios runtime, API or type changes. ([#11656](https://github.com/axios/axios/issues/11656), [#11660](https://github.com/axios/axios/pull/11660))
 - **Fetch adapter examples:** Both README examples now await the response before reading `data`, which was previously `undefined`. The examples distinguish selecting the adapter for one request from setting an instance default. No runtime or API changes. ([#11604](https://github.com/axios/axios/pull/11604))
 - **Timeout messages:** Documented `timeoutErrorMessage` and its adapter support in the request config example.
 - **README CDN examples:** Updated the jsDelivr and unpkg script tags from Axios 1.20.0 to the published 1.23.0 browser bundle so readers copying the examples load the current release. Both examples stay pinned to an exact version; no package API or existing installation changes. ([#11641](https://github.com/axios/axios/pull/11641))

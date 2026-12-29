@@ -139,7 +139,7 @@ Devuelve `true` si al menos un encabezado fue eliminado.
 
 ## Clear (Limpiar)
 
-El método `clear` se usa para eliminar todos los encabezados de la instancia de `AxiosHeaders` si no se pasa ningún argumento. Si se pasa un matcher, solo se eliminan los encabezados que coincidan con él; en este caso, el matcher se compara contra el nombre del encabezado en lugar del valor.
+Sin argumentos, `clear()` elimina todos los encabezados. Si se pasa una cadena, se busca como subcadena en el nombre del encabezado. Una expresión regular se aplica al nombre. Una función recibe `(value, name)` y el encabezado se elimina si devuelve un valor verdadero en un contexto booleano.
 
 ```js
 clear(matcher?: AxiosHeaderMatcher): boolean;

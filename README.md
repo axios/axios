@@ -2576,8 +2576,7 @@ Returns `true` if at least one header has been removed.
 clear(matcher?: AxiosHeaderMatcher): boolean;
 ```
 
-Removes all headers.
-Unlike the `delete` method matcher, this optional matcher matches the header name rather than the value.
+Without a matcher, `clear()` removes all headers. A string matches a substring of the header name, and a regular expression tests the name. A function receives `(value, name)` and removes the header if it returns a truthy value.
 
 ```ts
 const headers = new AxiosHeaders({

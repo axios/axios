@@ -139,7 +139,7 @@ Returns true if at least one header has been removed.
 
 ## Clear
 
-The `clear` method is used to delete all headers from the instance of `AxiosHeaders` if nothing is passed. If a matcher is passed, only the headers that match the matcher are removed, in this case, the matcher is used to match against the header name rather than the value.
+Without a matcher, `clear()` removes all headers. A string matches a substring of the header name, and a regular expression tests the name. A function receives `(value, name)` and removes the header if it returns a truthy value.
 
 ```js
 clear(matcher?: AxiosHeaderMatcher): boolean;

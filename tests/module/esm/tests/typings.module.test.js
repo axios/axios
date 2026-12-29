@@ -42,6 +42,26 @@ describe('module esm typings compatibility', () => {
     }
   });
 
+  it('infers esm header getter callbacks in strict mode', () => {
+    const sourcePath = path.join(
+      repoRoot,
+      'tests/module/esm/tests/helpers/esm-header-parser-types.ts'
+    );
+    const fixturePath = createTempFixture(
+      suiteRoot,
+      'header-parser-types-esm',
+      sourcePath,
+      { compilerOptions: { module: 'node16', strict: true } },
+      { type: 'module' }
+    );
+
+    try {
+      runCommand('node', [tscBin, '--noEmit', '-p', 'tsconfig.json'], { cwd: fixturePath });
+    } finally {
+      cleanupTempFixture(fixturePath);
+    }
+  });
+
   it('type-checks fetch Response constructors with browser declarations', () => {
     const sourcePath = path.join(repoRoot, 'tests/module/esm/tests/helpers/esm-fetch-types.ts');
     const fixturePath = createTempFixture(

@@ -242,3 +242,24 @@ console.log(
   mergedQuery,
   invalidParamsConfig
 );
+
+const shortcutParameters: AxiosHeaderParameters[] = [
+  headers.getContentType(AxiosHeaders.parseParameters),
+  headers.getContentLength(AxiosHeaders.parseParameters),
+  headers.getAccept(AxiosHeaders.parseParameters),
+  headers.getUserAgent(AxiosHeaders.parseParameters),
+  headers.getAuthorization(AxiosHeaders.parseParameters),
+];
+const headerParser = (value: AxiosHeaderValue) => String(value);
+const shortcutValues: AxiosHeaderValue[] = [
+  headers.getContentType(true),
+  headers.getContentLength(true),
+  headers.getAccept(true),
+  headers.getUserAgent(true),
+  headers.getAuthorization(true),
+  headers.getContentType(headerParser),
+  headers.getContentLength(headerParser),
+  headers.getAccept(headerParser),
+  headers.getUserAgent(headerParser),
+  headers.getAuthorization(headerParser),
+];

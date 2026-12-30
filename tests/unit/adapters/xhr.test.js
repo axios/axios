@@ -211,6 +211,23 @@ describe('xhr adapter progress listener cleanup', () => {
     expect(removeListener).toHaveBeenCalledWith('abort', addListener.mock.calls[0][1]);
   }
 
+  it.each(['setRequestHeader', 'send'])('removes subscriptions when %s throws', async (method) => {
+    const error = new DOMException('Invalid request', 'SyntaxError');
+    vi.spyOn(StubXMLHttpRequest.prototype, method).mockImplementationOnce(() => {
+      throw error;
+    });
+
+    const { promise, request } = start();
+    const reason = await promise.catch((err) => err);
+
+    expectCleanup(request);
+    expect(reason).toBeInstanceOf(axios.AxiosError);
+    expect(reason.cause).toBe(error);
+    expect(reason.request).toBe(request);
+    controller.abort();
+    expect(request.aborted).toBe(false);
+  });
+
   function queueProgress(target) {
     target.dispatch('progress', { loaded: 10, total: 100, lengthComputable: true });
     target.dispatch('progress', { loaded: 20, total: 100, lengthComputable: true });

@@ -112,6 +112,45 @@ describe('utils', () => {
       assert.strictEqual(JSON.stringify(result), '{"__proto__":{"isAdmin":true},"safe":1}');
     });
 
+    it('should preserve own __proto__ keys when Object.prototype.get is polluted', () => {
+      const originalGet = Object.getOwnPropertyDescriptor(Object.prototype, 'get');
+
+      try {
+        Object.defineProperty(Object.prototype, 'get', {
+          value: () => {
+            throw new Error('polluted get');
+          },
+          writable: true,
+          configurable: true,
+        });
+
+        const result = utils.toJSONObject(JSON.parse('{"__proto__":{"isAdmin":true}}'));
+
+        assert.deepStrictEqual(Object.getOwnPropertyDescriptor(result, '__proto__').value, {
+          isAdmin: true,
+        });
+      } finally {
+        if (originalGet) {
+          Object.defineProperty(Object.prototype, 'get', originalGet);
+        } else {
+          delete Object.prototype.get;
+        }
+      }
+    });
+
+    it('should omit values whose toJSON getter throws', () => {
+      const broken = {};
+      Object.defineProperty(broken, 'toJSON', {
+        get() {
+          throw new Error('getter failed');
+        },
+      });
+
+      const result = utils.toJSONObject({ ok: true, broken });
+
+      assert.deepStrictEqual(result, { ok: true });
+    });
+
     describe('replacer', () => {
       it('should pass each child value and its key through a replacer function', () => {
         const calls = [];

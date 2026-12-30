@@ -218,6 +218,22 @@ describe('utils::isX', () => {
     expect(Object.prototype.hasOwnProperty.call(flattened, behavior)).toEqual(false);
   });
 
+  it('should flatten function sources without reading forbidden caller/arguments properties', () => {
+    const sources = [() => {}, async () => {}, function strictFn() {}, class Example {}];
+
+    for (const source of sources) {
+      source.url = '/test';
+      const flattened = utils.toSafeFlatObject(source);
+
+      expect(flattened.url).toEqual('/test');
+      expect(Object.getPrototypeOf(flattened)).toEqual(null);
+      expect(Object.prototype.hasOwnProperty.call(flattened, 'caller')).toEqual(false);
+      expect(Object.prototype.hasOwnProperty.call(flattened, 'callee')).toEqual(false);
+      expect(Object.prototype.hasOwnProperty.call(flattened, 'arguments')).toEqual(false);
+      expect(Object.prototype.hasOwnProperty.call(flattened, 'apply')).toEqual(false);
+    }
+  });
+
   it('should validate Date', () => {
     expect(utils.isDate(new Date())).toEqual(true);
     expect(utils.isDate(Date.now())).toEqual(false);

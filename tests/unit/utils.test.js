@@ -88,6 +88,30 @@ describe('utils', () => {
       );
     });
 
+    it('should walk objects whose toJSON property is not a function', () => {
+      const source = { toJSON: undefined, a: 1 };
+      source.self = source;
+
+      const result = utils.toJSONObject(source);
+
+      assert.deepStrictEqual(result, { a: 1 });
+      assert.strictEqual(result.self, undefined);
+      assert.doesNotThrow(() => JSON.stringify(result));
+    });
+
+    it('should preserve own __proto__ keys without changing the result prototype', () => {
+      const source = JSON.parse('{"__proto__":{"isAdmin":true},"safe":1}');
+      const result = utils.toJSONObject(source);
+
+      assert.strictEqual(Object.getPrototypeOf(result), Object.prototype);
+      assert.strictEqual(Object.prototype.hasOwnProperty.call(result, '__proto__'), true);
+      assert.strictEqual(result.isAdmin, undefined);
+      assert.deepStrictEqual(Object.getOwnPropertyDescriptor(result, '__proto__').value, {
+        isAdmin: true,
+      });
+      assert.strictEqual(JSON.stringify(result), '{"__proto__":{"isAdmin":true},"safe":1}');
+    });
+
     describe('replacer', () => {
       it('should pass each child value and its key through a replacer function', () => {
         const calls = [];

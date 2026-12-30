@@ -3,6 +3,8 @@ import assert from 'assert';
 import http2 from 'http2';
 import net from 'net';
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { once } from 'events';
 import axios from '../../../index.js';
 
@@ -194,5 +196,122 @@ describe('HTTP/2 session options', () => {
       serverSession && serverSession.destroy();
       await stop(server);
     }
+  });
+});
+
+describe('HTTP/2 over socketPath', () => {
+  const makeSocketPath = () => {
+    const name = `axios-h2-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    return process.platform === 'win32'
+      ? `\\\\.\\pipe\\${name}`
+      : path.join(os.tmpdir(), `${name}.sock`);
+  };
+
+  // Runs a test against a server that answers with the request it received.
+  const withServer = async (tlsOptions, run) => {
+    const socketPath = makeSocketPath();
+    const server = tlsOptions ? http2.createSecureServer(tlsOptions) : http2.createServer();
+    const sessions = [];
+    server.on('session', (session) => {
+      sessions.push(session);
+      session.on('error', () => {});
+    });
+    server.on('stream', (stream, headers) => {
+      stream.on('error', () => {});
+      stream.respond({ ':status': 200, 'content-type': 'application/json' });
+      stream.end(
+        JSON.stringify({
+          scheme: headers[':scheme'],
+          authority: headers[':authority'],
+          path: headers[':path'],
+          servername: stream.session.socket.servername,
+          socketPath,
+        })
+      );
+    });
+    server.listen(socketPath);
+    await once(server, 'listening');
+    try {
+      return await run(socketPath, sessions);
+    } finally {
+      sessions.forEach((session) => session.destroy());
+      await stop(server);
+    }
+  };
+
+  const request = (url, config) => axios.get(url, { httpVersion: 2, ...config });
+
+  it('connects to the socket and keeps the host of the URL as the authority', async () => {
+    await withServer(null, async (socketPath) => {
+      const { data } = await request('http://api.example:8080/items?id=1', { socketPath });
+      assert.strictEqual(data.scheme, 'http');
+      assert.strictEqual(data.authority, 'api.example:8080');
+      assert.strictEqual(data.path, '/items?id=1');
+    });
+  });
+
+  it('accepts a path-only url', async () => {
+    await withServer(null, async (socketPath) => {
+      const { data } = await request('/items', { socketPath });
+      assert.strictEqual(data.authority, 'localhost:80');
+      assert.strictEqual(data.path, '/items');
+    });
+  });
+
+  it('accepts an IPv6 host', async () => {
+    await withServer(null, async (socketPath) => {
+      const { data } = await request('http://[::1]:8080/items', { socketPath });
+      assert.strictEqual(data.path, '/items');
+    });
+  });
+
+  it('uses TLS over the socket for https URLs', async () => {
+    const key = fs.readFileSync(new URL('./key.pem', import.meta.url));
+    const cert = fs.readFileSync(new URL('./cert.pem', import.meta.url));
+    await withServer({ key, cert }, async (socketPath) => {
+      const { data } = await request('https://api.example/items', {
+        socketPath,
+        http2Options: { rejectUnauthorized: false },
+      });
+      assert.strictEqual(data.scheme, 'https');
+      assert.strictEqual(data.servername, 'api.example');
+    });
+  });
+
+  it('reuses a session only for the same socket', async () => {
+    await withServer(null, async (first, firstSessions) => {
+      await withServer(null, async (second, secondSessions) => {
+        const url = 'http://api.example/';
+        assert.strictEqual((await request(url, { socketPath: first })).data.socketPath, first);
+        assert.strictEqual((await request(url, { socketPath: second })).data.socketPath, second);
+        assert.strictEqual((await request(url, { socketPath: first })).data.socketPath, first);
+        assert.strictEqual(firstSessions.length, 1);
+        assert.strictEqual(secondSessions.length, 1);
+      });
+    });
+  });
+
+  it('uses the socket instead of a configured proxy', async () => {
+    await withServer(null, async (socketPath) => {
+      const { data } = await request('http://api.example/', {
+        socketPath,
+        proxy: { host: '127.0.0.1', port: 1 },
+      });
+      assert.strictEqual(data.socketPath, socketPath);
+    });
+  });
+
+  it('connects only to sockets permitted by allowedSocketPaths', async () => {
+    await withServer(null, async (socketPath, sessions) => {
+      const url = 'http://api.example/';
+      await assert.rejects(
+        request(url, { socketPath, allowedSocketPaths: makeSocketPath() }),
+        (error) => error.code === 'ERR_BAD_OPTION_VALUE'
+      );
+      assert.strictEqual(sessions.length, 0);
+
+      const { data } = await request(url, { socketPath, allowedSocketPaths: [socketPath] });
+      assert.strictEqual(data.socketPath, socketPath);
+    });
   });
 });

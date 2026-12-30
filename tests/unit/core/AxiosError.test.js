@@ -2400,7 +2400,7 @@ describe('core::AxiosError', () => {
     });
 
     it('preserves cause, stack, name, and customProps for AxiosError.from()', () => {
-      const cause = new Error('socket hang up');
+      const cause = new TypeError('socket hang up');
       const error = AxiosError.from(
         cause,
         'ECONNRESET',
@@ -2412,9 +2412,12 @@ describe('core::AxiosError', () => {
 
       const inspected = inspect(error);
 
-      expect(inspected).toContain('socket hang up');
-      expect(inspected).toContain('Caused by:');
-      expect(inspected).toContain('[cause]: Error: socket hang up');
+      expect(error.name).toBe('TypeError');
+      expect(inspected).toContain('AxiosError [TypeError]: socket hang up');
+      expect(inspected).toContain('at AxiosError.from');
+      expect(inspected).toContain('Caused by: TypeError: socket hang up');
+      expect(error[CUSTOM_INSPECT]().stack).toBe(error.stack);
+      expect(inspected).toContain('[cause]: TypeError: socket hang up');
       expect(inspected).toContain("code: 'ECONNRESET'");
       expect(inspected).toContain("extraTag: 'keep-me'");
       expect(inspected).toContain("authorization: '[REDACTED ****]'");
@@ -2539,6 +2542,130 @@ describe('core::AxiosError', () => {
 
       const output = inspect(error);
       expect(output).toContain("response: '[REDACTED ****]'");
+    });
+
+    it('redacts config as a whole when config is listed in redact', () => {
+      const config = {
+        url: 'https://example.com/secret',
+        headers: { Authorization: 'Bearer config-whole-secret' },
+        auth: { username: 'alice', password: 'config-whole-password' },
+        redact: ['config'],
+      };
+      const error = new AxiosError('Boom', 'ERR_BAD_REQUEST', config, {
+        _header: 'Authorization: Bearer config-whole-secret',
+      });
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain("config: '[REDACTED ****]'");
+      expect(output).not.toContain('config-whole-secret');
+      expect(output).not.toContain('config-whole-password');
+      expect(output).not.toContain('_header');
+      expect(error.config).toBe(config);
+    });
+
+    it('sanitizes error.cause chains, nested AxiosError causes, and supports redact: ["cause"]', () => {
+      // Nested cause chain with headers, secret fields, request, and inner AxiosError without redact
+      const innerAxios = new AxiosError(
+        'Inner axios failure',
+        'ERR_BAD_REQUEST',
+        { headers: { Authorization: 'Bearer inner-axios-secret' } },
+        { _currentRequest: { _header: 'Authorization: Bearer inner-axios-secret' } }
+      );
+      const cause = new Error('upstream failure');
+      cause.authorization = 'Bearer cause-direct-secret';
+      cause.headers = { Authorization: 'Bearer cause-header-secret', 'X-Safe': 'ok' };
+      cause.request = {
+        _currentRequest: { _header: 'Authorization: Bearer cause-req-secret' },
+      };
+      Object.defineProperty(cause, 'cause', {
+        value: innerAxios,
+        enumerable: false,
+        configurable: true,
+      });
+
+      const error = AxiosError.from(
+        cause,
+        'ERR_NETWORK',
+        { headers: { Authorization: 'Bearer outer-secret' }, redact: ['authorization'] },
+        { _currentRequest: { _header: 'Authorization: Bearer outer-secret' } }
+      );
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain('upstream failure');
+      expect(output).toContain('Inner axios failure');
+      expect(output).toContain("'X-Safe': 'ok'");
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).toContain("Authorization: '[REDACTED ****]'");
+      expect(output).not.toContain('cause-direct-secret');
+      expect(output).not.toContain('cause-header-secret');
+      expect(output).not.toContain('cause-req-secret');
+      expect(output).not.toContain('inner-axios-secret');
+      expect(output).not.toContain('outer-secret');
+      expect(output).not.toContain('_currentRequest');
+
+      // Live cause is never mutated
+      expect(cause.authorization).toBe('Bearer cause-direct-secret');
+      expect(cause.headers.Authorization).toBe('Bearer cause-header-secret');
+      expect(cause.request).toBeDefined();
+
+      // redact: ['cause'] masks cause without invoking its getter
+      const maskedCauseErr = new AxiosError('Masked cause', 'ERR_TEST', { redact: ['cause'] });
+      Object.defineProperty(maskedCauseErr, 'cause', {
+        enumerable: false,
+        get() {
+          throw new Error('cause getter must not run');
+        },
+      });
+      expect(inspect(maskedCauseErr)).toContain("[cause]: '[REDACTED ****]'");
+    });
+
+    it('recursively sanitizes nested request refs, redacted keys, and cycles in custom properties', () => {
+      const request = {
+        _currentRequest: { _header: 'Authorization: Bearer nested-req-secret' },
+      };
+      const responseRequest = {
+        _currentRequest: { _header: 'Authorization: Bearer nested-res-req-secret' },
+      };
+      const config = {
+        headers: { Authorization: 'Bearer nested-cfg-secret' },
+        redact: ['authorization'],
+      };
+      const response = {
+        status: 401,
+        request: responseRequest,
+        config,
+      };
+
+      const error = new AxiosError('Custom props', 'ERR_BAD_REQUEST', config, request, response);
+      const context = {
+        request,
+        resReq: responseRequest,
+        authorization: 'Bearer context-secret',
+        nested: [request, responseRequest, 'keep-me'],
+        safe: 'visible',
+      };
+      context.self = context;
+      context.err = error;
+      error.context = context;
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain("safe: 'visible'");
+      expect(output).toContain("'keep-me'");
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).toContain('[Circular');
+      expect(output).not.toContain('nested-req-secret');
+      expect(output).not.toContain('nested-res-req-secret');
+      expect(output).not.toContain('nested-cfg-secret');
+      expect(output).not.toContain('context-secret');
+      expect(output).not.toContain('_currentRequest');
+
+      // Live custom property is not mutated
+      expect(error.context.request).toBe(request);
+      expect(error.context.authorization).toBe('Bearer context-secret');
+      expect(error.context.nested).toEqual([request, responseRequest, 'keep-me']);
     });
   });
 });

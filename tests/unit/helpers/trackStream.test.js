@@ -91,6 +91,15 @@ describe('helpers::trackStream', () => {
     await vi.waitFor(() => expect(canceled.locked).toBe(false));
   });
 
+  it('cancels and releases the source when it is canceled before the first read', async () => {
+    const cancel = vi.fn();
+    const source = new ReadableStream({ cancel });
+
+    await trackStream(source, 2).cancel();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(source.locked).toBe(false));
+  });
+
   it('rejects cancel() with the error of the source cancellation', async () => {
     const error = new Error('cancel failed');
     const source = new ReadableStream({

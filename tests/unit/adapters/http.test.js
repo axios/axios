@@ -36,6 +36,7 @@ import getStream from 'get-stream';
 import bodyParser from 'body-parser';
 import { AbortController } from 'abortcontroller-polyfill/dist/cjs-ponyfill.js';
 import { lookup } from 'dns';
+import { promisify } from 'util';
 import { EventEmitter } from 'events';
 import followRedirects from 'follow-redirects';
 
@@ -6225,6 +6226,33 @@ describe('supports http with nodejs', () => {
 
         assert.ok(isCalled);
         assert.strictEqual(data, payload);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should preserve all addresses from an async DNS lookup when requested', async () => {
+      const addresses = [
+        { address: '::1', family: 6 },
+        { address: '127.0.0.1', family: 4 },
+      ];
+      const server = await startHTTPServer(SERVER_HANDLER_STREAM_ECHO);
+      let resolve;
+
+      try {
+        await axios.get(`http://127.0.0.1:${server.address().port}`, {
+          proxy: false,
+          lookup: async () => addresses,
+          transport: {
+            request(options, callback) {
+              resolve = promisify(options.lookup);
+              return http.request(options, callback);
+            },
+          },
+        });
+
+        assert.deepStrictEqual(await resolve('example.test', { all: true }), addresses);
+        assert.strictEqual(await resolve('example.test', { all: false }), '::1');
       } finally {
         await stopHTTPServer(server);
       }

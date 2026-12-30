@@ -171,4 +171,36 @@ describe('HTTP data URL protocol handling', function () {
     });
     assert.strictEqual(response.data, 'payload');
   });
+
+  it('decodes a data URL supplied through baseURL', async () => {
+    const response = await axios({
+      baseURL: 'data:text/plain,hello',
+      adapter: 'http',
+      responseType: 'text',
+    });
+
+    assert.strictEqual(response.data, 'hello');
+  });
+
+  it('enforces maxContentLength before decoding a data URL combined from baseURL and url', async () => {
+    const from = vi.spyOn(Buffer, 'from');
+
+    try {
+      await assert.rejects(
+        axios({
+          baseURL: 'data:text/plain;base64,TQ==',
+          url: '/' + 'A'.repeat(4096),
+          adapter: 'http',
+          maxContentLength: 100,
+        }),
+        { code: 'ERR_BAD_RESPONSE' }
+      );
+      assert.strictEqual(
+        from.mock.calls.some((args) => args[1] === 'base64'),
+        false
+      );
+    } finally {
+      from.mockRestore();
+    }
+  });
 });

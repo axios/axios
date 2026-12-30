@@ -22,8 +22,9 @@ type AxiosHeaderMatcher =
 
 type AxiosHeaderParser = (this: AxiosHeaders, value: AxiosHeaderValue, header: string) => any;
 
-type AxiosHeadersInput =
-  RawAxiosHeaders | AxiosHeaders | string | Iterable<[string, AxiosHeaderValue]>;
+type AxiosHeaderEntries = Iterable<readonly [string, AxiosHeaderValue]>;
+
+type AxiosHeadersInput = RawAxiosHeaders | AxiosHeaders | string | AxiosHeaderEntries;
 
 export class AxiosHeaders {
   constructor(headers?: AxiosHeadersInput);
@@ -36,7 +37,7 @@ export class AxiosHeaders {
     rewrite?: boolean | AxiosHeaderMatcher
   ): AxiosHeaders;
   set(headers?: RawAxiosHeaders | AxiosHeaders | string, rewrite?: boolean): AxiosHeaders;
-  set(headers?: Iterable<[string, AxiosHeaderValue]>, rewrite?: boolean): AxiosHeaders;
+  set(headers?: AxiosHeaderEntries, rewrite?: boolean): AxiosHeaders;
 
   get(headerName: string, parser: typeof AxiosHeaders.parseParameters): AxiosHeaderParameters;
   get(headerName: string, parser: RegExp): RegExpExecArray | null;

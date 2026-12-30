@@ -81,10 +81,10 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ### Iterable inputs for `AxiosHeaders`
 
-- **Change:** TypeScript accepts iterable header pairs when creating or combining `AxiosHeaders` instances.
+- **Change:** TypeScript accepts iterable header pairs when creating, updating or combining `AxiosHeaders` instances.
 - **Source:** [#11640](https://github.com/axios/axios/pull/11640), pre-release changelog, “TypeScript — iterable header inputs”.
 - **Status:** Pending.
 - **Docs targets:** README `AxiosHeaders` reference and `docs/pages/advanced/header-methods.md` and its translations.
-- **Required content:** Include `Iterable<[string, AxiosHeaderValue]>` in the input types for the constructor, `from`, and static and instance `concat`, as for `set`.
-- **Examples:** `AxiosHeaders.from(new Map([['Accept', 'application/json']]))`.
+- **Required content:** Include `Iterable<readonly [string, AxiosHeaderValue]>` in the input types for the constructor, `from`, `set`, and static and instance `concat`.
+- **Examples:** `AxiosHeaders.from(new Map([['Accept', 'application/json']]))` and `new AxiosHeaders([['Accept', 'application/json']] as const)`.
 - **Notes:** Type declarations only. The runtime already accepts these inputs.

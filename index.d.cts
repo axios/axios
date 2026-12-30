@@ -11,8 +11,9 @@ type AxiosHeaderMatcher =
 
 type AxiosHeaderParser = (this: AxiosHeaders, value: axios.AxiosHeaderValue, header: string) => any;
 
-type AxiosHeadersInput =
-  axios.RawAxiosHeaders | AxiosHeaders | string | Iterable<[string, axios.AxiosHeaderValue]>;
+type AxiosHeaderEntries = Iterable<readonly [string, axios.AxiosHeaderValue]>;
+
+type AxiosHeadersInput = axios.RawAxiosHeaders | AxiosHeaders | string | AxiosHeaderEntries;
 
 type CommonRequestHeadersList =
   | 'Accept'
@@ -53,7 +54,7 @@ declare class AxiosHeaders {
     rewrite?: boolean | AxiosHeaderMatcher
   ): AxiosHeaders;
   set(headers?: axios.RawAxiosHeaders | AxiosHeaders | string, rewrite?: boolean): AxiosHeaders;
-  set(headers?: Iterable<[string, axios.AxiosHeaderValue]>, rewrite?: boolean): AxiosHeaders;
+  set(headers?: AxiosHeaderEntries, rewrite?: boolean): AxiosHeaders;
 
   get(
     headerName: string,

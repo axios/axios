@@ -38,6 +38,17 @@ const fromEntries = new AxiosHeaders(iterableHeaders);
 const fromFetch = AxiosHeaders.from(new Headers());
 AxiosHeaders.concat(mappedHeaders, { Accept: 'application/json' });
 fromEntries.concat(fromFetch, iterableHeaders);
+const readonlyPairs = [
+  ['x-review', 'one'],
+  ['accept', 'application/json'],
+] as const;
+new AxiosHeaders(readonlyPairs);
+AxiosHeaders.from(readonlyPairs);
+AxiosHeaders.concat(readonlyPairs);
+headers.concat(readonlyPairs);
+headers.set(readonlyPairs);
+// @ts-expect-error -- readonly header pairs still require a string name
+headers.set([[1, 'ok']] as const);
 // @ts-expect-error -- iterable header names must be strings
 AxiosHeaders.from(new Map([[1, 'ok']]));
 // @ts-expect-error -- iterable values must be valid header values

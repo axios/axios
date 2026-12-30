@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { inspect } from 'node:util';
 import { isNativeError } from 'node:util/types';
 import vm from 'node:vm';
 import http from 'http';
@@ -2236,6 +2237,308 @@ describe('core::AxiosError', () => {
         agent.destroy();
         await stopHTTPServer(server);
       }
+    });
+  });
+
+  describe('util.inspect redaction via config.redact (issue #11702)', () => {
+    const CUSTOM_INSPECT = Symbol.for('nodejs.util.inspect.custom');
+
+    it('prints identically to default Error inspection when redact is unset or empty', () => {
+      const customChild = {
+        [CUSTOM_INSPECT]() {
+          return '<custom-child>';
+        },
+      };
+
+      for (const extra of [{}, { redact: [] }, { redact: false }, { redact: null }]) {
+        const config = {
+          url: '/api',
+          headers: { Authorization: 'Bearer visible-token' },
+          customChild,
+          ...extra,
+        };
+        const request = { _currentRequest: { _header: 'Authorization: Bearer visible-token\r\n' } };
+        const error = new AxiosError('Boom', 'ERR_TEST', config, request);
+
+        const output = inspect(error);
+
+        expect(output).toContain('AxiosError: Boom');
+        expect(output).toContain('Bearer visible-token');
+        expect(output).toContain('request:');
+        expect(output).toContain('<custom-child>');
+      }
+    });
+
+    it('ignores an inherited redact property when inspecting', () => {
+      const proto = {};
+      Object.defineProperty(proto, 'redact', {
+        get() {
+          throw new Error('inherited redact getter should not run');
+        },
+      });
+      const config = Object.create(proto);
+      config.headers = { Authorization: 'Bearer visible-token' };
+      const error = new AxiosError('Boom', 'ERR_TEST', config, { path: '/raw' });
+
+      const output = inspect(error);
+
+      expect(output).toContain('Bearer visible-token');
+      expect(output).toContain('request:');
+    });
+
+    it('masks matching config keys and omits request when redact is set', () => {
+      const headers = new AxiosHeaders();
+      headers.set('Authorization', 'Bearer secret-token');
+      headers.set('X-Trace', 'trace-123');
+
+      const config = {
+        url: 'https://example.com/api',
+        headers,
+        auth: { username: 'alice', password: 'secret-password' },
+        proxy: { host: 'proxy.local', port: 8080, auth: { username: 'pu', password: 'proxy-secret' } },
+        httpAgent: new http.Agent(),
+        redact: ['authorization', 'password'],
+      };
+      const request = {
+        _currentRequest: {
+          _header: 'GET /api HTTP/1.1\r\nAuthorization: Bearer secret-token\r\n\r\n',
+        },
+      };
+      const error = new AxiosError('Request failed', 'ERR_BAD_REQUEST', config, request);
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain('AxiosError: Request failed');
+      expect(output).toContain("code: 'ERR_BAD_REQUEST'");
+      expect(output).toContain("Authorization: '[REDACTED ****]'");
+      expect(output).toContain("'X-Trace': 'trace-123'");
+      expect(output).toContain("password: '[REDACTED ****]'");
+      expect(output).toContain("httpAgent: '[Agent]'");
+      expect(output).not.toContain('secret-token');
+      expect(output).not.toContain('secret-password');
+      expect(output).not.toContain('proxy-secret');
+      expect(output).not.toContain('_currentRequest');
+      expect(output).not.toContain('request:');
+
+      // Does not mutate original error, config, headers, or request in place
+      expect(error.config).toBe(config);
+      expect(error.request).toBe(request);
+      expect(headers.get('Authorization')).toBe('Bearer secret-token');
+      expect(config.auth.password).toBe('secret-password');
+    });
+
+    it('hides secrets from both config and raw Node request on a real HTTP connection error', async () => {
+      const server = await startHTTPServer((req, res) => {
+        res.end('ok');
+      });
+      const { port } = server.address();
+      await stopHTTPServer(server);
+
+      const error = await axios
+        .post(
+          `http://127.0.0.1:${port}/`,
+          {},
+          {
+            headers: { Authorization: 'Bearer real-connrefused-token' },
+            redact: ['authorization'],
+          }
+        )
+        .catch((err) => err);
+
+      expect(error).toBeInstanceOf(AxiosError);
+      expect(error.request).toBeDefined();
+
+      const inspected = inspect(error, { depth: 10 });
+
+      expect(inspected).toContain('[REDACTED ****]');
+      expect(inspected).not.toContain('real-connrefused-token');
+      expect(inspected).not.toContain('_currentRequest');
+      // Original error keeps live request & config untouched
+      expect(error.config.headers.get('Authorization')).toBe('Bearer real-connrefused-token');
+    });
+
+    it('redacts response headers/data and omits response.config/response.request on HTTP 401 errors', async () => {
+      const server = await startHTTPServer((req, res) => {
+        res.statusCode = 401;
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Set-Cookie', 'sid=cookie-secret-value');
+        res.end(JSON.stringify({ token: 'body-secret-value', detail: 'unauthorized' }));
+      });
+
+      try {
+        const { port } = server.address();
+        const error = await axios
+          .get(`http://127.0.0.1:${port}/protected`, {
+            headers: { Authorization: 'Bearer http-401-secret' },
+            redact: ['authorization', 'set-cookie', 'token'],
+          })
+          .catch((err) => err);
+
+        expect(error).toBeInstanceOf(AxiosError);
+        expect(error.status).toBe(401);
+        expect(error.response).toBeDefined();
+        expect(error.response.request).toBeDefined();
+        expect(error.response.config).toBeDefined();
+
+        const inspected = inspect(error, { depth: 10 });
+
+        expect(inspected).toContain('AxiosError: Request failed with status code 401');
+        expect(inspected).toContain('status: 401');
+        expect(inspected).toContain("detail: 'unauthorized'");
+        expect(inspected).toContain('[REDACTED ****]');
+        expect(inspected).not.toContain('http-401-secret');
+        expect(inspected).not.toContain('cookie-secret-value');
+        expect(inspected).not.toContain('body-secret-value');
+        expect(inspected).not.toContain('_currentRequest');
+
+        // Original response & config are not mutated
+        expect(error.config.headers.get('Authorization')).toBe('Bearer http-401-secret');
+        expect(error.response.data.token).toBe('body-secret-value');
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('preserves cause, stack, name, and customProps for AxiosError.from()', () => {
+      const cause = new Error('socket hang up');
+      const error = AxiosError.from(
+        cause,
+        'ECONNRESET',
+        { headers: { Authorization: 'Bearer from-secret' }, redact: ['authorization'] },
+        { _header: 'Authorization: Bearer from-secret' },
+        undefined,
+        { extraTag: 'keep-me', authorization: 'top-level-secret' }
+      );
+
+      const inspected = inspect(error);
+
+      expect(inspected).toContain('socket hang up');
+      expect(inspected).toContain('Caused by:');
+      expect(inspected).toContain('[cause]: Error: socket hang up');
+      expect(inspected).toContain("code: 'ECONNRESET'");
+      expect(inspected).toContain("extraTag: 'keep-me'");
+      expect(inspected).toContain("authorization: '[REDACTED ****]'");
+      expect(inspected).not.toContain('from-secret');
+      expect(inspected).not.toContain('top-level-secret');
+      expect(inspected).not.toContain('_header');
+    });
+
+    it('handles depth < 0 and nested inspection cleanly without leaking secrets', () => {
+      const error = new AxiosError(
+        'Boom',
+        'ERR_TEST',
+        { headers: { Authorization: 'Bearer depth-secret' }, redact: ['authorization'] },
+        { _header: 'Authorization: Bearer depth-secret' }
+      );
+
+      const shallow = inspect(error, { depth: -1 });
+      const nested = inspect({ a: { b: error } }, { depth: 1 });
+
+      expect(shallow).toBe('[AxiosError]');
+      expect(nested).toContain('[AxiosError]');
+      expect(shallow).not.toContain('depth-secret');
+      expect(nested).not.toContain('depth-secret');
+    });
+
+    it('handles null/undefined config, throwing getters, and circular references safely', () => {
+      // null/undefined config
+      expect(inspect(new AxiosError('No config', 'ERR_TEST', null))).toContain(
+        'AxiosError: No config'
+      );
+      expect(inspect(new AxiosError('Undef config', 'ERR_TEST', undefined))).toContain(
+        'AxiosError: Undef config'
+      );
+
+      // Throwing config getter on error
+      const throwingConfigErr = new AxiosError('Throwing config', 'ERR_TEST');
+      Object.defineProperty(throwingConfigErr, 'config', {
+        enumerable: true,
+        get() {
+          throw new Error('config getter exploded');
+        },
+      });
+      expect(() => inspect(throwingConfigErr)).not.toThrow();
+
+      // Throwing getter on a redacted key inside config must not be invoked
+      const redactedGetterConfig = { redact: ['secret'] };
+      Object.defineProperty(redactedGetterConfig, 'secret', {
+        enumerable: true,
+        get() {
+          throw new Error('redacted getter must not run');
+        },
+      });
+      const redactedGetterErr = new AxiosError('Redacted getter', 'ERR_TEST', redactedGetterConfig);
+      expect(inspect(redactedGetterErr)).toContain("secret: '[REDACTED ****]'");
+
+      // Throwing getter on a non-redacted key inside config must NOT leak unredacted secrets
+      const brokenConfig = {
+        headers: { Authorization: 'Bearer must-not-leak' },
+        redact: ['authorization'],
+      };
+      Object.defineProperty(brokenConfig, 'broken', {
+        enumerable: true,
+        get() {
+          throw new Error('non-redacted getter failed');
+        },
+      });
+      const brokenErr = new AxiosError('Broken config', 'ERR_TEST', brokenConfig, {
+        _header: 'Authorization: Bearer must-not-leak',
+      });
+      const brokenOut = inspect(brokenErr);
+      expect(brokenOut).toContain('AxiosError: Broken config');
+      expect(brokenOut).not.toContain('must-not-leak');
+
+      // Circular references: error.self, indirect owner cycle, circular config, circular cause
+      const cyclicConfig = {
+        headers: { Authorization: 'Bearer cycle-secret' },
+        redact: ['authorization'],
+      };
+      cyclicConfig.self = cyclicConfig;
+      const cyclicErr = new AxiosError('Cyclic', 'ERR_TEST', cyclicConfig, {
+        _header: 'Authorization: Bearer cycle-secret',
+      });
+      cyclicErr.self = cyclicErr;
+      const owner = { err: cyclicErr };
+      cyclicErr.owner = owner;
+      Object.defineProperty(cyclicErr, 'cause', {
+        value: cyclicErr,
+        enumerable: false,
+        configurable: true,
+      });
+
+      const cyclicOut = inspect(cyclicErr);
+      expect(cyclicOut).toContain('[Circular');
+      expect(cyclicOut).toContain('[REDACTED ****]');
+      expect(cyclicOut).not.toContain('cycle-secret');
+      expect(inspect(owner)).not.toContain('cycle-secret');
+    });
+
+    it('supports direct invocation of the custom inspect method without arguments', () => {
+      const error = new AxiosError(
+        'Direct call',
+        'ERR_TEST',
+        { headers: { Authorization: 'Bearer direct-secret' }, redact: ['authorization'] },
+        { _header: 'Authorization: Bearer direct-secret' }
+      );
+
+      const result = error[CUSTOM_INSPECT]();
+      expect(result).toBeInstanceOf(AxiosError);
+      expect(result.request).toBeUndefined();
+      expect(result.config.headers.Authorization).toBe('[REDACTED ****]');
+      expect(inspect(result)).not.toContain('direct-secret');
+    });
+
+    it('redacts response as a whole when response is listed in redact without invoking its getter', () => {
+      const error = new AxiosError('Boom', 'ERR_BAD_REQUEST', { redact: ['response'] });
+      Object.defineProperty(error, 'response', {
+        enumerable: true,
+        get() {
+          throw new Error('response getter must not run');
+        },
+      });
+
+      const output = inspect(error);
+      expect(output).toContain("response: '[REDACTED ****]'");
     });
   });
 });

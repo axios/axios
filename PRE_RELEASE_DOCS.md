@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### `AxiosError` inspection with `redact`
+
+- **Change:** When `config.redact` is a non-empty array, printing an `AxiosError` with `console.error()` or `util.inspect()` in Node.js now masks matching keys in `config` and top-level error properties, omits `request`, and replaces `response` (when present) with the redacted response snapshot (without `config` or `request`).
+- **Source:** [issue #11702](https://github.com/axios/axios/issues/11702); the "`AxiosError` console inspection with `redact`" entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** `README.md` (`redact` config option and Error Handling redaction section), `docs/pages/advanced/request-config.md`, `docs/pages/advanced/error-handling.md`, `docs/pages/misc/security.md`, and their Spanish, French, and Chinese translations.
+- **Required content:** Note that `redact` applies both to `AxiosError#toJSON()` (for example `JSON.stringify(error)`) and to Node.js `console.error(error)` / `util.inspect(error)`. When `redact` is set, `console.error(error)` omits `request` and uses the redacted response snapshot (without `response.config` or `response.request`) so raw HTTP headers do not leak, while leaving errors without `redact` unchanged. Stack strings are still not sanitized by `redact`, and the live error object is not mutated.
+- **Examples:** `axios.post(url, {}, { headers: { Authorization: 'Bearer token' }, redact: ['authorization'] }).catch((error) => console.error(error))` prints `Authorization: '[REDACTED ****]'` and omits `request`.
+- **Notes:** No public API or TypeScript declaration changes.
+
 ### Fetch adapter `withCredentials` mapping
 
 - **Change:** With the fetch adapter, a falsy non-string `withCredentials` (`false`, `null`, `0`) now sends `credentials: 'same-origin'`, the same as leaving it unset.

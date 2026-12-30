@@ -996,6 +996,26 @@ describe('core::AxiosError', () => {
     });
   });
 
+  it('handles cyclic AxiosHeaders and preserves Set values when redacting config', () => {
+    const headers = new AxiosHeaders({ Authorization: 'Bearer secret', 'X-Ok': '1' });
+    headers.self = headers;
+
+    const foreignSet = vm.runInNewContext(`new Set(['a', { authorization: 'secret' }, 'b'])`);
+    const error = new AxiosError('Boom!', 'ESOMETHING', {
+      headers,
+      tags: new Set(['x', 'y']),
+      foreignSet,
+      redact: ['authorization'],
+    });
+
+    const snapshot = error.toJSON().config;
+    expect(snapshot.headers.Authorization).toBe('[REDACTED ****]');
+    expect(snapshot.headers['X-Ok']).toBe('1');
+    expect(snapshot.headers.self).toBeUndefined();
+    expect(snapshot.tags).toEqual(['x', 'y']);
+    expect(snapshot.foreignSet).toEqual(['a', { authorization: '[REDACTED ****]' }, 'b']);
+  });
+
   describe('AxiosError.from', () => {
     it('adds config, code, request and response to the wrapped error', () => {
       const error = new Error('Boom!');

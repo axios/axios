@@ -78,3 +78,13 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Required content:** State the default and how to opt in. axios does not expose pushed streams on the response. Say that `createConnection`, `lookup`, `path`, `servername` and `socket` apply to the session only when axios or `http2Options` sets them.
 - **Examples:** `http2Options: { settings: { enablePush: true } }`
 - **Notes:** None.
+
+### Iterable inputs for `AxiosHeaders`
+
+- **Change:** TypeScript accepts iterable header pairs when creating, updating or combining `AxiosHeaders` instances.
+- **Source:** [#11640](https://github.com/axios/axios/pull/11640), pre-release changelog, “TypeScript — iterable header inputs”.
+- **Status:** Pending.
+- **Docs targets:** README `AxiosHeaders` reference and `docs/pages/advanced/header-methods.md` and its translations.
+- **Required content:** Include `Iterable<readonly [string, AxiosHeaderValue]>` in the input types for the constructor, `from`, `set`, and static and instance `concat`.
+- **Examples:** `AxiosHeaders.from(new Map([['Accept', 'application/json']]))` and `new AxiosHeaders([['Accept', 'application/json']] as const)`.
+- **Notes:** Type declarations only. The runtime already accepts these inputs.

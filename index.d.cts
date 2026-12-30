@@ -11,6 +11,10 @@ type AxiosHeaderMatcher =
 
 type AxiosHeaderParser = (this: AxiosHeaders, value: axios.AxiosHeaderValue, header: string) => any;
 
+type AxiosHeaderEntries = Iterable<readonly [string, axios.AxiosHeaderValue]>;
+
+type AxiosHeadersInput = axios.RawAxiosHeaders | AxiosHeaders | string | AxiosHeaderEntries;
+
 type CommonRequestHeadersList =
   | 'Accept'
   | 'Content-Length'
@@ -40,7 +44,7 @@ type CommonResponseHeaderKey = CommonResponseHeadersList | Lowercase<CommonRespo
 type BrowserProgressEvent = any;
 
 declare class AxiosHeaders {
-  constructor(headers?: axios.RawAxiosHeaders | AxiosHeaders | string);
+  constructor(headers?: AxiosHeadersInput);
 
   [key: string]: any;
 
@@ -50,7 +54,7 @@ declare class AxiosHeaders {
     rewrite?: boolean | AxiosHeaderMatcher
   ): AxiosHeaders;
   set(headers?: axios.RawAxiosHeaders | AxiosHeaders | string, rewrite?: boolean): AxiosHeaders;
-  set(headers?: Iterable<[string, axios.AxiosHeaderValue]>, rewrite?: boolean): AxiosHeaders;
+  set(headers?: AxiosHeaderEntries, rewrite?: boolean): AxiosHeaders;
 
   get(
     headerName: string,
@@ -67,23 +71,19 @@ declare class AxiosHeaders {
 
   normalize(format: boolean): AxiosHeaders;
 
-  concat(
-    ...targets: Array<AxiosHeaders | axios.RawAxiosHeaders | string | undefined | null>
-  ): AxiosHeaders;
+  concat(...targets: Array<AxiosHeadersInput | undefined | null>): AxiosHeaders;
 
   toJSON(asStrings: true): Record<string, string>;
   toJSON(asStrings?: false): Record<string, string | string[]>;
   toJSON(asStrings?: boolean): Record<string, string | string[]>;
 
-  static from(thing?: AxiosHeaders | axios.RawAxiosHeaders | string): AxiosHeaders;
+  static from(thing?: AxiosHeadersInput): AxiosHeaders;
 
   static parseParameters(value: axios.AxiosHeaderValue): axios.AxiosHeaderParameters;
 
   static accessor(header: string | string[]): AxiosHeaders;
 
-  static concat(
-    ...targets: Array<AxiosHeaders | axios.RawAxiosHeaders | string | undefined | null>
-  ): AxiosHeaders;
+  static concat(...targets: Array<AxiosHeadersInput | undefined | null>): AxiosHeaders;
 
   setContentType(value: ContentType, rewrite?: boolean | AxiosHeaderMatcher): AxiosHeaders;
   getContentType(parser?: RegExp): RegExpExecArray | null;

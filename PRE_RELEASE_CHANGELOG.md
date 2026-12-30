@@ -19,6 +19,7 @@
 - **HTTP/2 sessions:** Server push is now disabled by default, and a pushed stream that still arrives is cancelled unless the application listens for it on the session. Set `http2Options.settings.enablePush: true` to allow push. The `createConnection`, `lookup`, `path`, `servername` and `socket` connection options now apply only when axios or `http2Options` sets them. No public API or type changes. ([#11646](https://github.com/axios/axios/pull/11646))
 - **Large header sets:** `AxiosHeaders` now sets and normalizes many headers in linear time, which shortens the time spent on a response with a large number of headers. Header casing and merge behavior are unchanged. No public API or type changes. ([#11646](https://github.com/axios/axios/pull/11646))
 - **Long malformed URLs:** The `ERR_INVALID_URL` message for an `http:` or `https:` URL that is missing `//` is now built in linear time. The message is unchanged. No public API or type changes. ([#11646](https://github.com/axios/axios/pull/11646))
+- **TypeScript — iterable header inputs:** The `AxiosHeaders` constructor, `from()`, `set()`, and both `concat()` methods accept iterable header pairs, including maps and readonly tuples declared with `as const`, in ESM and CommonJS. This matches existing runtime behavior. (**[#11640](https://github.com/axios/axios/pull/11640)**)
 
 ## Documentation
 

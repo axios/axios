@@ -22,8 +22,12 @@ type AxiosHeaderMatcher =
 
 type AxiosHeaderParser = (this: AxiosHeaders, value: AxiosHeaderValue, header: string) => any;
 
+type AxiosHeaderEntries = Iterable<readonly [string, AxiosHeaderValue]>;
+
+type AxiosHeadersInput = RawAxiosHeaders | AxiosHeaders | string | AxiosHeaderEntries;
+
 export class AxiosHeaders {
-  constructor(headers?: RawAxiosHeaders | AxiosHeaders | string);
+  constructor(headers?: AxiosHeadersInput);
 
   [key: string]: any;
 
@@ -33,7 +37,7 @@ export class AxiosHeaders {
     rewrite?: boolean | AxiosHeaderMatcher
   ): AxiosHeaders;
   set(headers?: RawAxiosHeaders | AxiosHeaders | string, rewrite?: boolean): AxiosHeaders;
-  set(headers?: Iterable<[string, AxiosHeaderValue]>, rewrite?: boolean): AxiosHeaders;
+  set(headers?: AxiosHeaderEntries, rewrite?: boolean): AxiosHeaders;
 
   get(headerName: string, parser: typeof AxiosHeaders.parseParameters): AxiosHeaderParameters;
   get(headerName: string, parser: RegExp): RegExpExecArray | null;
@@ -47,23 +51,19 @@ export class AxiosHeaders {
 
   normalize(format: boolean): AxiosHeaders;
 
-  concat(
-    ...targets: Array<AxiosHeaders | RawAxiosHeaders | string | undefined | null>
-  ): AxiosHeaders;
+  concat(...targets: Array<AxiosHeadersInput | undefined | null>): AxiosHeaders;
 
   toJSON(asStrings: true): Record<string, string>;
   toJSON(asStrings?: false): Record<string, string | string[]>;
   toJSON(asStrings?: boolean): Record<string, string | string[]>;
 
-  static from(thing?: AxiosHeaders | RawAxiosHeaders | string): AxiosHeaders;
+  static from(thing?: AxiosHeadersInput): AxiosHeaders;
 
   static parseParameters(value: AxiosHeaderValue): AxiosHeaderParameters;
 
   static accessor(header: string | string[]): AxiosHeaders;
 
-  static concat(
-    ...targets: Array<AxiosHeaders | RawAxiosHeaders | string | undefined | null>
-  ): AxiosHeaders;
+  static concat(...targets: Array<AxiosHeadersInput | undefined | null>): AxiosHeaders;
 
   setContentType(value: ContentType, rewrite?: boolean | AxiosHeaderMatcher): AxiosHeaders;
   getContentType(parser?: RegExp): RegExpExecArray | null;

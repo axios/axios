@@ -17,6 +17,26 @@ const invalidAuthConfig: axios.AxiosRequestConfig = {
 const headers = new axios.AxiosHeaders();
 const iterableHeaders: Iterable<[string, axios.AxiosHeaderValue]> = [['x-test', 'ok']];
 headers.set(iterableHeaders);
+const mappedHeaders = new Map([['x-test', 'ok']]);
+const fromEntries = new axios.AxiosHeaders(iterableHeaders);
+const fromFetch = axios.AxiosHeaders.from(new Headers());
+axios.AxiosHeaders.concat(mappedHeaders, { Accept: 'application/json' });
+fromEntries.concat(fromFetch, iterableHeaders);
+const readonlyPairs = [
+  ['x-review', 'one'],
+  ['accept', 'application/json'],
+] as const;
+new axios.AxiosHeaders(readonlyPairs);
+axios.AxiosHeaders.from(readonlyPairs);
+axios.AxiosHeaders.concat(readonlyPairs);
+headers.concat(readonlyPairs);
+headers.set(readonlyPairs);
+// @ts-expect-error -- readonly header pairs still require a string name
+headers.set([[1, 'ok']] as const);
+// @ts-expect-error -- iterable header names must be strings
+axios.AxiosHeaders.from(new Map([[1, 'ok']]));
+// @ts-expect-error -- iterable values must be valid header values
+headers.concat(new Map([['x-test', new Date()]]));
 const serializedHeaders: string = headers.toString();
 const parsedParameters: axios.AxiosHeaderParameters = axios.AxiosHeaders.parseParameters(
   'multipart/form-data; boundary="test"'

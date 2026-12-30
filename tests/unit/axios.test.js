@@ -520,6 +520,20 @@ describe('Axios', () => {
       }
     });
 
+    it('should let a method header override a differently cased common header', async () => {
+      const client = axios.create({
+        adapter: echoHeaders,
+        headers: {
+          common: { 'Content-Type': false },
+          post: { 'content-type': 'application/json' },
+        },
+      });
+
+      const response = await client.post('/header-override', null);
+
+      assert.strictEqual(response.config.headers.get('Content-Type'), 'application/json');
+    });
+
     const bucketFactories = {
       'plain objects': (headers) => ({ ...headers }),
       'null-prototype objects': (headers) => Object.assign(Object.create(null), headers),

@@ -40,6 +40,21 @@ describe('core::AxiosError', () => {
     expect(json.response).toBeUndefined();
   });
 
+  it('redacts cyclic AxiosHeaders and Set values without overflowing', () => {
+    const headers = new AxiosHeaders({ a: '1', authorization: 'secret' });
+    headers.self = headers;
+
+    const error = new AxiosError('fail', 'ERR', {
+      headers,
+      tags: new Set(['a', 'b']),
+      redact: ['authorization'],
+    });
+    const json = error.toJSON();
+
+    expect(json.config.headers).toEqual({ a: '1', authorization: '[REDACTED ****]' });
+    expect(json.config.tags).toEqual(['a', 'b']);
+  });
+
   describe('toJSON serializeErrorResponse via config.serializeErrorResponse', () => {
     it('includes a plain response snapshot when opted in', () => {
       const request = { path: '/foo' };

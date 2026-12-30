@@ -133,6 +133,25 @@ describe('core::mergeConfig', () => {
         y: '2',
       });
     });
+
+    it('keeps Headers, Map and header string values when merging', () => {
+      expect(
+        mergeConfig({ headers: new Headers({ 'X-Auth': 'secret' }) }, { headers: {} }).headers
+      ).toEqual({ 'x-auth': 'secret' });
+
+      expect(
+        mergeConfig({ headers: { 'X-Default': 'kept' } }, { headers: new Headers({ 'X-Auth': 'secret' }) })
+          .headers
+      ).toEqual({ 'X-Default': 'kept', 'x-auth': 'secret' });
+
+      expect(
+        mergeConfig({ headers: new Map([['X-Auth', 'secret']]) }, { headers: {} }).headers
+      ).toEqual({ 'X-Auth': 'secret' });
+
+      expect(mergeConfig({ headers: 'X-Auth: secret' }, { headers: {} }).headers).toEqual({
+        'X-Auth': 'secret',
+      });
+    });
   });
 
   describe('valueFromConfig2Keys', () => {

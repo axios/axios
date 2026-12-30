@@ -224,6 +224,16 @@ describe('utils::merge', () => {
     expect(merged).toEqual({ headers: { Accept: 'a', accept: 'b' } });
   });
 
+  it('should honor skipUndefined in nested objects', () => {
+    const merged = merge.call(
+      { skipUndefined: true },
+      { nested: { keep: 'first', drop: undefined } },
+      { nested: { keep: undefined } }
+    );
+
+    expect(merged).toEqual({ nested: { keep: 'first' } });
+  });
+
   it('should let a later spelling win when skipUndefined dropped the earlier caseless key', () => {
     const merged = merge.call(
       { caseless: true, skipUndefined: true },

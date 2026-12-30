@@ -1014,6 +1014,15 @@ describe('core::AxiosError', () => {
     expect(snapshot.headers.self).toBeUndefined();
     expect(snapshot.tags).toEqual(['x', 'y']);
     expect(snapshot.foreignSet).toEqual(['a', { authorization: '[REDACTED ****]' }, 'b']);
+
+    const customSet = new Set(['hidden-member']);
+    customSet.toJSON = () => ({ count: customSet.size });
+    const customError = new AxiosError('Boom!', 'ESOMETHING', {
+      customSet,
+      redact: ['authorization'],
+    });
+    expect(customError.toJSON().config.customSet).toBe(customSet);
+    expect(JSON.parse(JSON.stringify(customError)).config.customSet).toEqual({ count: 1 });
   });
 
   describe('AxiosError.from', () => {

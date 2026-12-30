@@ -20,6 +20,15 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Common and method-specific defaults
+
+- **Change:** Method-specific header defaults take precedence over common defaults regardless of capitalization.
+- **Source:** [Issue #11677](https://github.com/axios/axios/issues/11677).
+- **Status:** Pending.
+- **Docs targets:** README configuration defaults and the corresponding docs page.
+- **Required content:** Explain that common and method defaults are combined before applying request headers. A method default can override a common `false`. A header still set to `false` after that merge keeps its normal rewrite rules.
+- **Examples:** `common: { 'X-Color': false }, get: { 'x-color': 'blue' }` sends blue on GET and leaves the header disabled on other methods.
+
 ### Fetch adapter `withCredentials` mapping
 
 - **Change:** With the fetch adapter, a falsy non-string `withCredentials` (`false`, `null`, `0`) now sends `credentials: 'same-origin'`, the same as leaving it unset.

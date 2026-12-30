@@ -46,7 +46,7 @@ const cases = [
 for (const language of ['', 'es/', 'fr/', 'zh/']) {
   const file = `docs/${language}pages/advanced/retry.md`;
   const markdown = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-  const snippet = [...markdown.matchAll(/```js\n([\s\S]*?)```/g)]
+  const snippet = [...markdown.matchAll(/```js\r?\n([\s\S]*?)```/g)]
     .map(match => match[1]).find(code => code.includes('const retryAfterHeader'));
   assert.ok(snippet, `Retry-After example exists in ${file}`);
 

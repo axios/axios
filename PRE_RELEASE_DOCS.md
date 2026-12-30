@@ -69,6 +69,15 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Examples:** `env: { fetch: (input, init) => fetch(input, { cache: 'no-store', ...init }) }`
 - **Notes:** None.
 
+### Request-specific fetch functions
+
+- **Change:** The adapter cache no longer keeps a request-specific `env.fetch` alive after callers release it and its adapter.
+- **Source:** Item 1 of [issue #11680](https://github.com/axios/axios/issues/11680).
+- **Status:** Pending.
+- **Docs targets:** The SvelteKit examples in `README.md`, `docs/pages/advanced/fetch-adapter.md` and translations.
+- **Required content:** Keep passing the current `load` function's `fetch` per request. A shared Axios instance that stores it in its defaults still holds that request's context.
+- **Examples:** The existing `env: { fetch, Request: null, Response: null }` example needs no code changes.
+
 ### HTTP/2 server push default
 
 - **Change:** HTTP/2 sessions disable server push unless `http2Options.settings.enablePush` is `true`.

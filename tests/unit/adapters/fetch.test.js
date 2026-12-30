@@ -1,5 +1,6 @@
 import { describe, it, vi } from 'vitest';
 import assert from 'assert';
+import { runModuleInChildProcess } from '../../setup/runModuleInChildProcess.js';
 import {
   startHTTPServer,
   stopHTTPServer,
@@ -2682,6 +2683,49 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
   });
 
   describe('env config', () => {
+    it('releases a custom fetch and its captured context when the adapter is dropped', async () => {
+      // Count live contexts after a full GC in an isolated heap, without waiting for finalizers.
+      await runModuleInChildProcess(`
+        import assert from 'node:assert/strict';
+        import { queryObjects } from 'node:v8';
+        import axios from './index.js';
+
+        class RequestContext {
+          fetch = () => new Response(this.body);
+        }
+
+        function createAdapter() {
+          return axios.getAdapter('fetch', {
+            env: { fetch: new RequestContext().fetch, Request: null, Response: null },
+          });
+        }
+
+        const held = [createAdapter()];
+        assert.equal(queryObjects(RequestContext), 1);
+        held.length = 0;
+        assert.equal(queryObjects(RequestContext), 0);
+      `);
+    });
+
+    it('reuses the adapter only for the same fetch and constructors', () => {
+      const env = { fetch: () => new Response('ok'), Request: null, Response: null, Blob };
+      const environments = [
+        env,
+        { ...env, fetch: () => new Response('other') },
+        { ...env, Request },
+        { ...env, Request: undefined },
+        { ...env, Request: false },
+        { ...env, Response },
+        { ...env, Blob: null },
+      ];
+      const adapters = environments.map((env) => axios.getAdapter('fetch', { env }));
+
+      assert.strictEqual(new Set(adapters).size, environments.length);
+      environments.forEach((env, i) => {
+        assert.strictEqual(axios.getAdapter('fetch', { env: { ...env } }), adapters[i]);
+      });
+    });
+
     it('should fallback to globalThis when utils.global is temporarily undefined', () => {
       const originalGlobal = utils.global;
 

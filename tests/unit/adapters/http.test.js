@@ -6265,6 +6265,46 @@ describe('supports http with nodejs', () => {
         });
       }, /ENOTFOUND/);
     });
+
+    it('should reject when a custom DNS lookup function returns no addresses', async () => {
+      // `autoSelectFamily` decides whether Node asks the lookup for all addresses or for one.
+      for (const autoSelectFamily of [true, false]) {
+        const agent = new http.Agent({ autoSelectFamily });
+
+        try {
+          await assert.rejects(
+            axios.get('http://fake-name.axios', {
+              proxy: false,
+              httpAgent: agent,
+              lookup: (hostname, opt, cb) => {
+                setImmediate(cb, null, []);
+              },
+            }),
+            (error) => {
+              assert.ok(axios.isAxiosError(error));
+              assert.strictEqual(error.code, AxiosError.ERR_BAD_OPTION_VALUE);
+              assert.strictEqual(error.message, 'lookup must return at least one address');
+              return true;
+            }
+          );
+        } finally {
+          agent.destroy();
+        }
+      }
+    });
+
+    it('should reject HTTP/2 requests when a custom DNS lookup function returns no addresses', async () => {
+      await assert.rejects(
+        axios.get('https://fake-name.axios', {
+          proxy: false,
+          httpVersion: 2,
+          lookup: (hostname, opt, cb) => {
+            setImmediate(cb, null, []);
+          },
+        }),
+        /lookup must return at least one address/
+      );
+    });
   });
 
   describe('JSON', () => {

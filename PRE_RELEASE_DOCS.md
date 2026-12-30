@@ -23,9 +23,9 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### Common and method-specific defaults
 
 - **Change:** Method-specific header defaults take precedence over common defaults regardless of capitalization.
-- **Source:** [Issue #11677](https://github.com/axios/axios/issues/11677).
+- **Source:** [Issue #11677](https://github.com/axios/axios/issues/11677), [PR #11683](https://github.com/axios/axios/pull/11683).
 - **Status:** Pending.
-- **Docs targets:** README configuration defaults and the corresponding docs page.
+- **Docs targets:** `docs/pages/advanced/config-defaults.md` (Method-specific header defaults) and `docs/pages/advanced/header-methods.md` (Set), including their Spanish, French and Chinese translations. In `README.md`, see Config order of precedence and AxiosHeaders#set.
 - **Required content:** Explain that common and method defaults are combined before applying request headers. A method default can override a common `false`. A header still set to `false` after that merge keeps its normal rewrite rules.
 - **Examples:** `common: { 'X-Color': false }, get: { 'x-color': 'blue' }` sends blue on GET and leaves the header disabled on other methods.
 

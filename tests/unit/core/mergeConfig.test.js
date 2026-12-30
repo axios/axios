@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import defaults from '../../../lib/defaults/index.js';
 import mergeConfig from '../../../lib/core/mergeConfig.js';
-import { AxiosHeaders } from '../../../index.js';
+import axios, { AxiosHeaders } from '../../../index.js';
 
 describe('core::mergeConfig', () => {
   it('accepts null for first argument', () => {
@@ -112,6 +112,43 @@ describe('core::mergeConfig', () => {
   });
 
   describe('headers', () => {
+    it.each([
+      ['Headers', () => new Headers({ 'X-Note': 'red' })],
+      ['Map', () => new Map([['X-Note', 'red']])],
+      ['pairs', () => [['X-Note', 'red']]],
+      ['raw headers', () => 'X-Note: red'],
+    ])('preserves %s and instance defaults in method aliases', async (_, makeHeaders) => {
+      const client = axios.create({
+        headers: { 'X-Default': 'blue' },
+        adapter: async (config) => ({ config, headers: {}, status: 200 }),
+      });
+
+      const post = await client.post('/items', null, { headers: makeHeaders() });
+      const get = await client.get('/items', { headers: makeHeaders() });
+
+      for (const { config } of [post, get]) {
+        expect(config.headers.get('X-Note')).toBe('red');
+        expect(config.headers.get('X-Default')).toBe('blue');
+      }
+    });
+
+    it('preserves disabled values and merges a single-use iterator case-insensitively', () => {
+      const entries = new Map([
+        ['x-note', 'red'],
+        ['X-Disabled', false],
+      ]);
+      const merged = mergeConfig(
+        { headers: { 'X-Note': 'blue', 'X-Disabled': 'old', 'X-Default': 'keep' } },
+        { headers: entries.entries() }
+      );
+
+      expect(merged.headers).toEqual({
+        'X-Note': 'red',
+        'X-Disabled': false,
+        'X-Default': 'keep',
+      });
+    });
+
     it('allows merging with AxiosHeaders instances', () => {
       const merged = mergeConfig(
         {

@@ -3,7 +3,7 @@ import { trackStream } from '../../../lib/helpers/trackStream.js';
 
 describe('helpers::trackStream', () => {
   it.each([DataView, Uint16Array])('tracks %p chunks by byte within the view', async (View) => {
-    const bytes = new Uint8Array([0, 1, 2, 3, 4, 255]);
+    const bytes = new Uint8Array([0, 1, 2, 3, 4, 255, 6, 7]);
     const view = new View(bytes.buffer, 2, View === DataView ? 4 : 2);
     const progress = vi.fn();
     const source = new ReadableStream({

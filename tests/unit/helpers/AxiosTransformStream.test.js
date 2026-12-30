@@ -1,4 +1,4 @@
-import { describe, it } from 'vitest';
+import { describe, it, vi } from 'vitest';
 import assert from 'assert';
 import { runModuleInChildProcess } from '../../setup/runModuleInChildProcess.js';
 import AxiosTransformStream from '../../../lib/helpers/AxiosTransformStream.js';
@@ -50,6 +50,40 @@ describe('AxiosTransformStream', function () {
     var result = await collectChunks({ chunkSize: 16, minChunkSize: false }, 17);
     assert.deepStrictEqual(result.chunks, [16, 1]);
     assert.deepStrictEqual(result.progress, [16, 17]);
+  });
+
+  [undefined, new Error('stream canceled')].forEach(function (error) {
+    it('clears a pending rate-limit timer on destroy' + (error ? ' with an error' : ''), async function () {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      var stream = new AxiosTransformStream({ maxRate: 2, timeWindow: 5000, minChunkSize: false });
+      var writeCallback = vi.fn();
+      var errors = [];
+      stream.on('error', function (err) {
+        errors.push(err);
+      });
+      stream.resume();
+      try {
+        stream.write(Buffer.alloc(20), writeCallback);
+        await new Promise(function (resolve) {
+          setImmediate(resolve);
+        });
+        assert.strictEqual(vi.getTimerCount(), 1);
+        var closed = new Promise(function (resolve) {
+          stream.once('close', resolve);
+        });
+        stream.destroy(error);
+        await closed;
+        await new Promise(function (resolve) {
+          setImmediate(resolve);
+        });
+        assert.strictEqual(vi.getTimerCount(), 0);
+        assert.strictEqual(writeCallback.mock.calls.length, 1);
+        assert.deepStrictEqual(errors, error ? [error] : []);
+      } finally {
+        stream.destroy();
+        vi.useRealTimers();
+      }
+    });
   });
 
   [25, 50].forEach(function (rate) {

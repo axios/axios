@@ -2,6 +2,24 @@ import { describe, it, expect, vi } from 'vitest';
 import { trackStream } from '../../../lib/helpers/trackStream.js';
 
 describe('helpers::trackStream', () => {
+  it.each([DataView, Uint16Array])('tracks %p chunks by byte within the view', async (View) => {
+    const bytes = new Uint8Array([0, 1, 2, 3, 4, 255]);
+    const view = new View(bytes.buffer, 2, View === DataView ? 4 : 2);
+    const progress = vi.fn();
+    const source = new ReadableStream({
+      start(controller) {
+        controller.enqueue(view);
+        controller.close();
+      },
+    });
+    const reader = trackStream(source, 3, progress).getReader();
+
+    expect((await reader.read()).value).toEqual(new Uint8Array([2, 3, 4]));
+    expect((await reader.read()).value).toEqual(new Uint8Array([255]));
+    expect((await reader.read()).done).toBe(true);
+    expect(progress.mock.calls).toEqual([[3], [4]]);
+  });
+
   for (const useAsyncIterator of [true, false]) {
     for (const rejectCancel of [true, false]) {
       it(`closes the source after progress fails (async iterator: ${useAsyncIterator}, cancel rejects: ${rejectCancel})`, async () => {

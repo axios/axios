@@ -2846,5 +2846,82 @@ describe('core::AxiosError', () => {
       expect(urlObj.authorization).toBe('Bearer url-leaf-secret');
       expect(buf.authorization).toBe('Bearer buf-leaf-secret');
     });
+
+    it('does not over-read a partial cross-realm DataView and redacts its custom properties', () => {
+      const view = vm.runInNewContext(`
+        const backing = new ArrayBuffer(12);
+        const bytes = new Uint8Array(backing);
+        bytes.set([0xde, 0xad, 0xbe, 0xef, 0x11, 0x22, 0x33, 0x44, 0xca, 0xfe, 0xba, 0xbe]);
+        const dv = new DataView(backing, 4, 4);
+        dv.authorization = 'Bearer cross-realm-dv-secret';
+        dv.note = 'dv-ok';
+        dv;
+      `);
+
+      const error = new AxiosError('Cross-realm DataView', 'ERR_TEST', {
+        redact: ['authorization'],
+      });
+      error.slice = view;
+
+      const inspectedView = error[CUSTOM_INSPECT]();
+      const output = inspect(error, { depth: 10 });
+
+      expect(inspectedView.slice).toBeInstanceOf(DataView);
+      expect(inspectedView.slice.byteOffset).toBe(4);
+      expect(inspectedView.slice.byteLength).toBe(4);
+      expect(inspectedView.slice.buffer).toBe(view.buffer);
+      expect(inspectedView.slice.getUint32(0)).toBe(0x11223344);
+      expect(() => inspectedView.slice.getUint8(4)).toThrow(RangeError);
+      expect(inspectedView.slice.authorization).toBe('[REDACTED ****]');
+      expect(inspectedView.slice.note).toBe('dv-ok');
+
+      expect(output).toContain('[byteLength]: 4');
+      expect(output).toContain('[byteOffset]: 4');
+      expect(output).not.toContain('[byteLength]: 8');
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).toContain("note: 'dv-ok'");
+      expect(output).not.toContain('cross-realm-dv-secret');
+
+      // Live DataView is not mutated
+      expect(view.authorization).toBe('Bearer cross-realm-dv-secret');
+      expect(view.byteOffset).toBe(4);
+      expect(view.byteLength).toBe(4);
+    });
+
+    it('bounds ArrayBuffer cloning when inspecting large ArrayBuffers with custom properties', () => {
+      const largeBuf = new ArrayBuffer(4 * 1024 * 1024);
+      new Uint8Array(largeBuf, 0, 4).set([0xaa, 0xbb, 0xcc, 0xdd]);
+      largeBuf.authorization = 'Bearer large-ab-secret';
+      largeBuf.note = 'ab-ok';
+
+      const error = new AxiosError('Large ArrayBuffer', 'ERR_TEST', {
+        redact: ['authorization'],
+      });
+      error.payload = largeBuf;
+
+      const start = Date.now();
+      const inspectedView = error[CUSTOM_INSPECT](10, { maxArrayLength: Infinity });
+      const output = inspect(error, { depth: 10, maxArrayLength: Infinity });
+      const elapsed = Date.now() - start;
+
+      expect(elapsed).toBeLessThan(2000);
+      expect(inspectedView.payload).toBeInstanceOf(ArrayBuffer);
+      expect(inspectedView.payload.byteLength).toBeLessThanOrEqual(256);
+      expect(inspectedView.payload.byteLength).toBeGreaterThan(0);
+      expect(new Uint8Array(inspectedView.payload, 0, 4)).toEqual(
+        new Uint8Array([0xaa, 0xbb, 0xcc, 0xdd])
+      );
+      expect(inspectedView.payload.authorization).toBe('[REDACTED ****]');
+      expect(inspectedView.payload.note).toBe('ab-ok');
+
+      expect(output).toContain('ArrayBuffer');
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).toContain("note: 'ab-ok'");
+      expect(output).not.toContain('large-ab-secret');
+
+      // Live ArrayBuffer is not mutated
+      expect(largeBuf.byteLength).toBe(4 * 1024 * 1024);
+      expect(largeBuf.authorization).toBe('Bearer large-ab-secret');
+    });
   });
 });

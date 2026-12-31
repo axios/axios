@@ -756,6 +756,14 @@ declare namespace axios {
       config?: AxiosRequestConfig<D, P>
     ): Promise<AxiosResponseResult<T, R, D, P>>;
 
+    request<T = any, R = AxiosResponseDefault, D = any, P = any>(
+      url: string,
+      config?: AxiosRequestConfig<D, P>
+    ): Promise<AxiosResponseResult<T, R, D, P>>;
+    request<T = any, R = AxiosResponseDefault, D = any, P = any>(
+      config: AxiosRequestConfig<D, P>
+    ): Promise<AxiosResponseResult<T, R, D, P>>;
+
     create(config?: CreateAxiosDefaults): AxiosInstance;
     defaults: Omit<AxiosDefaults, 'headers'> & {
       headers: HeadersDefaults & {

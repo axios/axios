@@ -2667,5 +2667,184 @@ describe('core::AxiosError', () => {
       expect(error.context.authorization).toBe('Bearer context-secret');
       expect(error.context.nested).toEqual([request, responseRequest, 'keep-me']);
     });
+
+    it('combines inner and outer redact keys for nested AxiosErrors without affecting outer siblings', () => {
+      const inner = new AxiosError(
+        'Inner failure',
+        'ERR_BAD_REQUEST',
+        {
+          headers: { Authorization: 'Bearer inner-auth-secret' },
+          auth: { username: 'bob', password: 'inner-password-secret' },
+          redact: ['password'],
+        },
+        { _currentRequest: { _header: 'Authorization: Bearer inner-auth-secret' } }
+      );
+      const outer = AxiosError.from(
+        inner,
+        'ERR_NETWORK',
+        {
+          headers: { Authorization: 'Bearer outer-auth-secret' },
+          redact: ['authorization'],
+        },
+        { _currentRequest: { _header: 'Authorization: Bearer outer-auth-secret' } },
+        undefined,
+        { sibling: { password: 'outer-sibling-visible' } }
+      );
+
+      const output = inspect(outer, { depth: 10 });
+
+      expect(output).toContain("password: '[REDACTED ****]'");
+      expect(output).toContain("Authorization: '[REDACTED ****]'");
+      expect(output).toContain("password: 'outer-sibling-visible'");
+      expect(output).not.toContain('inner-auth-secret');
+      expect(output).not.toContain('inner-password-secret');
+      expect(output).not.toContain('outer-auth-secret');
+      expect(output).not.toContain('_currentRequest');
+    });
+
+    it('sanitizes URLSearchParams entries without mutating the original', () => {
+      const params = new URLSearchParams([
+        ['token', 'secret-val'],
+        ['page', '1'],
+      ]);
+      const error = new AxiosError('Params error', 'ERR_TEST', { redact: ['token'] });
+      error.query = params;
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain('URLSearchParams');
+      expect(output).toContain("'token' => '[REDACTED ****]'");
+      expect(output).toContain("'page' => '1'");
+      expect(output).not.toContain('secret-val');
+      expect(params.get('token')).toBe('secret-val');
+    });
+
+    it('preserves and sanitizes Map and Set values without mutating originals', () => {
+      const request = { _currentRequest: { _header: 'Authorization: Bearer coll-req-secret' } };
+      const map = new Map([
+        ['safeKey', 'safeValue'],
+        ['authorization', 'Bearer map-secret'],
+        ['reqRef', request],
+      ]);
+      const set = new Set(['keep-item', { authorization: 'Bearer set-secret', ok: true }, request]);
+
+      const error = new AxiosError(
+        'Collection error',
+        'ERR_TEST',
+        { redact: ['authorization'] },
+        request
+      );
+      error.metaMap = map;
+      error.metaSet = set;
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain('Map(');
+      expect(output).toContain("'safeKey' => 'safeValue'");
+      expect(output).toContain("'authorization' => '[REDACTED ****]'");
+      expect(output).toContain('Set(');
+      expect(output).toContain("'keep-item'");
+      expect(output).toContain('ok: true');
+      expect(output).not.toContain('map-secret');
+      expect(output).not.toContain('set-secret');
+      expect(output).not.toContain('coll-req-secret');
+      expect(output).not.toContain('_currentRequest');
+
+      // Originals are untouched
+      expect(map.get('authorization')).toBe('Bearer map-secret');
+      expect(map.get('reqRef')).toBe(request);
+      expect(set.has(request)).toBe(true);
+    });
+
+    it('bounds large dense and huge sparse arrays quickly without leaking secrets', () => {
+      const dense = new Array(50000).fill('item');
+      dense[0] = { authorization: 'Bearer dense-secret', ok: 1 };
+
+      const sparse = [];
+      sparse[0] = { authorization: 'Bearer sparse-head-secret' };
+      sparse[10000000] = 'tail';
+
+      const error = new AxiosError('Array bounds', 'ERR_TEST', { redact: ['authorization'] });
+      error.dense = dense;
+      error.sparse = sparse;
+
+      const start = Date.now();
+      const output = inspect(error, { depth: 10, maxArrayLength: 5 });
+      const elapsed = Date.now() - start;
+
+      expect(elapsed).toBeLessThan(2000);
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).not.toContain('dense-secret');
+      expect(output).not.toContain('sparse-head-secret');
+      expect(output).not.toContain('tail');
+    });
+
+    it('handles a throwing Proxy on error.response without crashing util.inspect', () => {
+      const hostileResponse = new Proxy(
+        {},
+        {
+          getOwnPropertyDescriptor() {
+            throw new Error('hostile response descriptor trap');
+          },
+          get() {
+            throw new Error('hostile response get trap');
+          },
+        }
+      );
+      const error = new AxiosError(
+        'Proxy response',
+        'ERR_BAD_RESPONSE',
+        { headers: { Authorization: 'Bearer proxy-res-secret' }, redact: ['authorization'] },
+        { _header: 'Authorization: Bearer proxy-res-secret' },
+        { status: 500 }
+      );
+      error.response = hostileResponse;
+
+      let output;
+      expect(() => {
+        output = inspect(error, { depth: 10 });
+      }).not.toThrow();
+      expect(output).toContain('AxiosError: Proxy response');
+      expect(output).toContain("Authorization: '[REDACTED ****]'");
+      expect(output).not.toContain('proxy-res-secret');
+    });
+
+    it('sanitizes custom enumerable properties attached to Date, URL, and Buffer leaves', () => {
+      const date = new Date('2026-01-01T00:00:00.000Z');
+      date.authorization = 'Bearer date-leaf-secret';
+      date.note = 'date-ok';
+
+      const urlObj = new URL('https://example.com/path');
+      urlObj.authorization = 'Bearer url-leaf-secret';
+      urlObj.note = 'url-ok';
+
+      const buf = Buffer.from('hello');
+      buf.authorization = 'Bearer buf-leaf-secret';
+      buf.note = 'buf-ok';
+
+      const error = new AxiosError('Leaf props', 'ERR_TEST', { redact: ['authorization'] });
+      error.date = date;
+      error.urlObj = urlObj;
+      error.buf = buf;
+
+      const output = inspect(error, { depth: 10 });
+      const view = error[CUSTOM_INSPECT]();
+
+      expect(output).toContain('2026-01-01T00:00:00.000Z');
+      expect(output).toContain("note: 'date-ok'");
+      expect(output).toContain('https://example.com/path');
+      expect(view.urlObj.authorization).toBe('[REDACTED ****]');
+      expect(view.urlObj.note).toBe('url-ok');
+      expect(output).toContain("note: 'buf-ok'");
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).not.toContain('date-leaf-secret');
+      expect(output).not.toContain('url-leaf-secret');
+      expect(output).not.toContain('buf-leaf-secret');
+
+      // Originals are not mutated
+      expect(date.authorization).toBe('Bearer date-leaf-secret');
+      expect(urlObj.authorization).toBe('Bearer url-leaf-secret');
+      expect(buf.authorization).toBe('Bearer buf-leaf-secret');
+    });
   });
 });

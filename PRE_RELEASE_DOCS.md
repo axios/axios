@@ -23,7 +23,7 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 ### URL overload for `request`
 
 - **Change:** TypeScript now accepts the existing `request(url[, config])` call form.
-- **Source:** “TypeScript request URLs” in `PRE_RELEASE_CHANGELOG.md`.
+- **Source:** [#11708](https://github.com/axios/axios/pull/11708).
 - **Status:** Pending.
 - **Docs targets:** README request method aliases and instance methods, plus their translations.
 - **Required content:** Show `axios.request(url[, config])` and `instance.request(url[, config])` alongside the config-only signatures. The URL argument takes precedence over `config.url`.

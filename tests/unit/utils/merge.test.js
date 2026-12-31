@@ -231,7 +231,7 @@ describe('utils::merge', () => {
       { nested: { keep: undefined } }
     );
 
-    expect(merged).toEqual({ nested: { keep: 'first' } });
+    expect(merged).toStrictEqual({ nested: { keep: 'first' } });
   });
 
   it('should let a later spelling win when skipUndefined dropped the earlier caseless key', () => {

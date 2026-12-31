@@ -151,6 +151,11 @@ describe('core::mergeConfig', () => {
       expect(mergeConfig({ headers: 'X-Auth: secret' }, { headers: {} }).headers).toEqual({
         'X-Auth': 'secret',
       });
+
+      expect(
+        mergeConfig({ headers: { 'X-Default': 'kept' } }, { headers: [['X-Auth', 'secret']] })
+          .headers
+      ).toEqual({ 'X-Default': 'kept', 'X-Auth': 'secret' });
     });
   });
 

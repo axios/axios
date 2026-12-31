@@ -2441,6 +2441,31 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it.each(['http_proxy', 'HTTP_PROXY'])(
+    'should reach an IPv6 proxy from process.env.%s for an HTTP target',
+    async (envName) => {
+      const proxy = http.createServer((req, res) => res.end(req.url));
+      await new Promise((resolve, reject) => {
+        proxy.once('error', reject);
+        proxy.listen(0, '::1', resolve);
+      });
+
+      vi.stubEnv('http_proxy', '');
+      vi.stubEnv('HTTP_PROXY', '');
+      vi.stubEnv(envName, `http://[::1]:${proxy.address().port}`);
+      vi.stubEnv('no_proxy', '');
+      vi.stubEnv('NO_PROXY', '');
+
+      try {
+        const { data } = await axios.get('http://origin.invalid/path');
+        assert.strictEqual(data, 'http://origin.invalid/path');
+      } finally {
+        vi.unstubAllEnvs();
+        await stopHTTPServer(proxy);
+      }
+    }
+  );
+
   it('should support HTTP proxies', async () => {
     const server = await startHTTPServer(
       (req, res) => {
@@ -4574,6 +4599,32 @@ describe('supports http with nodejs', () => {
         options.agent instanceof HttpsProxyAgent,
         'must build a tunneling agent for an IPv6 proxy host'
       );
+    });
+
+    it.each([
+      ['a host and a port', { host: 'proxy.test', port: 8030 }, 'proxy.test'],
+      ['a host that includes the port', { host: 'proxy.test:8030' }, 'proxy.test'],
+      ['host and port copied from a URL', { host: 'proxy.test:8030', port: '8030' }, 'proxy.test'],
+      [
+        'a port that differs from the one in host',
+        { host: 'proxy.test:1', port: 8030 },
+        'proxy.test',
+      ],
+      ['a bare IPv6 host', { host: '::1', port: 8030 }, '::1'],
+      ['a bracketed IPv6 host', { host: '[::1]', port: 8030 }, '::1'],
+      ['a bracketed IPv6 host with a port', { host: '[::1]:8030' }, '::1'],
+      ['an IPv6 URL', new URL('http://[::1]:8030'), '::1'],
+    ])('connects to the same proxy for HTTP and HTTPS targets with %s', (_, proxy, hostname) => {
+      const forwarded = { ...buildOptions(), protocol: 'http:', port: 80 };
+      __setProxy(forwarded, proxy, 'http://example.com/');
+      assert.strictEqual(forwarded.hostname, hostname);
+      assert.strictEqual(forwarded.host, hostname);
+      assert.strictEqual(Number(forwarded.port), 8030);
+
+      const tunneled = buildOptions();
+      __setProxy(tunneled, proxy, 'https://example.com/');
+      assert.strictEqual(tunneled.agent.proxy.hostname, hostname);
+      assert.strictEqual(tunneled.agent.proxy.port, 8030);
     });
   });
 

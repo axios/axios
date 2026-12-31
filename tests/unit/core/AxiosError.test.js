@@ -2107,6 +2107,22 @@ describe('core::AxiosError', () => {
       expect(seen).toEqual(['[Agent]']);
     });
 
+    it('serializes objects with a throwing Symbol.toStringTag getter during redact', () => {
+      const hostile = { ok: true, password: 'secret' };
+      Object.defineProperty(hostile, Symbol.toStringTag, {
+        get() {
+          throw new Error('boom');
+        },
+      });
+
+      const json = new AxiosError('Boom', 'ECODE', {
+        hostile,
+        redact: ['password'],
+      }).toJSON();
+
+      expect(json.config.hostile).toEqual({ ok: true, password: '[REDACTED ****]' });
+    });
+
     it('labels a custom agent class by its shape and constructor name', () => {
       class PooledAgent extends https.Agent {}
       const json = new AxiosError('Boom', 'ECODE', {

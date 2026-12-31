@@ -4626,6 +4626,25 @@ describe('supports http with nodejs', () => {
       assert.strictEqual(tunneled.agent.proxy.hostname, hostname);
       assert.strictEqual(tunneled.agent.proxy.port, 8030);
     });
+
+    it.each(['proxy.test', '::1', '[::1]'])(
+      'does not take the port of proxy host %s from Object.prototype',
+      (host) => {
+        const forwarded = { ...buildOptions(), protocol: 'http:', port: 80 };
+        const tunneled = buildOptions();
+
+        Object.prototype.port = '6666';
+        try {
+          __setProxy(forwarded, { host }, 'http://example.com/');
+          __setProxy(tunneled, { host }, 'https://example.com/');
+        } finally {
+          delete Object.prototype.port;
+        }
+
+        assert.strictEqual(forwarded.port, undefined);
+        assert.strictEqual(tunneled.agent.proxy.port, 80);
+      }
+    );
   });
 
   it('should return malformed URL', async () => {

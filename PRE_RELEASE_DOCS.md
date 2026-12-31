@@ -20,6 +20,15 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### URL overload for `request`
+
+- **Change:** TypeScript now accepts the existing `request(url[, config])` call form.
+- **Source:** [#11708](https://github.com/axios/axios/pull/11708).
+- **Status:** Pending.
+- **Docs targets:** README request method aliases and instance methods, plus their translations.
+- **Required content:** Show `axios.request(url[, config])` and `instance.request(url[, config])` alongside the config-only signatures. The URL argument takes precedence over `config.url`.
+- **Examples:** `axios.request('/users', { params: { page: 2 } })`.
+
 ### Fetch adapter `withCredentials` mapping
 
 - **Change:** With the fetch adapter, a falsy non-string `withCredentials` (`false`, `null`, `0`) now sends `credentials: 'same-origin'`, the same as leaving it unset.

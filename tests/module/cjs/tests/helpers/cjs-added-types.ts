@@ -146,6 +146,22 @@ paramsPromise.then((response) => {
   void invalidPromiseParams;
 });
 
+axios.request('/search');
+axios.request(paramsConfig);
+axios.create().request('/search', paramsConfig).then((response) => {
+  const query: string = response.config.params!.query;
+  // @ts-expect-error -- the URL overload preserves the inferred query type
+  const invalidQueryType: number = response.config.params!.query;
+  // @ts-expect-error -- the URL overload preserves the inferred request body type
+  const invalidBody: string = response.config.data!.includeArchived;
+  void query;
+  void invalidQueryType;
+  void invalidBody;
+});
+
+// @ts-expect-error -- a URL must be a string
+axios.request(123, paramsConfig);
+
 axios.get('/search', paramsConfig).then((response) => {
   const duration: number | undefined = response.duration;
   // @ts-expect-error -- inferred response duration is not a string

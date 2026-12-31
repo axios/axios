@@ -454,4 +454,37 @@ describe('direct agent lifecycle', function () {
       agent.destroy();
     }
   });
+
+  it.skipIf(!nativeProxySupported)(
+    'preserves false instead of falling back to a pooled direct agent',
+    function () {
+      var hadHttpProxyEnv = Object.prototype.hasOwnProperty.call(
+        http.globalAgent.options,
+        'proxyEnv'
+      );
+      var originalHttpProxyEnv = http.globalAgent.options.proxyEnv;
+      var hadHttpsProxyEnv = Object.prototype.hasOwnProperty.call(
+        https.globalAgent.options,
+        'proxyEnv'
+      );
+      var originalHttpsProxyEnv = https.globalAgent.options.proxyEnv;
+      http.globalAgent.options.proxyEnv = { HTTP_PROXY: 'http://127.0.0.1:1' };
+      https.globalAgent.options.proxyEnv = { HTTPS_PROXY: 'http://127.0.0.1:1' };
+      try {
+        assert.strictEqual(getDirectAgent(false, http), false);
+        assert.strictEqual(getDirectAgent(false, https), false);
+      } finally {
+        if (hadHttpProxyEnv) {
+          http.globalAgent.options.proxyEnv = originalHttpProxyEnv;
+        } else {
+          delete http.globalAgent.options.proxyEnv;
+        }
+        if (hadHttpsProxyEnv) {
+          https.globalAgent.options.proxyEnv = originalHttpsProxyEnv;
+        } else {
+          delete https.globalAgent.options.proxyEnv;
+        }
+      }
+    }
+  );
 });

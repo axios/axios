@@ -12,10 +12,13 @@ import axios from '../../../index.js';
 import AxiosError from '../../../lib/core/AxiosError.js';
 import httpAdapter, {
   __isNodeEnvProxyEnabled,
+  __isNodeNativeEnvProxySupported,
   __isSameOriginRedirect,
   __setProxy,
 } from '../../../lib/adapters/http.js';
 import HttpsProxyAgent from 'https-proxy-agent';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import http from 'http';
 import https from 'https';
 import net from 'net';
@@ -3112,6 +3115,7 @@ describe('supports http with nodejs', () => {
     assert.strictEqual(__isNodeEnvProxyEnabled(nativeProxyAgent, '25.0.0'), true);
     assert.strictEqual(__isNodeEnvProxyEnabled(plainAgent, '24.5.0'), false);
     assert.strictEqual(__isNodeEnvProxyEnabled(undefined, '24.5.0'), false);
+    assert.strictEqual(__isNodeEnvProxyEnabled(false, '24.5.0'), false);
   });
 
   it('should report proxy false as direct when the selected agent uses proxyEnv', () => {
@@ -3288,6 +3292,442 @@ describe('supports http with nodejs', () => {
       } else {
         process.env.NODE_USE_ENV_PROXY = originalNodeUseEnvProxy;
       }
+    }
+  });
+
+  it('should apply axios env proxy handling when httpAgent or httpsAgent is false even if globalAgent has proxyEnv', () => {
+    const originalHttpProxy = process.env.http_proxy;
+    const originalHTTPProxy = process.env.HTTP_PROXY;
+    const originalHttpsProxy = process.env.https_proxy;
+    const originalHTTPSProxy = process.env.HTTPS_PROXY;
+    const originalNoProxy = process.env.no_proxy;
+    const originalNOProxy = process.env.NO_PROXY;
+    const hadHttpProxyEnv = Object.prototype.hasOwnProperty.call(
+      http.globalAgent.options,
+      'proxyEnv'
+    );
+    const originalHttpGlobalProxyEnv = http.globalAgent.options.proxyEnv;
+    const hadHttpsProxyEnv = Object.prototype.hasOwnProperty.call(
+      https.globalAgent.options,
+      'proxyEnv'
+    );
+    const originalHttpsGlobalProxyEnv = https.globalAgent.options.proxyEnv;
+
+    process.env.http_proxy = 'http://proxy.local:9000/';
+    process.env.HTTP_PROXY = 'http://proxy.local:9000/';
+    process.env.https_proxy = 'http://proxy.local:9000/';
+    process.env.HTTPS_PROXY = 'http://proxy.local:9000/';
+    process.env.no_proxy = '';
+    process.env.NO_PROXY = '';
+    http.globalAgent.options.proxyEnv = process.env;
+    https.globalAgent.options.proxyEnv = process.env;
+
+    try {
+      const httpOptions = {
+        headers: {},
+        beforeRedirects: {},
+        hostname: 'target.example',
+        host: 'target.example',
+        port: '4000',
+        protocol: 'http:',
+        path: '/resource',
+      };
+
+      const httpProxyApplied = __setProxy(
+        httpOptions,
+        undefined,
+        'http://target.example:4000/resource',
+        false,
+        undefined,
+        false
+      );
+
+      assert.strictEqual(httpProxyApplied, true);
+      assert.strictEqual(httpOptions.hostname, 'proxy.local');
+      assert.strictEqual(httpOptions.port, '9000');
+      assert.strictEqual(httpOptions.path, 'http://target.example:4000/resource');
+
+      const httpsOptions = {
+        headers: {},
+        agents: { http: undefined, https: false },
+        beforeRedirects: {},
+        hostname: 'target.example',
+        host: 'target.example',
+        port: '443',
+        protocol: 'https:',
+        path: '/secure',
+      };
+
+      const httpsProxyApplied = __setProxy(
+        httpsOptions,
+        undefined,
+        'https://target.example/secure',
+        false,
+        false,
+        undefined
+      );
+
+      assert.strictEqual(httpsProxyApplied, true);
+      assert.ok(httpsOptions.agent instanceof HttpsProxyAgent);
+      assert.strictEqual(httpsOptions.agents.https, httpsOptions.agent);
+    } finally {
+      if (hadHttpProxyEnv) {
+        http.globalAgent.options.proxyEnv = originalHttpGlobalProxyEnv;
+      } else {
+        delete http.globalAgent.options.proxyEnv;
+      }
+
+      if (hadHttpsProxyEnv) {
+        https.globalAgent.options.proxyEnv = originalHttpsGlobalProxyEnv;
+      } else {
+        delete https.globalAgent.options.proxyEnv;
+      }
+
+      if (originalHttpProxy === undefined) {
+        delete process.env.http_proxy;
+      } else {
+        process.env.http_proxy = originalHttpProxy;
+      }
+
+      if (originalHTTPProxy === undefined) {
+        delete process.env.HTTP_PROXY;
+      } else {
+        process.env.HTTP_PROXY = originalHTTPProxy;
+      }
+
+      if (originalHttpsProxy === undefined) {
+        delete process.env.https_proxy;
+      } else {
+        process.env.https_proxy = originalHttpsProxy;
+      }
+
+      if (originalHTTPSProxy === undefined) {
+        delete process.env.HTTPS_PROXY;
+      } else {
+        process.env.HTTPS_PROXY = originalHTTPSProxy;
+      }
+
+      if (originalNoProxy === undefined) {
+        delete process.env.no_proxy;
+      } else {
+        process.env.no_proxy = originalNoProxy;
+      }
+
+      if (originalNOProxy === undefined) {
+        delete process.env.NO_PROXY;
+      } else {
+        process.env.NO_PROXY = originalNOProxy;
+      }
+    }
+  });
+
+  it.skipIf(!__isNodeNativeEnvProxySupported())(
+    'should handle httpAgent: false and httpsAgent: false under Node --use-env-proxy',
+    async () => {
+      const execFileAsync = promisify(execFile);
+      const httpDirectHits = [];
+      const httpProxyHits = [];
+      const connectTargets = [];
+      const tunnelSockets = [];
+      let httpTarget;
+      let httpsTarget;
+      let proxyServer;
+
+      try {
+        httpTarget = await startHTTPServer((req, res) => {
+          if (req.url === '/redirect') {
+            res.writeHead(302, { Location: '/redirected' });
+            res.end();
+            return;
+          }
+          httpDirectHits.push(req.url);
+          res.end('direct-http:' + req.url);
+        });
+
+        httpsTarget = https.createServer(
+          {
+            key: fs.readFileSync(path.join(adaptersTestsDir, 'key.pem')),
+            cert: fs.readFileSync(path.join(adaptersTestsDir, 'cert.pem')),
+          },
+          (req, res) => {
+            res.end('https-origin:' + req.url);
+          }
+        );
+
+        await new Promise((resolve, reject) => {
+          httpsTarget.once('error', reject);
+          httpsTarget.listen(0, '127.0.0.1', resolve);
+        });
+        const httpsTargetPort = httpsTarget.address().port;
+
+        proxyServer = http.createServer((req, res) => {
+          httpProxyHits.push(req.url);
+          res.end('via-http-proxy:' + req.url);
+        });
+
+        proxyServer.on('connect', (req, clientSocket, head) => {
+          connectTargets.push(req.url);
+          const upstream = net.connect(httpsTargetPort, '127.0.0.1', () => {
+            clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+            if (head.length) upstream.write(head);
+            clientSocket.pipe(upstream);
+            upstream.pipe(clientSocket);
+          });
+          tunnelSockets.push(clientSocket, upstream);
+          upstream.on('error', () => clientSocket.destroy());
+          clientSocket.on('error', () => upstream.destroy());
+        });
+
+        await new Promise((resolve, reject) => {
+          proxyServer.once('error', reject);
+          proxyServer.listen(0, '127.0.0.1', resolve);
+        });
+
+        const httpTargetUrl = `http://127.0.0.1:${httpTarget.address().port}`;
+        const httpsTargetUrl = `https://localhost:${httpsTargetPort}`;
+        const proxyUrl = `http://127.0.0.1:${proxyServer.address().port}`;
+        const repoRoot = path.resolve(adaptersTestsDir, '../../..');
+
+        const childScript = `
+        import assert from 'assert';
+        import http from 'http';
+        import https from 'https';
+        import axios from './index.js';
+        import { __getDirectAgent } from './lib/adapters/http.js';
+
+        const httpTarget = process.env.HTTP_TARGET;
+        const httpsTarget = process.env.HTTPS_TARGET;
+        const proxyUrl = process.env.HTTP_PROXY;
+        const localLookup = (hostname, opts, cb) => {
+          if (opts && opts.all) cb(null, [{ address: '127.0.0.1', family: 4 }]);
+          else cb(null, '127.0.0.1', 4);
+        };
+
+        // 1. Default httpAgent (undefined) still delegates to Node native globalAgent proxyEnv
+        const rDefault = await axios.get(httpTarget + '/default');
+        assert.ok(rDefault.data.startsWith('via-http-proxy:'), 'default should use proxy: ' + rDefault.data);
+
+        // 2. httpAgent: false must NOT silently bypass HTTP_PROXY
+        const rHttpFalse = await axios.get(httpTarget + '/http-false', { httpAgent: false });
+        assert.ok(rHttpFalse.data.startsWith('via-http-proxy:'), 'httpAgent: false should use HTTP_PROXY: ' + rHttpFalse.data);
+
+        // 3. httpsAgent: false must NOT silently bypass HTTPS_PROXY (must CONNECT tunnel)
+        const rHttpsFalse = await axios.get(httpsTarget + '/https-false', { httpsAgent: false, lookup: localLookup });
+        assert.strictEqual(rHttpsFalse.data, 'https-origin:/https-false');
+
+        // 4. proxy: false + httpAgent: false must bypass proxy AND preserve agent: false (no pooling)
+        assert.strictEqual(__getDirectAgent(false, http), false);
+        const rDirect1 = await axios.get(httpTarget + '/direct-1', { proxy: false, httpAgent: false });
+        const rDirect2 = await axios.get(httpTarget + '/direct-2', { proxy: false, httpAgent: false });
+        assert.strictEqual(rDirect1.data, 'direct-http:/direct-1');
+        assert.strictEqual(rDirect2.data, 'direct-http:/direct-2');
+        assert.notStrictEqual(rDirect1.request.agent, rDirect2.request.agent);
+        assert.strictEqual(rDirect1.request.agent.keepAlive, false);
+
+        // 5. proxy: false + httpAgent: false across a redirect
+        const rDirectRedirect = await axios.get(httpTarget + '/redirect', { proxy: false, httpAgent: false });
+        assert.strictEqual(rDirectRedirect.data, 'direct-http:/redirected');
+        assert.strictEqual(rDirectRedirect.request.agent.keepAlive, false);
+
+        // 6. proxy: false + httpsAgent: false must bypass proxy AND preserve agent: false (no pooling)
+        assert.strictEqual(__getDirectAgent(false, https), false);
+        const rHttpsDirect1 = await axios.get(httpsTarget + '/https-direct-1', { proxy: false, httpsAgent: false, lookup: localLookup });
+        const rHttpsDirect2 = await axios.get(httpsTarget + '/https-direct-2', { proxy: false, httpsAgent: false, lookup: localLookup });
+        assert.strictEqual(rHttpsDirect1.data, 'https-origin:/https-direct-1');
+        assert.strictEqual(rHttpsDirect2.data, 'https-origin:/https-direct-2');
+        assert.notStrictEqual(rHttpsDirect1.request.agent, rHttpsDirect2.request.agent);
+        assert.strictEqual(rHttpsDirect1.request.agent.keepAlive, false);
+
+        // 7. Custom httpAgent with and without proxyEnv still work
+        const proxyEnvAgent = new http.Agent({ proxyEnv: { HTTP_PROXY: proxyUrl, NO_PROXY: '' } });
+        const plainAgent = new http.Agent();
+        try {
+          const rCustomEnv = await axios.get(httpTarget + '/custom-env', { httpAgent: proxyEnvAgent });
+          assert.ok(rCustomEnv.data.startsWith('via-http-proxy:'));
+          const rCustomPlain = await axios.get(httpTarget + '/custom-plain', { httpAgent: plainAgent });
+          assert.ok(rCustomPlain.data.startsWith('via-http-proxy:'));
+        } finally {
+          proxyEnvAgent.destroy();
+          plainAgent.destroy();
+        }
+      `;
+
+        await execFileAsync(
+          process.execPath,
+          ['--use-env-proxy', '--input-type=module', '-e', childScript],
+          {
+            cwd: repoRoot,
+            env: {
+              ...process.env,
+              HTTP_PROXY: proxyUrl,
+              http_proxy: proxyUrl,
+              HTTPS_PROXY: proxyUrl,
+              https_proxy: proxyUrl,
+              NO_PROXY: '',
+              no_proxy: '',
+              HTTP_TARGET: httpTargetUrl,
+              HTTPS_TARGET: httpsTargetUrl,
+              NODE_TLS_REJECT_UNAUTHORIZED: '0',
+            },
+            timeout: 15000,
+          }
+        );
+
+        assert.ok(
+          httpProxyHits.some((u) => u.endsWith('/http-false')),
+          'expected /http-false to hit HTTP proxy'
+        );
+        assert.ok(
+          !httpDirectHits.includes('/http-false'),
+          'expected /http-false not to bypass HTTP proxy'
+        );
+        assert.strictEqual(
+          connectTargets.length,
+          1,
+          'expected only httpsAgent: false (without proxy: false) to tunnel via CONNECT'
+        );
+      } finally {
+        tunnelSockets.forEach((s) => s.destroy());
+        if (httpTarget) await stopHTTPServer(httpTarget);
+        if (httpsTarget) await stopHTTPServer(httpsTarget);
+        if (proxyServer) await stopHTTPServer(proxyServer);
+      }
+    }
+  );
+
+  it('should not inherit https.globalAgent options or share tunnel cache when httpsAgent is false', async () => {
+    const originalHttpsProxy = process.env.https_proxy;
+    const originalHTTPSProxy = process.env.HTTPS_PROXY;
+    const originalNoProxy = process.env.no_proxy;
+    const originalNOProxy = process.env.NO_PROXY;
+    const originalNodeTlsRejectUnauthorized = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    const hadRejectUnauthorized = Object.prototype.hasOwnProperty.call(
+      https.globalAgent.options,
+      'rejectUnauthorized'
+    );
+    const originalRejectUnauthorized = https.globalAgent.options.rejectUnauthorized;
+
+    const tunnelSockets = [];
+    let httpsTarget;
+    let proxyServer;
+
+    try {
+      httpsTarget = https.createServer(
+        {
+          key: fs.readFileSync(path.join(adaptersTestsDir, 'key.pem')),
+          cert: fs.readFileSync(path.join(adaptersTestsDir, 'cert.pem')),
+        },
+        (req, res) => {
+          res.end('https-origin:' + req.url);
+        }
+      );
+
+      await new Promise((resolve, reject) => {
+        httpsTarget.once('error', reject);
+        httpsTarget.listen(0, '127.0.0.1', resolve);
+      });
+      const httpsTargetPort = httpsTarget.address().port;
+
+      proxyServer = http.createServer((req, res) => {
+        res.writeHead(405);
+        res.end();
+      });
+
+      proxyServer.on('connect', (req, clientSocket, head) => {
+        const upstream = net.connect(httpsTargetPort, '127.0.0.1', () => {
+          clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+          if (head.length) upstream.write(head);
+          clientSocket.pipe(upstream);
+          upstream.pipe(clientSocket);
+        });
+        tunnelSockets.push(clientSocket, upstream);
+        upstream.on('error', () => clientSocket.destroy());
+        clientSocket.on('error', () => upstream.destroy());
+      });
+
+      await new Promise((resolve, reject) => {
+        proxyServer.once('error', reject);
+        proxyServer.listen(0, '127.0.0.1', resolve);
+      });
+
+      const proxyUrl = `http://127.0.0.1:${proxyServer.address().port}`;
+      const httpsTargetUrl = `https://localhost:${httpsTargetPort}`;
+      const localLookup = (hostname, opts, cb) => {
+        if (opts && opts.all) cb(null, [{ address: '127.0.0.1', family: 4 }]);
+        else cb(null, '127.0.0.1', 4);
+      };
+
+      delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      process.env.https_proxy = proxyUrl;
+      process.env.HTTPS_PROXY = proxyUrl;
+      process.env.no_proxy = '';
+      process.env.NO_PROXY = '';
+      https.globalAgent.options.rejectUnauthorized = false;
+
+      // 1. Omitted httpsAgent inherits https.globalAgent.options.rejectUnauthorized = false
+      //    and populates the default tunnelingAgentCache entry.
+      const defaultRes = await axios.get(`${httpsTargetUrl}/default`, {
+        lookup: localLookup,
+      });
+      assert.strictEqual(defaultRes.data, 'https-origin:/default');
+
+      // 2. httpsAgent: false must NOT reuse the cached global-agent tunnel and must NOT
+      //    inherit https.globalAgent.options.rejectUnauthorized = false.
+      await assert.rejects(
+        axios.get(`${httpsTargetUrl}/no-global-agent`, {
+          httpsAgent: false,
+          lookup: localLookup,
+        }),
+        (err) => {
+          assert.ok(
+            err.code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+              err.code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+              /self[- ]signed/i.test(err.message),
+            `expected TLS self-signed certificate rejection, got code=${err.code} message=${err.message}`
+          );
+          return true;
+        }
+      );
+    } finally {
+      if (hadRejectUnauthorized) {
+        https.globalAgent.options.rejectUnauthorized = originalRejectUnauthorized;
+      } else {
+        delete https.globalAgent.options.rejectUnauthorized;
+      }
+
+      if (originalNodeTlsRejectUnauthorized === undefined) {
+        delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+      } else {
+        process.env.NODE_TLS_REJECT_UNAUTHORIZED = originalNodeTlsRejectUnauthorized;
+      }
+
+      if (originalHttpsProxy === undefined) {
+        delete process.env.https_proxy;
+      } else {
+        process.env.https_proxy = originalHttpsProxy;
+      }
+
+      if (originalHTTPSProxy === undefined) {
+        delete process.env.HTTPS_PROXY;
+      } else {
+        process.env.HTTPS_PROXY = originalHTTPSProxy;
+      }
+
+      if (originalNoProxy === undefined) {
+        delete process.env.no_proxy;
+      } else {
+        process.env.no_proxy = originalNoProxy;
+      }
+
+      if (originalNOProxy === undefined) {
+        delete process.env.NO_PROXY;
+      } else {
+        process.env.NO_PROXY = originalNOProxy;
+      }
+
+      tunnelSockets.forEach((s) => s.destroy());
+      if (httpsTarget) await stopHTTPServer(httpsTarget);
+      if (proxyServer) await stopHTTPServer(proxyServer);
     }
   });
 

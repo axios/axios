@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Merging request headers
+
+- **Change:** Request method aliases and direct requests preserve iterable and raw headers when merging defaults.
+- **Source:** [#11693](https://github.com/axios/axios/pull/11693), [#11677, item 1](https://github.com/axios/axios/issues/11677).
+- **Status:** Pending.
+- **Docs targets:** Request Config, Config Defaults, and AxiosHeaders.
+- **Required content:** JavaScript callers passing a native `Headers` object, a `Map`, an iterable of header pairs or a raw header string keep unrelated instance defaults. Matching request header names override defaults case-insensitively.
+- **Examples:** With an instance default of `X-Default: blue`, `client.post('/items', null, { headers: new Headers({ 'X-Note': 'red' }) })` sends both headers.
+- **Notes:** No change to the TypeScript declarations.
+
 ### Fetch adapter `withCredentials` mapping
 
 - **Change:** With the fetch adapter, a falsy non-string `withCredentials` (`false`, `null`, `0`) now sends `credentials: 'same-origin'`, the same as leaving it unset.

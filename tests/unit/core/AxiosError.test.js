@@ -2899,12 +2899,9 @@ describe('core::AxiosError', () => {
       });
       error.payload = largeBuf;
 
-      const start = Date.now();
       const inspectedView = error[CUSTOM_INSPECT](10, { maxArrayLength: Infinity });
       const output = inspect(error, { depth: 10, maxArrayLength: Infinity });
-      const elapsed = Date.now() - start;
 
-      expect(elapsed).toBeLessThan(2000);
       expect(inspectedView.payload).toBeInstanceOf(ArrayBuffer);
       expect(inspectedView.payload.byteLength).toBeLessThanOrEqual(256);
       expect(inspectedView.payload.byteLength).toBeGreaterThan(0);

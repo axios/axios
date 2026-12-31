@@ -166,9 +166,12 @@ axios.request('/search');
 axios.request(paramsConfig);
 axios.create().request('/search', paramsConfig).then((response) => {
   const query: string = response.config.params!.query;
+  // @ts-expect-error -- the URL overload preserves the inferred query type
+  const invalidQueryType: number = response.config.params!.query;
   // @ts-expect-error -- the URL overload preserves the inferred request body type
   const invalidBody: string = response.config.data!.includeArchived;
   void query;
+  void invalidQueryType;
   void invalidBody;
 });
 

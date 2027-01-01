@@ -49,6 +49,18 @@ describe('Axios', () => {
       });
       assert.strictEqual(config.data, buffer);
     });
+
+    for (const View of [Uint8Array, DataView]) {
+      it(`should pass on the empty buffer of a detached ${View.name}`, async () => {
+        const detached = new ArrayBuffer(4);
+        const view = new View(detached, 1, 2);
+        structuredClone(detached, { transfer: [detached] });
+
+        const { config } = await axios.post('/binary', view, { adapter: echoHeaders });
+        assert.strictEqual(config.data, detached);
+        assert.strictEqual(config.data.byteLength, 0);
+      });
+    }
   });
 
   describe('handle un-writable error stack', () => {

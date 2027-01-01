@@ -54,7 +54,13 @@ source.token.subscribe((cancel) => {
   console.log(message);
 });
 source.token.unsubscribe(() => {});
-const signal: AbortSignal = source.token.toAbortSignal();
+const linkedSignal = source.token.toAbortSignal();
+const signal: AbortSignal = linkedSignal;
+linkedSignal.unsubscribe?.();
+// @ts-expect-error -- the signal cleanup takes no listener, unlike token.unsubscribe
+linkedSignal.unsubscribe?.(() => {});
+// A custom token may still return a standard AbortSignal.
+const customSignal: typeof linkedSignal = signal;
 
 const cancel = new axios.CanceledError<{ ok: true }>(
   'stop',
@@ -200,6 +206,7 @@ console.log(
   parsedParameters,
   parsedHeaderParameters,
   signal.aborted,
+  customSignal.aborted,
   cancelFlag,
   cancelFromAlias.message,
   status,

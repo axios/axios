@@ -29,6 +29,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Required content:** Say how `withCredentials` maps to the fetch `credentials` mode: unset or `false` sends `same-origin`, `true` sends `include`, and `fetchOptions.credentials` is ignored because axios manages this setting.
 - **Notes:** The README and the request config pages already say `withCredentials` only affects cross-site requests, so they need no change.
 
+### Cleanup on signals returned by `CancelToken.toAbortSignal()`
+
+- **Change:** TypeScript callers can detach the abort listener from an existing cancel token.
+- **Source:** [#11627](https://github.com/axios/axios/pull/11627).
+- **Status:** Pending.
+- **Docs targets:** The CancelToken signature in `docs/pages/advanced/api-reference.md` and its Spanish, French and Chinese translations.
+- **Required content:** Show `toAbortSignal(): AbortSignal & { unsubscribe?(): void }`. Calling the cleanup method detaches this signal from the token. It does not cancel the token or abort other signals.
+- **Examples:** `const signal = source.token.toAbortSignal()` followed by `signal.unsubscribe?.()` when the listener is no longer needed.
+- **Notes:** Custom tokens can still return a plain `AbortSignal`. Keep the deprecation guidance for CancelToken.
+
 ### Fetch adapter and `form-data` package bodies in Node.js
 
 - **Change:** With the fetch adapter in Node.js, Bun and Deno, a `form-data` package object (including the one `postForm()`, `putForm()` and `patchForm()` build) is read into memory and sent as multipart bytes instead of the string `[object FormData]`.

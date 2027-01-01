@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { getEventListeners } from 'node:events';
 import axios from '../../../index.js';
+import { startHTTPServer, stopHTTPServer } from '../../setup/server.js';
 
 describe('fetch adapter stream cleanup', () => {
   for (const RequestClass of [Request, null]) {
@@ -54,6 +55,46 @@ describe('fetch adapter stream cleanup', () => {
       };
       await expect(consume()).rejects.toMatchObject({ code: 'ERR_BAD_RESPONSE' });
       await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
+    });
+  }
+
+  const trackedResponseOptions = [
+    ['timeout', () => ({ timeout: 60000 })],
+    ['signal', () => ({ signal: new AbortController().signal })],
+    ['cancelToken', () => ({ cancelToken: axios.CancelToken.source().token })],
+    ['onDownloadProgress', () => ({ onDownloadProgress() {} })],
+    ['maxContentLength', () => ({ maxContentLength: 1024 })],
+  ];
+
+  for (const [option, getOptions] of trackedResponseOptions) {
+    it(`closes the connection when an idle stream response is canceled (${option})`, async () => {
+      const onClose = vi.fn();
+      const server = await startHTTPServer(
+        (req, res) => {
+          res.on('close', onClose);
+          res.write('data: 1\n\n');
+        },
+        { port: 0 }
+      );
+
+      try {
+        const { data } = await axios.get(`http://localhost:${server.address().port}/events`, {
+          adapter: 'fetch',
+          responseType: 'stream',
+          ...getOptions(),
+        });
+        const reader = data.getReader();
+
+        await reader.read();
+        // Let axios start reading the next chunk, which the server never sends.
+        await new Promise((resolve) => setImmediate(resolve));
+        const canceled = reader.cancel();
+
+        await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+        await canceled;
+      } finally {
+        await stopHTTPServer(server);
+      }
     });
   }
 

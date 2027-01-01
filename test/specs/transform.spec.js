@@ -22,6 +22,18 @@ describe('transform', function () {
     });
   });
 
+  it('should send only the selected bytes of an ArrayBuffer view', function (done) {
+    var buffer = new Uint8Array([1, 2, 3, 4]).buffer;
+
+    axios.post('/foo', new DataView(buffer, 1, 2));
+
+    getAjaxRequest().then(function (request) {
+      var sent = new Uint8Array(request.params);
+      expect([].slice.call(sent)).toEqual([2, 3]);
+      done();
+    });
+  });
+
   it('should transform string to JSON', function (done) {
     var response;
 

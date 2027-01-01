@@ -6798,6 +6798,7 @@ describe('supports http with nodejs', () => {
           const server = await startHTTPServer(
             (req, res) => {
               const source = res.stream;
+              res.setHeader('X-Test', 'partial');
               if (name === 'gzip') {
                 res.setHeader('Content-Encoding', 'gzip');
                 res.write(zlib.gzipSync('partial').subarray(0, -8));
@@ -6812,10 +6813,14 @@ describe('supports http with nodejs', () => {
           try {
             const client = createHttp2Axios(`https://localhost:${server.address().port}`);
             for (const consume of [read, (data) => stream.promises.pipeline(data, devNull())]) {
-              const { data } = await client.get('/', { responseType: 'stream', ...options });
-              await assert.rejects(consume(data), {
-                code: AxiosError.ERR_BAD_RESPONSE,
-                message: 'stream has been aborted',
+              const response = await client.get('/', { responseType: 'stream', ...options });
+              await assert.rejects(consume(response.data), (error) => {
+                assert.strictEqual(error.code, AxiosError.ERR_BAD_RESPONSE);
+                assert.strictEqual(error.message, 'stream has been aborted');
+                assert.strictEqual(error.response, response);
+                assert.strictEqual(error.response.status, 200);
+                assert.strictEqual(error.response.headers.get('X-Test'), 'partial');
+                return true;
               });
             }
           } finally {

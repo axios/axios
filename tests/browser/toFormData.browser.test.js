@@ -126,4 +126,17 @@ describe('helpers::toFormData (vitest browser)', () => {
     expect(value).toBeInstanceOf(Blob);
     expect([...new Uint8Array(await value.arrayBuffer())]).toEqual([1, 2, 3]);
   });
+
+  it.each([
+    ['Uint16Array', () => new Uint16Array([99, 258, 513, 99]).subarray(1, 3)],
+    ['DataView', () => new DataView(new Uint8Array([99, 1, 2, 3, 99]).buffer, 1, 3)],
+  ])('converts a %s to a Blob holding only the bytes in view', async (_, createView) => {
+    const view = createView();
+    const value = toFormData({ file: view }).get('file');
+
+    expect(value).toBeInstanceOf(Blob);
+    expect([...new Uint8Array(await value.arrayBuffer())]).toEqual([
+      ...new Uint8Array(view.buffer, view.byteOffset, view.byteLength),
+    ]);
+  });
 });

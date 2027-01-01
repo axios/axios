@@ -98,7 +98,13 @@ describe('helpers::buildURL', () => {
     ).toEqual('/foo?foo=bar&bar=baz');
   });
 
-  it('should support "length" parameter', () => {
+  it('should not add a separator after a trailing ? or &', () => {
+      expect(buildURL('/foo?', { bar: 'baz' })).toEqual('/foo?bar=baz');
+      expect(buildURL('/foo?foo=bar&', { bar: 'baz' })).toEqual('/foo?foo=bar&bar=baz');
+      expect(buildURL('/foo?#hash', { bar: 'baz' })).toEqual('/foo?bar=baz');
+    });
+
+    it('should support "length" parameter', () => {
     expect(
       buildURL('/foo', {
         query: 'bar',

@@ -2183,66 +2183,66 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
-    it('should send the boundary of a form-data package object when browser globals exist', async () => {
-      // The browser check runs when axios is loaded, so this needs a fresh process.
-      const output = await runModuleInChildProcess(`
-        import http from 'http';
-        import FormData from 'form-data';
+    it('should send the content headers of a form-data package object when browser globals exist', async () => {
+      const server = await startHTTPServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        res.end(JSON.stringify({ headers: req.headers, body: Buffer.concat(chunks).toString() }));
+      });
 
-        globalThis.window = { location: { href: 'http://localhost/' } };
-        globalThis.document = { cookie: '' };
+      try {
+        // The browser check runs when axios is loaded, so the client needs a fresh process.
+        const output = await runModuleInChildProcess(`
+          import FormData from 'form-data';
 
-        const { default: axios } = await import(${JSON.stringify(
-          new URL('../../../index.js', import.meta.url).href
-        )});
+          globalThis.window = { location: { href: 'http://localhost/' } };
+          globalThis.document = { cookie: '' };
 
-        const server = http.createServer(async (req, res) => {
-          const chunks = [];
-          for await (const chunk of req) chunks.push(chunk);
-          res.end(JSON.stringify({
-            contentType: req.headers['content-type'],
-            custom: req.headers['x-form'],
-            body: Buffer.concat(chunks).toString(),
-          }));
-        });
-        await new Promise((resolve) => server.listen(0, resolve));
+          const { default: axios } = await import(${JSON.stringify(
+            new URL('../../../index.js', import.meta.url).href
+          )});
 
-        const url = 'http://localhost:' + server.address().port + '/';
-        const createForm = () => {
-          const form = new FormData();
-          const getHeaders = form.getHeaders;
-          form.append('foo', 'bar');
-          form.getHeaders = function () {
-            return { ...getHeaders.call(this), 'X-Form': 'yes' };
+          const host = 'localhost:${server.address().port}/';
+          const createForm = () => {
+            const form = new FormData();
+            const getHeaders = form.getHeaders;
+            form.append('foo', 'bar');
+            form.getHeaders = function () {
+              return { ...getHeaders.call(this), Authorization: 'from form', 'X-Form': 'yes' };
+            };
+            return form;
           };
-          return form;
-        };
-        const results = [
-          await axios.postForm(url, { foo: 'bar' }, { adapter: 'fetch' }),
-          await axios.post(url, createForm(), { adapter: 'fetch' }),
-          await axios.post(url, createForm(), {
-            adapter: 'fetch',
-            formDataHeaderPolicy: 'content-only',
-          }),
-        ].map((response) => response.data);
+          const options = { adapter: 'fetch' };
+          const auth = { username: 'user', password: 'pass' };
+          const responses = [
+            await axios.postForm('http://' + host, { foo: 'bar' }, options),
+            await axios.post('http://' + host, createForm(), options),
+            await axios.post('http://' + host, createForm(), { ...options, auth }),
+            await axios.post('http://user:pass@' + host, createForm(), options),
+          ];
 
-        console.log(JSON.stringify(results));
-        server.close();
-        server.closeAllConnections();
-      `);
+          console.log(JSON.stringify(responses.map((response) => response.data)));
+        `);
 
-      const results = JSON.parse(output);
+        const results = JSON.parse(output);
 
-      for (const { contentType, body } of results) {
-        const [, boundary] = /^multipart\/form-data; ?boundary=(.+)$/.exec(contentType);
-        assert.ok(body.startsWith(`--${boundary}\r\n`));
-        assert.ok(body.includes('name="foo"\r\n\r\nbar\r\n'));
+        for (const { headers, body } of results) {
+          const [, boundary] = /^multipart\/form-data; ?boundary=(.+)$/.exec(
+            headers['content-type']
+          );
+          assert.ok(body.startsWith(`--${boundary}\r\n`));
+          assert.ok(body.includes('name="foo"\r\n\r\nbar\r\n'));
+          assert.strictEqual(headers['x-form'], undefined);
+        }
+
+        const basic = `Basic ${Buffer.from('user:pass').toString('base64')}`;
+        assert.deepStrictEqual(
+          results.map(({ headers }) => headers.authorization),
+          [undefined, undefined, basic, basic]
+        );
+      } finally {
+        await stopHTTPServer(server);
       }
-
-      assert.deepStrictEqual(
-        results.map(({ custom }) => custom),
-        [undefined, 'yes', undefined]
-      );
     });
 
     it('should reject when the bytes of a form-data package object cannot be allocated', async () => {

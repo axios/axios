@@ -475,11 +475,12 @@ describe('core::AxiosError', () => {
       defineGetter(data, 'Secret');
       defineGetter(data, 'constructor');
       defineGetter(data.nested, 'secret');
+      defineGetter(data.nested, 'pipe');
       defineGetter(data.items, '1');
 
-      expect(snapshotOf(data, { redact: ['secret', '1'] }).data).toEqual({
+      expect(snapshotOf(data, { redact: ['secret', 'pipe', '1'] }).data).toEqual({
         safe: 'ok',
-        nested: { id: 1, secret: '[REDACTED ****]' },
+        nested: { id: 1, secret: '[REDACTED ****]', pipe: '[REDACTED ****]' },
         items: ['a', '[REDACTED ****]'],
         Secret: '[REDACTED ****]',
       });
@@ -500,6 +501,32 @@ describe('core::AxiosError', () => {
       data.later = 'own';
 
       expect(snapshotOf(data).data).toEqual({ first: 1 });
+    });
+
+    it('omits a key that an earlier getter made non-enumerable, without reading it', () => {
+      let reads = 0;
+      const data = {
+        get first() {
+          Object.defineProperty(data, 'later', { enumerable: false });
+          return 1;
+        },
+        get later() {
+          reads++;
+          throw new Error('getter failed');
+        },
+      };
+
+      expect(snapshotOf(data).data).toEqual({ first: 1 });
+      expect(reads).toBe(0);
+    });
+
+    it('omits a stream whose pipe method is inherited', () => {
+      class Body {
+        pipe() {}
+      }
+      const body = Object.assign(new Body(), { secret: 'value' });
+
+      expect(Object.keys(snapshotOf(body, { redact: ['pipe'] }))).toEqual(['status']);
     });
 
     it('omits the response snapshot when reading the response throws', () => {

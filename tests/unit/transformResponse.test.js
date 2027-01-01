@@ -72,6 +72,7 @@ describe('transformResponse', () => {
       }
 
       assert.ok(thrown instanceof AxiosError, 'must be AxiosError');
+      assert.strictEqual(thrown.request, undefined);
       assert.strictEqual(thrown.status, 200, 'error.status must equal response status');
       assert.strictEqual(thrown.response, response, 'error.response must be the original response');
     });

@@ -4870,35 +4870,57 @@ describe('supports http with nodejs', () => {
     },
     { name: 'plain', compressed: false, config: {} },
   ].forEach(({ name, compressed, config }) => {
-    it(`should emit one error when a streamed response body that is ${name} stalls`, async () => {
-      const server = await startHTTPServer((req, res) => {
-        res.writeHead(200, compressed ? { 'Content-Encoding': 'gzip' } : {});
-        const body = compressed ? zlib.createGzip() : res;
-        if (compressed) body.pipe(res);
-        body.write('chunk');
-        if (compressed) body.flush();
-      });
-
-      try {
-        const { data } = await axios.get(`http://localhost:${server.address().port}/`, {
-          ...config,
-          responseType: 'stream',
-          timeout: 100,
+    [
+      { how: 'times out', code: 'ECONNABORTED', setup: () => ({ config: { timeout: 100 } }) },
+      {
+        how: 'is canceled by signal',
+        code: 'ERR_CANCELED',
+        setup: () => {
+          const controller = new AbortController();
+          return { config: { signal: controller.signal }, cancel: () => controller.abort() };
+        },
+      },
+      {
+        how: 'is canceled by cancelToken',
+        code: 'ERR_CANCELED',
+        setup: () => {
+          const source = axios.CancelToken.source();
+          return { config: { cancelToken: source.token }, cancel: () => source.cancel() };
+        },
+      },
+    ].forEach(({ how, code, setup }) => {
+      it(`should emit one error when a stalled streamed body that is ${name} ${how}`, async () => {
+        const server = await startHTTPServer((req, res) => {
+          res.writeHead(200, compressed ? { 'Content-Encoding': 'gzip' } : {});
+          const body = compressed ? zlib.createGzip() : res;
+          if (compressed) body.pipe(res);
+          body.write('chunk');
+          if (compressed) body.flush();
         });
-        const errors = [];
-        data.on('error', (error) => errors.push(error));
-        const closed = new Promise((resolve) => data.once('close', resolve));
-        data.resume();
-        await closed;
-        await setTimeoutAsync(50);
 
-        assert.deepStrictEqual(
-          errors.map((error) => error.code),
-          ['ECONNABORTED']
-        );
-      } finally {
-        await stopHTTPServer(server);
-      }
+        try {
+          const { config: abortConfig, cancel } = setup();
+          const { data } = await axios.get(`http://localhost:${server.address().port}/`, {
+            ...config,
+            ...abortConfig,
+            responseType: 'stream',
+          });
+          const errors = [];
+          data.on('error', (error) => errors.push(error));
+          const closed = new Promise((resolve) => data.once('close', resolve));
+          data.resume();
+          if (cancel) cancel();
+          await closed;
+          await setTimeoutAsync(50);
+
+          assert.deepStrictEqual(
+            errors.map((error) => error.code),
+            [code]
+          );
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
     });
   });
 

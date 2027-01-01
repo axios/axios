@@ -3,6 +3,30 @@ import { trackStream } from '../../../lib/helpers/trackStream.js';
 
 describe('helpers::trackStream', () => {
   for (const useAsyncIterator of [true, false]) {
+    it(`ignores a pending chunk after cancellation (async iterator: ${useAsyncIterator})`, async () => {
+      let resolvePull;
+      const pendingPull = new Promise((resolve) => {
+        resolvePull = resolve;
+      });
+      const cancel = vi.fn();
+      const source = new ReadableStream({ pull: resolvePull, cancel }, { highWaterMark: 0 });
+      if (!useAsyncIterator) {
+        source[Symbol.asyncIterator] = undefined;
+      }
+      const onProgress = vi.fn();
+      const onFinish = vi.fn();
+      const stream = trackStream(source, 2, onProgress, onFinish);
+      const controller = await pendingPull;
+
+      const canceled = stream.cancel('discard');
+      controller.enqueue(new Uint8Array([1, 2]));
+      await canceled;
+
+      expect(onProgress).not.toHaveBeenCalled();
+      expect(onFinish).toHaveBeenCalledExactlyOnceWith('discard');
+      expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
     for (const rejectCancel of [true, false]) {
       it(`closes the source after progress fails (async iterator: ${useAsyncIterator}, cancel rejects: ${rejectCancel})`, async () => {
         const error = new Error('progress failed');

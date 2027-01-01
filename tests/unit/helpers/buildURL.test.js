@@ -102,6 +102,8 @@ describe('helpers::buildURL', () => {
       expect(buildURL('/foo?', { bar: 'baz' })).toEqual('/foo?bar=baz');
       expect(buildURL('/foo?foo=bar&', { bar: 'baz' })).toEqual('/foo?foo=bar&bar=baz');
       expect(buildURL('/foo?#hash', { bar: 'baz' })).toEqual('/foo?bar=baz');
+      expect(buildURL('/foo?next=/page?', { bar: 'baz' })).toEqual('/foo?next=/page?&bar=baz');
+      expect(buildURL('/foo?foo=bar&#hash', { bar: 'baz' })).toEqual('/foo?foo=bar&bar=baz');
     });
 
     it('should support "length" parameter', () => {

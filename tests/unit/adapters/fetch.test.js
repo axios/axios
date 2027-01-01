@@ -19,6 +19,7 @@ import { AbortController } from 'abortcontroller-polyfill/dist/cjs-ponyfill.js';
 import util from 'util';
 import { getEventListeners } from 'events';
 import NodeFormData from 'form-data';
+import { runModuleInChildProcess } from '../../setup/runModuleInChildProcess.js';
 import { VERSION } from '../../../lib/env/data.js';
 
 const SERVER_PORT = 8010;
@@ -2180,6 +2181,105 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       } finally {
         await stopHTTPServer(server);
       }
+    });
+
+    it('should send the boundary of a form-data package object when browser globals exist', async () => {
+      // The browser check runs when axios is loaded, so this needs a fresh process.
+      const output = await runModuleInChildProcess(`
+        import http from 'http';
+        import FormData from 'form-data';
+
+        globalThis.window = { location: { href: 'http://localhost/' } };
+        globalThis.document = { cookie: '' };
+
+        const { default: axios } = await import(${JSON.stringify(
+          new URL('../../../index.js', import.meta.url).href
+        )});
+
+        const server = http.createServer(async (req, res) => {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          res.end(JSON.stringify({
+            contentType: req.headers['content-type'],
+            custom: req.headers['x-form'],
+            body: Buffer.concat(chunks).toString(),
+          }));
+        });
+        await new Promise((resolve) => server.listen(0, resolve));
+
+        const url = 'http://localhost:' + server.address().port + '/';
+        const createForm = () => {
+          const form = new FormData();
+          const getHeaders = form.getHeaders;
+          form.append('foo', 'bar');
+          form.getHeaders = function () {
+            return { ...getHeaders.call(this), 'X-Form': 'yes' };
+          };
+          return form;
+        };
+        const results = [
+          await axios.postForm(url, { foo: 'bar' }, { adapter: 'fetch' }),
+          await axios.post(url, createForm(), { adapter: 'fetch' }),
+          await axios.post(url, createForm(), {
+            adapter: 'fetch',
+            formDataHeaderPolicy: 'content-only',
+          }),
+        ].map((response) => response.data);
+
+        console.log(JSON.stringify(results));
+        server.close();
+        server.closeAllConnections();
+      `);
+
+      const results = JSON.parse(output);
+
+      for (const { contentType, body } of results) {
+        const [, boundary] = /^multipart\/form-data; ?boundary=(.+)$/.exec(contentType);
+        assert.ok(body.startsWith(`--${boundary}\r\n`));
+        assert.ok(body.includes('name="foo"\r\n\r\nbar\r\n'));
+      }
+
+      assert.deepStrictEqual(
+        results.map(({ custom }) => custom),
+        [undefined, 'yes', undefined]
+      );
+    });
+
+    it('should reject when the bytes of a form-data package object cannot be allocated', async () => {
+      const failure = new RangeError('Array buffer allocation failed');
+      const size = 300000;
+      const form = new NodeFormData();
+      form.append('file', Buffer.alloc(size), { filename: 'a.bin' });
+
+      const OriginalUint8Array = globalThis.Uint8Array;
+      let fetchCalls = 0;
+
+      globalThis.Uint8Array = new Proxy(OriginalUint8Array, {
+        construct(target, args, newTarget) {
+          if (args.length === 1 && args[0] > size) {
+            throw failure;
+          }
+          return Reflect.construct(target, args, newTarget);
+        },
+      });
+
+      try {
+        await assert.rejects(
+          fetchAxios.post('http://localhost/form', form, {
+            env: {
+              fetch: async () => {
+                fetchCalls++;
+                return new Response('ok');
+              },
+            },
+          }),
+          (err) => err instanceof AxiosError && err.cause === failure
+        );
+      } finally {
+        globalThis.Uint8Array = OriginalUint8Array;
+      }
+
+      assert.strictEqual(fetchCalls, 0);
     });
 
     it('should keep the cause when a stream value of a form-data package object fails', async () => {

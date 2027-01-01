@@ -6336,6 +6336,64 @@ describe('supports http with nodejs', () => {
       });
     });
 
+    [
+      ['a Blob', () => new BlobSpecCompliant(['a longer body'])],
+      [
+        'a spec-compliant FormData',
+        () => {
+          const form = new FormDataSpecCompliant();
+          form.append('field', 'value');
+          return form;
+        },
+      ],
+    ].forEach(([name, createBody]) => {
+      it(`sends the length of ${name} but keeps the one set by the caller on the config`, async () => {
+        await withEchoServer(async (client) => {
+          const { data, config } = await client.post('/', createBody(), {
+            headers: { 'content-length': 3 },
+          });
+
+          assert.ok(data.body.length > 3);
+          assert.strictEqual(data.contentLength, String(data.body.length));
+          assert.strictEqual(config.headers.getContentLength(), '3');
+        });
+      });
+    });
+
+    it('sends the length of a body that transformRequest changes on a retry', async () => {
+      const bodies = ['first', 'a longer second body'];
+
+      await withEchoServer(async (client) => {
+        const first = await client.post('/', null, { transformRequest: [() => bodies.shift()] });
+        const { data } = await client.request(first.config);
+
+        assert.strictEqual(first.data.body, 'first');
+        assert.strictEqual(data.body, 'a longer second body');
+        assert.strictEqual(data.contentLength, '20');
+      });
+    });
+
+    it('does not keep the computed length when the params cannot be serialized', async () => {
+      await withEchoServer(async (client) => {
+        const error = await client
+          .post('/', 'first', {
+            params: { a: 1 },
+            paramsSerializer: {
+              serialize: () => {
+                throw new Error('cannot serialize');
+              },
+            },
+          })
+          .then(
+            () => assert.fail('should have rejected'),
+            (reason) => reason
+          );
+
+        assert.strictEqual(error.message, 'cannot serialize');
+        assert.strictEqual(error.config.headers.hasContentLength(), false);
+      });
+    });
+
     it('keeps the other headers the adapter adds on the response config', async () => {
       await withEchoServer(async (client) => {
         const form = new FormDataSpecCompliant();
@@ -6559,6 +6617,40 @@ describe('supports http with nodejs', () => {
         const http2Axios = createHttp2Axios(localServerURL);
         const { data } = await http2Axios.get(localServerURL);
         assert.deepStrictEqual(data, 'OK');
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should send the length of the new body when a config is reused', async () => {
+      const server = await startHTTPServer(
+        (req, res) => {
+          const chunks = [];
+
+          req.on('data', (chunk) => chunks.push(chunk));
+          req.on('end', () => {
+            res.setHeader('Content-Type', 'application/json');
+            res.end(
+              JSON.stringify({
+                contentLength: req.headers['content-length'],
+                body: Buffer.concat(chunks).toString(),
+              })
+            );
+          });
+        },
+        {
+          useHTTP2: true,
+        }
+      );
+
+      try {
+        const http2Axios = createHttp2Axios(`https://localhost:${server.address().port}`);
+        const first = await http2Axios.post('/', 'first', { timeout: 2000 });
+        const { data } = await http2Axios.request({ ...first.config, data: 'a longer body' });
+
+        assert.strictEqual(first.config.headers.hasContentLength(), false);
+        assert.strictEqual(data.body, 'a longer body');
+        assert.strictEqual(data.contentLength, '13');
       } finally {
         await stopHTTPServer(server);
       }

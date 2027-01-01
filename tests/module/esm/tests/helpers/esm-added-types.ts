@@ -1,4 +1,5 @@
 import axios, {
+  getAdapter,
   AxiosHeaders,
   CanceledError,
   HttpStatusCode,
@@ -242,3 +243,9 @@ console.log(
   mergedQuery,
   invalidParamsConfig
 );
+
+const adapterOrder = ['xhr', 'fetch'] as const;
+const resolvedAdapter: import('axios').AxiosAdapter = getAdapter(adapterOrder);
+axios.getAdapter(adapterOrder);
+// @ts-expect-error -- readonly lists must contain adapters or adapter names
+getAdapter(['xhr', 42] as const);

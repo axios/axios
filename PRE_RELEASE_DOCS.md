@@ -78,3 +78,13 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Required content:** State the default and how to opt in. axios does not expose pushed streams on the response. Say that `createConnection`, `lookup`, `path`, `servername` and `socket` apply to the session only when axios or `http2Options` sets them.
 - **Examples:** `http2Options: { settings: { enablePush: true } }`
 - **Notes:** None.
+
+### ArrayBuffer view request bodies
+
+- **Change:** The default request transform sends only the bytes selected by an ArrayBuffer view.
+- **Source:** [PR #11456](https://github.com/axios/axios/pull/11456), [issue #2564](https://github.com/axios/axios/issues/2564).
+- **Status:** Pending.
+- **Docs targets:** Request body (`data`) and `transformRequest` documentation in the README and `docs/pages/advanced/request-config.md`, plus the Spanish, French, and Chinese translations.
+- **Required content:** Explain that typed-array subarrays and `DataView`s respect their byte offset and byte length, and that an empty view sends an empty body. To send the whole allocation, pass `view.buffer`. Views that cover their whole `ArrayBuffer` reuse that buffer; partial views and views backed by a `SharedArrayBuffer` are copied into an ordinary, correctly sized `ArrayBuffer`.
+- **Examples:** `new Uint8Array([1, 2, 3, 4]).subarray(1, 3)` sends bytes `[2, 3]`.
+- **Notes:** The supported input types are unchanged.

@@ -17,6 +17,7 @@ import httpAdapter, {
 } from '../../../lib/adapters/http.js';
 import HttpsProxyAgent from 'https-proxy-agent';
 import http from 'http';
+import http2 from 'http2';
 import https from 'https';
 import net from 'net';
 import stream from 'stream';
@@ -6775,6 +6776,114 @@ describe('supports http with nodejs', () => {
         assert.ok(isAborted);
       } finally {
         await stopHTTPServer(server);
+      }
+    });
+
+    describe('stream reset', () => {
+      async function read(data) {
+        let body = '';
+        for await (const chunk of data) {
+          body += chunk;
+        }
+        return body;
+      }
+
+      for (const [name, options] of [
+        ['plain', {}],
+        ['gzip', {}],
+        ['progress', { onDownloadProgress() {} }],
+        ['size limit', { maxContentLength: 1024 }],
+      ]) {
+        it(`rejects iteration and pipeline after CANCEL during a ${name} response`, async () => {
+          const server = await startHTTPServer(
+            (req, res) => {
+              const source = res.stream;
+              if (name === 'gzip') {
+                res.setHeader('Content-Encoding', 'gzip');
+                res.write(zlib.gzipSync('partial').subarray(0, -8));
+              } else {
+                res.write('partial');
+              }
+              setTimeout(() => source.close(http2.constants.NGHTTP2_CANCEL), 30);
+            },
+            { useHTTP2: true, port: 0 }
+          );
+
+          try {
+            const client = createHttp2Axios(`https://localhost:${server.address().port}`);
+            for (const consume of [read, (data) => stream.promises.pipeline(data, devNull())]) {
+              const { data } = await client.get('/', { responseType: 'stream', ...options });
+              await assert.rejects(consume(data), {
+                code: AxiosError.ERR_BAD_RESPONSE,
+                message: 'stream has been aborted',
+              });
+            }
+          } finally {
+            await stopHTTPServer(server);
+          }
+        });
+      }
+
+      it('lets the caller destroy a response without a premature close error', async () => {
+        const server = await startHTTPServer((req, res) => res.write('start'), {
+          useHTTP2: true,
+          port: 0,
+        });
+
+        try {
+          const client = createHttp2Axios(`https://localhost:${server.address().port}`);
+          const { data, request } = await client.get('/', { responseType: 'stream' });
+          const closed = new Promise((resolve, reject) => {
+            request.once('error', reject);
+            request.once('close', resolve);
+          });
+          data.destroy();
+          await closed;
+        } finally {
+          await stopHTTPServer(server);
+        }
+      });
+
+      // Sending CANCEL from a Node res.end() callback can suppress END_STREAM.
+      // Write the frames together so their order and the final DATA flag are explicit.
+      for (const complete of [true, false]) {
+        it(`handles a late reader after a reset ${complete ? 'after' : 'without'} END_STREAM`, async () => {
+          let connection;
+          const server = net.createServer((socket) => {
+            connection = socket;
+            socket.once('data', () => {
+              socket.write(
+                Buffer.concat([
+                  Buffer.from('000000040000000000', 'hex'), // SETTINGS
+                  Buffer.from('00000101040000000188', 'hex'), // HEADERS, :status 200
+                  Buffer.from([0, 0, 4, 0, complete ? 1 : 0, 0, 0, 0, 1]), // DATA
+                  Buffer.from('body'),
+                  Buffer.from('00000403000000000100000008', 'hex'), // RST_STREAM CANCEL
+                ])
+              );
+            });
+          });
+          await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+          try {
+            const client = createHttp2Axios(`http://127.0.0.1:${server.address().port}`);
+            const { data, request } = await client.get('/', {
+              responseType: 'stream',
+              proxy: false,
+            });
+            if (!request.destroyed) {
+              await new Promise((resolve) => request.once('close', resolve));
+            }
+            assert.strictEqual(data.rstCode, request.rstCode);
+            if (complete) {
+              assert.strictEqual(await read(data), 'body');
+            } else {
+              await assert.rejects(read(data), { code: AxiosError.ERR_BAD_RESPONSE });
+            }
+          } finally {
+            if (connection) connection.destroy();
+            server.close();
+          }
+        });
       }
     });
 

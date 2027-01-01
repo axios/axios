@@ -168,6 +168,37 @@ describe('helpers::Http2Sessions', () => {
     expect(connectSpy).toHaveBeenCalledTimes(2);
   });
 
+  it('expires an idle session when the first request throws synchronously', () => {
+    vi.useFakeTimers();
+    const session = pool.getSession('https://example.test');
+    const error = new TypeError('invalid headers');
+    session._originalRequest.mockImplementationOnce(() => {
+      throw error;
+    });
+
+    expect(() => session.request()).toThrow(error);
+    vi.advanceTimersByTime(1000);
+    expect(session.close).toHaveBeenCalledTimes(1);
+    expect(pool.getSession('https://example.test')).not.toBe(session);
+  });
+
+  it('keeps active streams open when another request throws synchronously', () => {
+    vi.useFakeTimers();
+    const session = pool.getSession('https://example.test');
+    const stream = session.request();
+    session._originalRequest.mockImplementationOnce(() => {
+      throw new TypeError('invalid headers');
+    });
+
+    expect(() => session.request()).toThrow('invalid headers');
+    vi.advanceTimersByTime(1000);
+    expect(session.close).not.toHaveBeenCalled();
+
+    stream.emit('close');
+    vi.advanceTimersByTime(1000);
+    expect(session.close).toHaveBeenCalledTimes(1);
+  });
+
   it('closes and removes the session after sessionTimeout once the last stream ends', () => {
     vi.useFakeTimers();
     const session = pool.getSession('https://example.test', { sessionTimeout: 1000 });

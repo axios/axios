@@ -4861,6 +4861,47 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  [
+    { name: 'compressed', compressed: true, config: {} },
+    {
+      name: 'tracked by onDownloadProgress',
+      compressed: false,
+      config: { onDownloadProgress() {} },
+    },
+    { name: 'plain', compressed: false, config: {} },
+  ].forEach(({ name, compressed, config }) => {
+    it(`should emit one error when a streamed response body that is ${name} stalls`, async () => {
+      const server = await startHTTPServer((req, res) => {
+        res.writeHead(200, compressed ? { 'Content-Encoding': 'gzip' } : {});
+        const body = compressed ? zlib.createGzip() : res;
+        if (compressed) body.pipe(res);
+        body.write('chunk');
+        if (compressed) body.flush();
+      });
+
+      try {
+        const { data } = await axios.get(`http://localhost:${server.address().port}/`, {
+          ...config,
+          responseType: 'stream',
+          timeout: 100,
+        });
+        const errors = [];
+        data.on('error', (error) => errors.push(error));
+        const closed = new Promise((resolve) => data.once('close', resolve));
+        data.resume();
+        await closed;
+        await setTimeoutAsync(50);
+
+        assert.deepStrictEqual(
+          errors.map((error) => error.code),
+          ['ECONNABORTED']
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+  });
+
   it('should not time out a streamed response that is read after the body has arrived', async () => {
     // The body arrives in full right away, but the consumer starts reading it
     // only after the timeout. The idle keep-alive socket then times out, which

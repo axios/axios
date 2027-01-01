@@ -21,6 +21,7 @@
 - **Long malformed URLs:** The `ERR_INVALID_URL` message for an `http:` or `https:` URL that is missing `//` is now built in linear time. The message is unchanged. No public API or type changes. ([#11646](https://github.com/axios/axios/pull/11646))
 - **Fetch adapter - `form-data` headers with browser globals:** In Node.js with browser globals such as jsdom, the fetch adapter sent the bytes of a `form-data` package object, including the one `postForm()` builds, without a `Content-Type`, so servers could not parse the body. It now sends the `Content-Type` and boundary from the form's `getHeaders()`, as it already did without those globals, and follows `formDataHeaderPolicy`. No public API or type changes. (Related to [#11509](https://github.com/axios/axios/pull/11509))
 - **Fetch adapter - `form-data` bodies that do not fit in memory:** If the memory for a `form-data` body cannot be allocated, the request now rejects with an `AxiosError` whose `cause` is the original error. Previously the request never settled. No public API or type changes. (Related to [#11509](https://github.com/axios/axios/pull/11509))
+- **Error response snapshots - redacted getters:** With `serializeErrorResponse: true`, `error.toJSON()` no longer reads a response value whose key is listed in `redact`. Previously a getter on that key still ran, and if it threw, the whole `data` or `headers` value was left out of the snapshot. Redacted values were never exposed. No public API or type changes. (Related to [#11445](https://github.com/axios/axios/pull/11445))
 
 ## Documentation
 

@@ -461,6 +461,47 @@ describe('core::AxiosError', () => {
       expect(Object.keys(response)).toEqual(['status']);
     });
 
+    it('never reads redacted or skipped values in response.data', () => {
+      const reads = [];
+      const defineGetter = (target, key) =>
+        Object.defineProperty(target, key, {
+          enumerable: true,
+          get() {
+            reads.push(key);
+            throw new Error('getter failed');
+          },
+        });
+      const data = { safe: 'ok', nested: { id: 1 }, items: ['a', 'b'] };
+      defineGetter(data, 'Secret');
+      defineGetter(data, 'constructor');
+      defineGetter(data.nested, 'secret');
+      defineGetter(data.items, '1');
+
+      expect(snapshotOf(data, { redact: ['secret', '1'] }).data).toEqual({
+        safe: 'ok',
+        nested: { id: 1, secret: '[REDACTED ****]' },
+        items: ['a', '[REDACTED ****]'],
+        Secret: '[REDACTED ****]',
+      });
+      expect(reads).toEqual([]);
+    });
+
+    it('omits a key that an earlier getter deleted, without reading an inherited value', () => {
+      class Body {}
+      Body.prototype.later = 'inherited';
+      const data = new Body();
+      Object.defineProperty(data, 'first', {
+        enumerable: true,
+        get() {
+          delete data.later;
+          return 1;
+        },
+      });
+      data.later = 'own';
+
+      expect(snapshotOf(data).data).toEqual({ first: 1 });
+    });
+
     it('omits the response snapshot when reading the response throws', () => {
       const response = { data: { ok: true } };
       Object.defineProperty(response, 'statusText', {

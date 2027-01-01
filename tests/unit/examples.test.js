@@ -1,19 +1,21 @@
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { aroundAll, describe, it } from 'vitest';
 import assert from 'assert';
 import { existsSync } from 'fs';
 import { startHTTPServer, stopHTTPServer } from '../setup/server.js';
 import { handleRequest } from '../../examples/server.js';
 
 describe('examples server', () => {
-  let server;
   let origin;
 
-  beforeAll(async () => {
-    server = await startHTTPServer(handleRequest);
-    origin = 'http://127.0.0.1:' + server.address().port;
+  aroundAll(async (runSuite) => {
+    const server = await startHTTPServer(handleRequest);
+    try {
+      origin = 'http://127.0.0.1:' + server.address().port;
+      await runSuite();
+    } finally {
+      await stopHTTPServer(server);
+    }
   });
-
-  afterAll(() => stopHTTPServer(server));
 
   it.each(['/get', '/get/', '/get/index.html'])('serves the example page at %s', async (path) => {
     const response = await fetch(origin + path);

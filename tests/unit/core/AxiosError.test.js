@@ -1048,6 +1048,82 @@ describe('core::AxiosError', () => {
       1000
     );
 
+    it.each(['boom', '', 42, 0, false, 10n, Symbol('reason')])(
+      'uses a primitive rejection reason as the message: %s',
+      (reason) => {
+        const error = AxiosError.from(reason, AxiosError.ERR_NETWORK);
+
+        expect(error.name).toBe('AxiosError');
+        expect(error.message).toBe(String(reason));
+        expect(error.code).toBe(AxiosError.ERR_NETWORK);
+        expect(error.cause).toBe(reason);
+      }
+    );
+
+    it('does not read error fields of a primitive reason from a polluted prototype', () => {
+      const keys = ['name', 'message', 'code', 'status'];
+
+      try {
+        keys.forEach((key) => {
+          Object.defineProperty(Object.prototype, key, {
+            __proto__: null,
+            value: 'polluted',
+            configurable: true,
+            writable: true,
+          });
+        });
+
+        const error = AxiosError.from('boom');
+
+        expect(error.name).toBe('AxiosError');
+        expect(error.message).toBe('boom');
+        expect(Object.hasOwn(error, 'code')).toBe(false);
+        expect(Object.hasOwn(error, 'status')).toBe(false);
+      } finally {
+        keys.forEach((key) => delete Object.prototype[key]);
+      }
+    });
+
+    it('fills in only the missing name and message of an object reason', () => {
+      const fallback = 'Request failed with a rejection reason that has no message';
+      const fields = ({ name, message }) => ({ name, message });
+
+      expect(fields(AxiosError.from({}))).toEqual({ name: 'AxiosError', message: fallback });
+      expect(fields(AxiosError.from({ name: 'Custom' }))).toEqual({
+        name: 'Custom',
+        message: fallback,
+      });
+      expect(fields(AxiosError.from({ message: 'Boom!' }))).toEqual({
+        name: 'AxiosError',
+        message: 'Boom!',
+      });
+      expect(fields(AxiosError.from(new TypeError('')))).toEqual({
+        name: 'TypeError',
+        message: '',
+      });
+    });
+
+    it('keeps the code and status of an object reason without a message', () => {
+      const reason = { code: 'E_CUSTOM', status: 503 };
+      const error = AxiosError.from(reason);
+
+      expect(error.code).toBe('E_CUSTOM');
+      expect(error.status).toBe(503);
+      expect(error.cause).toBe(reason);
+    });
+
+    it('keeps the message when a custom fetch rejects with a string', async () => {
+      const url = 'https://example.test/string-reason';
+      await expect(
+        axios.get(url, { adapter: 'fetch', env: { fetch: () => Promise.reject('boom') } })
+      ).rejects.toMatchObject({
+        name: 'AxiosError',
+        message: 'boom',
+        isAxiosError: true,
+        config: { url },
+      });
+    });
+
     it('adds config, code, request and response to the wrapped error', () => {
       const error = new Error('Boom!');
       const request = { path: '/foo' };

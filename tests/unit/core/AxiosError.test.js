@@ -1556,6 +1556,204 @@ describe('core::AxiosError', () => {
       // Useful for debugging — operators can see what was being redacted.
       expect(error.toJSON().config.redact).toEqual(['password']);
     });
+
+    it('expands plain-object toJSON hooks before redacting', () => {
+      const keys = [];
+      const config = {
+        url: '/api',
+        data: {
+          password: 'hidden',
+          toJSON(key) {
+            keys.push(key);
+            return { password: 'hook-password', token: 'hook-token', ok: true };
+          },
+        },
+        redact: ['password', 'token'],
+      };
+      const error = new AxiosError('Boom', 'ECODE', config);
+      const json = error.toJSON();
+
+      expect(keys).toEqual(['data']);
+      expect(json.config.data).toEqual({
+        password: '[REDACTED ****]',
+        token: '[REDACTED ****]',
+        ok: true,
+      });
+      expect(JSON.stringify(error)).not.toContain('hook-password');
+      expect(JSON.stringify(error)).not.toContain('hook-token');
+    });
+
+    it('expands a plain-object toJSON hook on the root config when redact is set', () => {
+      const config = {
+        redact: ['password'],
+        toJSON(key) {
+          return { key, password: 'root-secret', ok: true };
+        },
+      };
+      const error = new AxiosError('Boom', 'ECODE', config);
+
+      expect(error.toJSON().config).toEqual({
+        key: 'config',
+        password: '[REDACTED ****]',
+        ok: true,
+      });
+      expect(JSON.stringify(error)).not.toContain('root-secret');
+    });
+
+    it('expands nested plain-object toJSON hooks and drops function hooks on results', () => {
+      const config = {
+        data: {
+          toJSON() {
+            return {
+              token: 'outer-secret',
+              nested: {
+                toJSON() {
+                  return { token: 'inner-secret', ok: true };
+                },
+              },
+              toJSON() {
+                return { token: 'second-pass-secret' };
+              },
+            };
+          },
+        },
+        redact: ['token'],
+      };
+      const error = new AxiosError('Boom', 'ECODE', config);
+      const json = error.toJSON();
+
+      expect(json.config.data).toEqual({
+        token: '[REDACTED ****]',
+        nested: { token: '[REDACTED ****]', ok: true },
+      });
+      expect(JSON.stringify(error)).not.toContain('secret');
+    });
+
+    it('redacts fields when a plain-object toJSON hook returns itself without copying toJSON', () => {
+      let reads = 0;
+      const data = { password: 'self-secret', ok: true };
+      Object.defineProperty(data, 'toJSON', {
+        enumerable: true,
+        get() {
+          reads++;
+          return function () {
+            return this;
+          };
+        },
+      });
+
+      const error = new AxiosError('Boom', 'ECODE', { data, redact: ['password'] });
+      const json = error.toJSON();
+
+      expect(reads).toBe(1);
+      expect(json.config.data).toEqual({ password: '[REDACTED ****]', ok: true });
+      expect(Object.prototype.hasOwnProperty.call(json.config.data, 'toJSON')).toBe(false);
+    });
+
+    it('reads a non-function plain-object toJSON getter only once', () => {
+      let reads = 0;
+      const data = { password: 'secret' };
+      Object.defineProperty(data, 'toJSON', {
+        enumerable: true,
+        get() {
+          reads++;
+          return 'not-a-function';
+        },
+      });
+
+      const error = new AxiosError('Boom', 'ECODE', { data, redact: ['password'] });
+      const json = error.toJSON();
+
+      expect(reads).toBe(1);
+      expect(json.config.data).toEqual({
+        password: '[REDACTED ****]',
+        toJSON: 'not-a-function',
+      });
+    });
+
+    it('treats a plain-object toJSON result that references its source as cyclic', () => {
+      const data = {
+        toJSON() {
+          return { ok: true, self: this };
+        },
+      };
+      const error = new AxiosError('Boom', 'ECODE', { data, redact: ['password'] });
+
+      expect(error.toJSON().config.data).toEqual({ ok: true });
+    });
+
+    it('omits only the plain object whose toJSON hook or getter throws', () => {
+      const throwingHook = {
+        toJSON() {
+          throw new Error('hook failed');
+        },
+      };
+      const throwingGetter = {};
+      Object.defineProperty(throwingGetter, 'toJSON', {
+        get() {
+          throw new Error('getter failed');
+        },
+      });
+
+      const error = new AxiosError('Boom', 'ECODE', {
+        ok: true,
+        throwingHook,
+        throwingGetter,
+        redact: ['password'],
+      });
+
+      expect(error.toJSON().config).toEqual({ ok: true, redact: ['password'] });
+    });
+
+    it('masks toJSON without invoking its getter when toJSON is listed in redact', () => {
+      const data = { ok: true };
+      Object.defineProperty(data, 'toJSON', {
+        enumerable: true,
+        get() {
+          throw new Error('must not be invoked');
+        },
+      });
+
+      const error = new AxiosError('Boom', 'ECODE', { data, redact: ['toJSON'] });
+
+      expect(error.toJSON().config.data).toEqual({
+        ok: true,
+        toJSON: '[REDACTED ****]',
+      });
+    });
+
+    it('expands a plain-object toJSON inherited from a null-prototype template', () => {
+      const template = Object.create(null);
+      template.toJSON = function () {
+        return { token: 'template-secret', ok: true };
+      };
+      const data = Object.create(template);
+      data.visible = 'raw';
+
+      const error = new AxiosError('Boom', 'ECODE', { data, redact: ['token'] });
+      const json = error.toJSON();
+
+      expect(json.config.data).toEqual({ token: '[REDACTED ****]', ok: true });
+      expect(JSON.stringify(error)).not.toContain('template-secret');
+    });
+
+    it('labels agents returned by a plain-object toJSON hook when redact is set', () => {
+      const httpAgent = new http.Agent();
+      const error = new AxiosError('Boom', 'ECODE', {
+        httpAgent,
+        data: {
+          toJSON() {
+            return { transport: httpAgent, password: 'secret' };
+          },
+        },
+        redact: ['password'],
+      });
+
+      expect(error.toJSON().config.data).toEqual({
+        transport: '[Agent]',
+        password: '[REDACTED ****]',
+      });
+    });
   });
 
   describe('toJSON agent serialization', () => {

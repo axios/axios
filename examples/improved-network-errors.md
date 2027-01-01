@@ -34,7 +34,7 @@ The wrapper is used inside an Axios instance via a Response interceptor.
 
 1. When Axios throws an error, the interceptor catches it.
 2. The `enhanceNetworkError()` function checks what type of error it is:
-   - Offline → `ERR_NO_INTERNET`
+   - Offline (`navigator.onLine === false`) → `ERR_NO_INTERNET`. If the runtime does not provide `onLine`, the wrapper continues checking the request error.
    - DNS failure → `ERR_DNS_FAILURE`
    - Timeout → `ERR_TIMEOUT`
    - CORS blocked → `ERR_CORS_BLOCKED`

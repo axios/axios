@@ -49,9 +49,14 @@ describe("getUser", () => {
 
 要测试检查 `error.response` 的错误处理路径，可以直接创建一个 `AxiosError` 实例：
 
+`vi.mock("axios")` 也会 mock `AxiosError` 类，因此用 mock 后的类创建的错误没有 `message`、`code` 和 `response`。请使用 `vi.importActual` 加载真实的类：
+
 ```js
-import axios, { AxiosError } from "axios";
+import axios from "axios";
 import { vi } from "vitest";
+
+vi.mock("axios");
+const { AxiosError } = await vi.importActual("axios");
 
 const mockError = new AxiosError(
   "Not Found",

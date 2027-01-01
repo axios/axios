@@ -156,6 +156,57 @@ describe('core::AxiosError', () => {
       });
     });
 
+    it('masks a serialized request body without hiding the response (#11703)', () => {
+      const config = {
+        data: '{"client_secret":"request-secret"}',
+        serializeErrorResponse: true,
+        redact: ['Config.Data', 'token'],
+      };
+      const response = { status: 400, data: { error: 'invalid_scope', token: 'response-secret' } };
+      const error = new AxiosError('Boom!', 'ERR_BAD_REQUEST', config, null, response);
+
+      const json = error.toJSON();
+      expect(json.config.data).toBe('[REDACTED ****]');
+      expect(json.response.data).toEqual({ error: 'invalid_scope', token: '[REDACTED ****]' });
+      expect(JSON.stringify(error)).not.toContain('request-secret');
+      expect(config.data).toBe('{"client_secret":"request-secret"}');
+    });
+
+    it('matches body selectors only at the root and still masks literal dotted keys', () => {
+      const config = {
+        redact: ['config.data'],
+        get data() {
+          throw new Error('masked request body was read');
+        },
+        params: { data: 'keep', 'config.data': 'secret' },
+      };
+
+      const json = new AxiosError('Boom!', 'ECODE', config).toJSON();
+      expect(json.config.data).toBe('[REDACTED ****]');
+      expect(json.config.params).toEqual({ data: 'keep', 'config.data': '[REDACTED ****]' });
+      expect(json.response).toBeUndefined();
+    });
+
+    it('can mask just the response body or both bodies', () => {
+      const config = { data: 'request', serializeErrorResponse: true, redact: ['response.data'] };
+      const response = {
+        status: 400,
+        get data() {
+          throw new Error('masked response body was read');
+        },
+      };
+      const error = new AxiosError('Boom!', 'ERR_BAD_REQUEST', config, null, response);
+
+      const json = error.toJSON();
+      expect(json.config.data).toBe('request');
+      expect(json.response.data).toBe('[REDACTED ****]');
+
+      config.redact = ['data'];
+      const both = error.toJSON();
+      expect(both.config.data).toBe('[REDACTED ****]');
+      expect(both.response.data).toBe('[REDACTED ****]');
+    });
+
     it('redacts the whole response data field when data is listed', () => {
       const error = new AxiosError(
         'Boom!',

@@ -4,6 +4,8 @@
 
 ## Features
 
+- **Error logging:** Set `redact: ['config.data']` on a request to mask its body in `AxiosError#toJSON()` while keeping the server's error details when `serializeErrorResponse` is enabled. Use `'response.data'` to mask the response body instead. Both entries still match literal keys with those names at any depth, and `'data'` still masks both bodies. ([#11703](https://github.com/axios/axios/issues/11703))
+
 ## Bug Fixes
 
 - **Progress events - throttle timer TypeError:** When third-party code wraps `setTimeout` or `clearTimeout` so that `clearTimeout` cannot cancel the progress throttle's trailing timer, for example by not returning the timer id, a leftover timer could fire after its pending event had already been delivered and throw an uncaught `TypeError` (`args is not iterable` in V8) during or after a request with `onUploadProgress` or `onDownloadProgress`, which by default ends the process in Node.js. The throttle now tracks its scheduled trailing call itself instead of relying on the timer id, so leftover timers do nothing: they no longer crash or deliver a later progress event before the throttle window ends, and a wrapper that returns no timer id no longer causes a new timer for every event inside the window. With timers that cancel normally, nothing changes. No public API or type changes. (**[#11531](https://github.com/axios/axios/pull/11531)**, closes **[#11338](https://github.com/axios/axios/issues/11338)**)

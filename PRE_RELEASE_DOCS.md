@@ -20,6 +20,15 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Redact request and response bodies separately
+
+- **Change:** Two case-insensitive `redact` entries select the request or response body in `AxiosError#toJSON()`.
+- **Source:** [Issue #11703](https://github.com/axios/axios/issues/11703).
+- **Status:** Pending.
+- **Docs targets:** README error handling and request config, `docs/pages/advanced/error-handling.md` and translations.
+- **Required content:** `'config.data'` masks the request body even after serialization. `'response.data'` masks the response body. `'data'` still masks both bodies and nested keys named `data`. The two selectors also keep matching literal dotted keys at any depth. Other dotted names remain literal keys.
+- **Examples:** `{ serializeErrorResponse: true, redact: ['config.data', 'set-cookie'] }` keeps the server's error details. If the server echoes sensitive input, mask it separately. Strings are never scanned for individual secrets.
+
 ### Fetch adapter `withCredentials` mapping
 
 - **Change:** With the fetch adapter, a falsy non-string `withCredentials` (`false`, `null`, `0`) now sends `credentials: 'same-origin'`, the same as leaving it unset.

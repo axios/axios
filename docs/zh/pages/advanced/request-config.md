@@ -276,9 +276,11 @@ axios.get('/user', { withCredentials: true, withXSRFToken: true });
 
 ### `redact`
 
-`redact` 属性是一个可选的配置键名数组，用于在 `AxiosError` 通过 `toJSON()` 序列化时对匹配的键进行脱敏。匹配不区分大小写，并会在序列化后的请求配置中递归进行，命中的值会被替换为 `[REDACTED ****]`。
+`redact` 属性是一个可选的配置键名数组，用于在 `AxiosError` 通过 `toJSON()` 序列化时对匹配的键进行脱敏。匹配不区分大小写，并会在序列化后的请求配置中递归进行，命中的值会被替换为 `[REDACTED ****]`。启用 [`serializeErrorResponse`](#serializeerrorresponse) 后，同一列表也会应用于响应快照。
 
 匹配会遍历普通对象（即使它定义了 `toJSON()`）、数组、类实例以及 `AxiosHeaders`（会先被转换为普通对象）。其他带有 `toJSON()` 方法的对象（例如 `URL` 对象，或定义了 `toJSON()` 的类实例）会按原样序列化，其内容不会被扫描。此外，`redact` 只匹配键名，因此 URL 字符串中的凭据（例如 `url: 'http://user:pass@example.com'`）不会被脱敏。如需脱敏整个值，请列出它的父级键，例如 `redact: ['auth', 'proxy']`。
+
+Node agent 会被替换为 `[Agent]` 之类的标签，而不会被遍历；序列化配置时不会读取被脱敏的对象键的值，但 `AxiosHeaders` 和少数其他值除外。参阅[错误处理](/zh/pages/advanced/error-handling)。
 
 `redact` 仅影响错误序列化，不会修改请求数据、请求头或原始配置对象。
 
@@ -293,6 +295,25 @@ axios
     console.log(error.toJSON().config);
   });
 ```
+
+### `serializeErrorResponse`
+
+当 `serializeErrorResponse` 为 `true` 时，`AxiosError#toJSON()` 会包含一个 `response` 快照，其中有错误响应的 `status`、`statusText`、`headers` 和 `data`。默认情况下会省略 `response`，以避免循环 JSON。该选项可以按请求设置，也可以在实例默认值中设置。非布尔值会以 `ERR_BAD_OPTION_VALUE` 被拒绝。
+
+快照包含 `set-cookie` 等响应头以及响应体，但不包括[被省略的值](/zh/pages/advanced/error-handling#被省略的值)，例如流、二进制数据和嵌套过深的值。请在 [`redact`](#redact) 中列出敏感键。`redact` 会应用于快照所含 `headers` 和 `data` 的每一层；列出 `data` 或 `headers` 会同时隐藏配置和响应中的整个对应字段。字符串响应体不会被扫描。
+
+```js
+axios
+  .get('/user/12345', {
+    serializeErrorResponse: true,
+    redact: ['authorization', 'set-cookie'],
+  })
+  .catch((error) => {
+    console.log(error.toJSON().response);
+  });
+```
+
+有关序列化规则、被省略的值和大小限制，请参阅[错误响应快照](/zh/pages/advanced/error-handling#错误响应快照)。
 
 ### `validateStatus`
 
@@ -369,6 +390,8 @@ await client.get('http://localhost/pods', { socketPath: '/var/run/kubelet.sock' 
 ```
 
 空数组 (`allowedSocketPaths: []`) 会阻止所有套接字路径。
+
+路径会在解析 `.` 和 `..` 片段之后进行比较（不跟随符号链接），请求也会连接到该规范化后的路径。例如，即使 `link` 是指向目录的符号链接，`/run/link/../app.sock` 也会按 `/run/app.sock` 进行检查和连接。绝对路径的 `socketPath` 会连接到其规范化后的绝对路径。相对路径的 `socketPath` 会连接到其解析后的绝对路径。只有当该路径超过 Unix 套接字路径 103 字节的长度限制时，才会改为连接相对于当前工作目录的路径，并且仅在该路径更短时才这样做。该相对路径会在连接打开时按当时的工作目录解析，因此在此类请求尚未完成时，请避免更改工作目录。Windows 命名管道和 Linux 抽象套接字名称（以 `\0` 开头）会严格按原样进行比较和连接。未设置 `allowedSocketPaths` 时，`socketPath` 会按原样使用。
 
 ### `transport`
 
@@ -470,7 +493,7 @@ await axios.get('https://internal-api.example.com/data', {
   :::
 
 - `forcedJSONParsing`：强制 axios 将响应解析为 JSON，即使响应不是有效的 JSON。适用于返回无效 JSON 的 API。
-- `clarifyTimeoutError`：在请求超时时提供更清晰的错误信息，适用于调试超时问题。
+- `clarifyTimeoutError`：设为 `true` 时，`http` 和 `xhr` 适配器在请求超时时返回 `ETIMEDOUT`。这两个适配器默认返回 `ECONNABORTED`。无论此选项如何设置，`fetch` 适配器都会返回 `ETIMEDOUT`。
 - `validateStatusUndefinedResolves`：若设置为 `true` _（默认）_，显式的 `validateStatus: undefined` 会出于兼容性 resolve 所有响应状态码。设置为 `false` 后，显式的 `undefined` 会像未设置 `validateStatus` 一样处理，axios 将使用已配置/默认的验证器。如果你确实希望所有状态码都 resolve，请使用 `validateStatus: null` 或返回 `true` 的验证器。
 - `advertiseZstdAcceptEncoding`：设为 `true` 时，如果当前 Node.js 运行时支持 zstd 解压，axios 会在默认 `Accept-Encoding` 请求头中加入 `zstd`。在受支持且 `decompress` 为 `true` 时，zstd 响应仍会自动解压。
 - `legacyInterceptorReqResOrdering`：设置为 true 时使用旧版拦截器请求/响应排序。
@@ -568,6 +591,7 @@ await axios.get('https://internal-api.example.com/data', {
   maxContentLength: 2000,
   maxBodyLength: 2000,
   redact: ['authorization', 'password'],
+  serializeErrorResponse: false,
   validateStatus: function (status) {
     return status >= 200 && status < 300;
   },

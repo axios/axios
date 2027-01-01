@@ -17,10 +17,10 @@ Below is a list of potential axios identified error
 | ------------------------- | --------------------------------------------------------------------------------------------- |
 | ERR_BAD_OPTION_VALUE      | Invalid or unsupported value provided in axios configuration.                                 |
 | ERR_BAD_OPTION            | Invalid option provided in axios configuration.                                               |
-| ECONNABORTED              | Typically indicates that the request has been timed out (unless `transitional.clarifyTimeoutError` is set) or aborted by the browser or its plugin. |
-| ETIMEDOUT                 | Request timed out due to exceeding the default axios timelimit. `transitional.clarifyTimeoutError` must be set to `true`, otherwise a generic `ECONNABORTED` error will be thrown instead |
+| ECONNABORTED              | The `http` and `xhr` adapters use this code for timeouts by default. The `xhr` adapter can also use it when the browser aborts a request.           |
+| ETIMEDOUT                 | For Axios timeout errors, the `fetch` adapter uses this code regardless of `transitional.clarifyTimeoutError`. The `http` and `xhr` adapters use it when that option is `true`. |
 | ECONNREFUSED              | The server refused the connection. Set by the Node.js `http` adapter, with the original system error on `error.cause`; the `xhr` and `fetch` adapters report `ERR_NETWORK` instead. |
-| ERR_NETWORK               | Network-related issue. In the browser, this error can also be caused by a [CORS](https://developer.mozilla.org/ru/docs/Web/HTTP/Guides/CORS) or [Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content) policy violation. The browser does not allow the JS code to clarify the real reason for the error caused by security issues, so please check the console. |
+| ERR_NETWORK               | Network-related issue. In the browser, this error can also be caused by a [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) or [Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content) policy violation. The browser does not allow the JS code to clarify the real reason for the error caused by security issues, so please check the console. |
 | ERR_FR_TOO_MANY_REDIRECTS | Request is redirected too many times; exceeds max redirects specified in axios configuration. |
 | ERR_DEPRECATED            | Deprecated feature or method used in axios.                                                   |
 | ERR_BAD_RESPONSE          | Response cannot be parsed properly or is in an unexpected format. Usually related to a response with `5xx` status code. |
@@ -67,7 +67,7 @@ Invalid URL "https:example.com": missing "//" after protocol
 
 This behavior prevents malformed URLs from bypassing `baseURL` or URL allowlists. The reported URL is control-character-normalized and redacts credentials, query parameter values, and fragment contents. It retains the scheme, host, path, and query parameter names so the request remains identifiable. Message-level redaction is unconditional because `AxiosError.message` is always included by `toJSON()`; the request config's `redact` option cannot clean an already-created message.
 
-Using the `validateStatus` config option, you can override the default condition (status >= 200 && status < 300) and define HTTP code(s) that should throw an error.
+Use the `validateStatus` config option to override the default condition (`status >= 200 && status < 300`). For responses with an HTTP status code, return `true` to resolve the response promise, or `false` to reject it.
 
 ```js
 axios.get("/user/12345", {
@@ -76,6 +76,8 @@ axios.get("/user/12345", {
   },
 });
 ```
+
+In this example, a `404` response resolves, while a `500` response rejects.
 
 Using the `toJSON` method, you can get an object with more information about the error.
 
@@ -93,6 +95,114 @@ axios.get("/user/12345", {
   redact: ["authorization"]
 }).catch(function (error) {
   console.log(error.toJSON().config.headers.Authorization); // [REDACTED ****]
+});
+```
+
+When it serializes the config, `toJSON()` masks a matching object key without reading its value, so a getter on that key does not run. The exceptions are:
+
+- `redact` and `serializeErrorResponse`, which `toJSON()` must read to know what to do.
+- Headers in an `AxiosHeaders` object, which is converted to a plain object before its keys are masked.
+- Array elements. Array indexes in the config are not matched, so `redact: ['0']` does not mask the first element of an array.
+- The contents of objects that are serialized as-is because they have a `toJSON()` method.
+
+In a response snapshot, getters on masked keys nested in `headers` or `data` still run.
+
+Node agents in the config appear as a label such as `[Agent]` or `[HttpsProxyAgent]` instead of their fields, because walking the socket pool of an agent in use could produce huge output or exhaust the heap. The label replaces:
+
+- Class instances under an `httpAgent` or `httpsAgent` key, at any depth, except `RegExp`, `URLSearchParams`, and values with a `toJSON()` method.
+- Any other reference to the agent set on `config.httpAgent` or `config.httpsAgent`.
+- Class instances without a `toJSON()` method that have the shape of a Node agent (an `addRequest()` method and own `sockets`, `freeSockets`, and `requests` data properties), such as an agent reached through a response stream sent as `data`.
+
+Under the agent keys, plain objects, arrays, `Date`, `RegExp`, and `URLSearchParams` values, and values with a `toJSON()` method, keep their usual serialization. If you need agent details in your logs, read them from the agent directly.
+
+```js
+import https from 'node:https';
+import axios from 'axios';
+
+try {
+  await axios.get('https://example.com/user/12345', { httpsAgent: new https.Agent() });
+} catch (error) {
+  console.log(error.toJSON().config.httpsAgent); // '[Agent]'
+}
+```
+
+## Error response snapshots
+
+By default, `error.toJSON()` leaves out `response` to avoid circular JSON. Set `serializeErrorResponse: true` in the request config or instance defaults to include a `response` snapshot with `status`, `statusText`, `headers`, and `data`. The snapshot never includes `response.config` or `response.request`. Non-boolean values are rejected with `ERR_BAD_OPTION_VALUE`.
+
+```js
+try {
+  await axios.get('/user/12345', {
+    serializeErrorResponse: true,
+    redact: ['authorization', 'set-cookie', 'token'],
+  });
+} catch (error) {
+  console.log(error.toJSON().response);
+  // { status: 422, statusText: '...', headers: { ... }, data: { ... } }
+}
+```
+
+::: warning
+The snapshot includes response headers such as `set-cookie` and the response body, apart from the [omitted values](#omitted-values). Before you send it to a log, add `set-cookie` and any sensitive body keys to `redact`.
+:::
+
+### Redacting the snapshot
+
+- `redact` matches keys case-insensitively at any depth of `headers` and `data`. An array or `Set` index such as `'0'` counts as a key.
+- Listing `data`, `headers`, or `statusText` replaces that whole field.
+- One `redact` list covers both the config and the response, so listing `data` or `headers` to hide the request body or headers also hides those of the response.
+- `status` is never redacted, because the error already exposes it as `error.status` and usually in its message.
+- String bodies, such as text responses or JSON that failed to parse, are copied as is and never scanned, so `redact` cannot mask values inside them. List `data` to hide the whole body.
+
+### How values are serialized
+
+The snapshot follows the rules of `JSON.stringify`:
+
+- `toJSON()` methods in response bodies, including on plain objects, are called with their key and expanded before `redact` runs.
+- Boxed primitives are unwrapped. Functions and symbols are dropped, and a dropped array element or a hole becomes `null`.
+- Arrays are read index by index, not through their own `forEach`.
+
+It differs from `JSON.stringify` in these ways:
+
+- Bigints become strings, and circular references are dropped instead of throwing.
+- `NaN`, `Infinity`, `-Infinity`, and `-0` keep their value in the snapshot. They become `null` or `0` only when the snapshot is stringified.
+- A `Set` becomes an array of its values.
+- `__proto__`, `constructor`, and `prototype` keys are dropped.
+- Objects in the snapshot, other than arrays, have a null prototype, so `console.log` prints them as `[Object: null prototype]`.
+- `toJSON` hooks added to `Object.prototype` or `Array.prototype` are ignored. Arrays in the snapshot carry a non-enumerable own `toJSON` set to `undefined`, so such a hook does not run when a logger stringifies them either.
+
+### Omitted values
+
+The snapshot leaves out:
+
+- Stream bodies and binary bodies (`Buffer`, `ArrayBuffer`, typed arrays, `DataView`, `Blob`, and `File`).
+- Axios errors nested in `response.data`, including errors from another realm such as an iframe or a `vm` context.
+- Values nested more than 100 levels deep.
+
+If a body cannot be read, `data` or the whole `response` is left out and `toJSON()` does not throw.
+
+### Limiting the size
+
+The snapshot has no size limit of its own. Set [`maxContentLength`](/pages/advanced/request-config#maxcontentlength) to bound the response body, and note that enforcement depends on the adapter:
+
+- The Node.js HTTP adapter enforces it.
+- The fetch adapter enforces it when it can determine the size: from a declared `Content-Length`, by measuring the body as it reads it, from the estimated decoded size of a `data:` URL, or, in environments without response stream support, from the body after reading it.
+- The XHR adapter does not enforce it, so the snapshot body has no size bound in browsers that use XHR.
+
+A value reached through several properties is copied once per property, as `JSON.stringify` does. Data from a custom `transformResponse` that reuses objects heavily can therefore produce a large snapshot.
+
+### Logging with pino
+
+The default `err` serializer in pino-std-serializers 7.1.0 and earlier, which pino 10.4.0 uses, copies the enumerable properties of the error and never calls `toJSON()`. With those versions, `serializeErrorResponse` and `redact` have no effect and pino logs the raw `response`. Later releases may call `toJSON()`. A custom `err` serializer that calls it works with any version:
+
+```js
+import axios from 'axios';
+import pino from 'pino';
+
+const logger = pino({
+  serializers: {
+    err: (err) => (axios.isAxiosError(err) ? err.toJSON() : pino.stdSerializers.err(err)),
+  },
 });
 ```
 
@@ -150,7 +260,7 @@ Keep the following in mind:
 
 ## Handling timeouts
 
-When a request exceeds its configured `timeout`, axios rejects with `ECONNABORTED` by default. Set `transitional.clarifyTimeoutError: true` to receive `ETIMEDOUT` instead, which makes timeout errors easier to distinguish from other aborts.
+For Axios timeout errors, the `http` and `xhr` adapters reject with `ECONNABORTED` by default. Set `transitional.clarifyTimeoutError: true` to get `ETIMEDOUT` from those adapters. The `fetch` adapter uses `ETIMEDOUT` regardless of this setting.
 
 ```js
 async function fetchWithTimeout() {
@@ -158,7 +268,7 @@ async function fetchWithTimeout() {
     const response = await axios.get("https://example.com/data", {
       timeout: 5000, // 5 seconds
       transitional: {
-        // set to true if you prefer ETIMEDOUT over ECONNABORTED
+        // Use ETIMEDOUT for timeouts in the http and xhr adapters.
         clarifyTimeoutError: true,
       },
     });

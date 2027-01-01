@@ -276,9 +276,11 @@ La propiedad `maxBodyLength` define el tamaño máximo del cuerpo de la solicitu
 
 ### `redact`
 
-La propiedad `redact` es un arreglo opcional de nombres de claves de configuración que se enmascararán cuando un `AxiosError` se serialice con `toJSON()`. La coincidencia es insensible a mayúsculas/minúsculas y recursiva a lo largo de la configuración de la solicitud serializada. Los valores coincidentes se reemplazan por `[REDACTED ****]`.
+La propiedad `redact` es un arreglo opcional de nombres de claves de configuración que se enmascararán cuando un `AxiosError` se serialice con `toJSON()`. La coincidencia es insensible a mayúsculas/minúsculas y recursiva a lo largo de la configuración de la solicitud serializada. Los valores coincidentes se reemplazan por `[REDACTED ****]`. Con [`serializeErrorResponse`](#serializeerrorresponse) habilitado, la misma lista también se aplica a la instantánea de la respuesta.
 
 La coincidencia recorre objetos planos (incluso los que definen `toJSON()`), arreglos, instancias de clases y `AxiosHeaders`, que primero se convierte en un objeto plano. Cualquier otro objeto que tenga un método `toJSON()`, como un objeto `URL` o una instancia de clase que define `toJSON()`, se serializa tal cual y su contenido no se examina. Además, `redact` solo compara nombres de claves, por lo que las credenciales dentro de una cadena de URL, como `url: 'http://user:pass@example.com'`, no se enmascaran. Para enmascarar un valor completo, incluye su clave padre, por ejemplo `redact: ['auth', 'proxy']`.
+
+Los agentes de Node se reemplazan por una etiqueta como `[Agent]` en lugar de recorrerse, y el valor de una clave de objeto enmascarada no se lee al serializar la configuración. `AxiosHeaders` y algunos otros valores son excepciones. Consulta [Manejo de errores](/es/pages/advanced/error-handling).
 
 `redact` solo afecta a la serialización del error. No modifica los datos de la solicitud, los encabezados ni el objeto de configuración original.
 
@@ -293,6 +295,25 @@ axios
     console.log(error.toJSON().config);
   });
 ```
+
+### `serializeErrorResponse`
+
+Cuando `serializeErrorResponse` es `true`, `AxiosError#toJSON()` incluye una instantánea `response` con `status`, `statusText`, `headers` y `data` de la respuesta de error. Por defecto, `response` se omite para evitar un JSON circular. Puedes establecer la opción por solicitud o en los valores predeterminados de la instancia. Los valores no booleanos se rechazan con `ERR_BAD_OPTION_VALUE`.
+
+La instantánea incluye encabezados como `set-cookie` y el cuerpo de la respuesta, salvo los [valores omitidos](/es/pages/advanced/error-handling#valores-omitidos), como streams, datos binarios y valores anidados a gran profundidad. Incluye las claves sensibles en [`redact`](#redact). `redact` se aplica a todos los niveles de `headers` y `data` que contiene la instantánea, e incluir `data` o `headers` oculta ese campo completo tanto en la configuración como en la respuesta. Los cuerpos de tipo cadena no se examinan.
+
+```js
+axios
+  .get('/user/12345', {
+    serializeErrorResponse: true,
+    redact: ['authorization', 'set-cookie'],
+  })
+  .catch((error) => {
+    console.log(error.toJSON().response);
+  });
+```
+
+Consulta [Instantáneas de la respuesta del error](/es/pages/advanced/error-handling#instantaneas-de-la-respuesta-del-error) para conocer las reglas de serialización, los valores omitidos y los límites de tamaño.
 
 ### `validateStatus`
 
@@ -369,6 +390,8 @@ await client.get('http://localhost/pods', { socketPath: '/var/run/kubelet.sock' 
 ```
 
 Un array vacío (`allowedSocketPaths: []`) bloquea todas las rutas de socket.
+
+Las rutas se comparan después de resolver los segmentos `.` y `..`, sin seguir enlaces simbólicos, y la solicitud se conecta a esa ruta normalizada. Por ejemplo, `/run/link/../app.sock` se comprueba y se conecta como `/run/app.sock`, aunque `link` sea un directorio enlazado simbólicamente. Un `socketPath` absoluto se conecta a su ruta absoluta normalizada. Un `socketPath` relativo se conecta a su ruta absoluta resuelta. Solo cuando esta supera el límite de 103 bytes para rutas de sockets Unix se conecta en su lugar a la ruta relativa al directorio de trabajo actual, y solo si esa ruta es más corta. Esa ruta relativa se resuelve con el directorio de trabajo vigente al abrir la conexión, así que evita cambiar el directorio de trabajo mientras haya solicitudes de este tipo pendientes. Las tuberías con nombre de Windows y los nombres de sockets abstractos de Linux (con un `\0` inicial) se comparan y se conectan exactamente como se indican. Sin `allowedSocketPaths`, `socketPath` se usa tal como se indica.
 
 ### `transport`
 
@@ -470,7 +493,7 @@ La propiedad `transitional` te permite habilitar o deshabilitar ciertas caracter
   :::
 
 - `forcedJSONParsing`: Fuerza a axios a analizar la cadena de respuesta como JSON incluso si `responseType` no es `'json'`.
-- `clarifyTimeoutError`: Clarifica el mensaje de error cuando una solicitud expira. Es útil cuando depuras problemas de timeout.
+- `clarifyTimeoutError`: Establece esta opción en `true` para usar `ETIMEDOUT` cuando se agota el tiempo de espera en los adaptadores `http` y `xhr`. Por defecto usan `ECONNABORTED`. El adaptador `fetch` usa `ETIMEDOUT` independientemente de esta opción.
 - `validateStatusUndefinedResolves`: Si se establece en `true` _(predeterminado)_, un `validateStatus: undefined` explícito resuelve todos los estados de respuesta por compatibilidad. Establécelo en `false` para tratar `undefined` explícito como si `validateStatus` se hubiera omitido, de modo que axios use el validador configurado/predeterminado. Usa `validateStatus: null` o un validador que devuelva `true` cuando quieras intencionalmente resolver todos los estados.
 - `advertiseZstdAcceptEncoding`: Cuando se establece en `true`, axios añade `zstd` al encabezado `Accept-Encoding` predeterminado cuando el runtime actual de Node.js soporta descompresión zstd. Las respuestas zstd se descomprimen automáticamente cuando son compatibles y `decompress` es `true`.
 - `legacyInterceptorReqResOrdering`: Cuando se establece en `true`, se usará el orden de solicitud/respuesta de interceptores heredado.
@@ -568,6 +591,7 @@ La propiedad `maxRate` define el **ancho de banda** máximo (en bytes por segund
   maxContentLength: 2000,
   maxBodyLength: 2000,
   redact: ['authorization', 'password'],
+  serializeErrorResponse: false,
   validateStatus: function (status) {
     return status >= 200 && status < 300;
   },

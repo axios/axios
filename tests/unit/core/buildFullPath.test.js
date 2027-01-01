@@ -143,4 +143,38 @@ describe('core::buildFullPath', () => {
     expect(error.code).toBe(AxiosError.ERR_INVALID_URL);
     expect(error.message).toBe('Invalid URL "http:example.com/api": missing "//" after protocol');
   });
+
+  it('keeps the request on the current origin with a slash-only baseURL when allowAbsoluteUrls is false', () => {
+    const origin = 'https://origin.example/app/page';
+
+    [
+      '\\\\other.example/users',
+      '/\\other.example/users',
+      '\t/other.example/users',
+      '//other.example/users',
+    ].forEach((url) => {
+      const fullPath = buildFullPath('/', url, false);
+
+      expect(new URL(fullPath, origin).host).toBe('origin.example');
+    });
+  });
+
+  it('redacts a long malformed URL quickly', () => {
+    const url = 'https:example.com/' + '?'.repeat(1 << 17);
+    const start = performance.now();
+
+    expect(() => buildFullPath(undefined, url)).toThrowError(
+      expect.objectContaining({
+        code: AxiosError.ERR_INVALID_URL,
+        message: `Invalid URL "${url}": missing "//" after protocol`,
+      })
+    );
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it('redacts query values in a malformed URL with repeated separators', () => {
+    expect(() => buildFullPath(undefined, 'https:example.com/a?b?c=1?d=2&&e&f=3#g=4')).toThrowError(
+      'Invalid URL "https:example.com/a?b?c=[REDACTED ****]&&e&f=[REDACTED ****]#g=[REDACTED ****]": missing "//" after protocol'
+    );
+  });
 });

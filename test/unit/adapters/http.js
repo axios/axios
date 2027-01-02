@@ -872,6 +872,8 @@ describe("supports http with nodejs", function () {
         res.end(
           JSON.stringify({
             method: req.method,
+            host: req.headers.host,
+            signature: req.headers["x-signature"],
             contentLength: req.headers["content-length"],
             transferEncoding: req.headers["transfer-encoding"],
             body: Buffer.concat(chunks).toString(),
@@ -1018,6 +1020,52 @@ describe("supports http with nodejs", function () {
       assert.strictEqual(response.data.contentLength, String(length));
       assert.strictEqual(response.data.body.length, length);
       assert.strictEqual(response.config.headers["content-length"], "3");
+    });
+
+    it("does not keep a length that the form headers add", async function () {
+      await start();
+      var form = new FormData();
+      form.append("field", "value");
+      var length = form.getLengthSync();
+      var getHeaders = form.getHeaders;
+      form.getHeaders = function () {
+        return Object.assign(getHeaders.call(form), { "content-length": length });
+      };
+      var response = await client.post("/", form);
+
+      assert.strictEqual(response.data.contentLength, String(length));
+      assert.strictEqual(hasContentLength(response.config.headers), false);
+    });
+
+    it("sends the headers that paramsSerializer sets", async function () {
+      await start();
+      client.interceptors.request.use(function (config) {
+        config.paramsSerializer = function () {
+          config.headers["X-Signature"] = "signed";
+          return "a=1";
+        };
+        return config;
+      });
+      var response = await client.post("/", "first", { params: { a: 1 } });
+
+      assert.strictEqual(response.data.signature, "signed");
+      assert.strictEqual(response.data.contentLength, "5");
+      assert.strictEqual(hasContentLength(response.config.headers), false);
+    });
+
+    it("sends the new host when a proxied config is reused without the proxy", async function () {
+      await start();
+      var port = server.address().port;
+      var first = await client.post("http://origin.invalid/", "first", {
+        proxy: { host: "127.0.0.1", port: port, auth: { username: "user", password: "pass" } },
+      });
+      var second = await reuse(first.config, { url: "/", proxy: false, data: "a longer body" });
+
+      assert.strictEqual(first.data.host, "origin.invalid");
+      assert.strictEqual(first.config.headers.host, undefined);
+      assert.strictEqual(first.config.headers["Proxy-Authorization"], undefined);
+      assert.strictEqual(second.data.host, "127.0.0.1:" + port);
+      assert.strictEqual(second.data.contentLength, "13");
     });
 
     it("does not keep the computed length but keeps the User-Agent on the config", async function () {

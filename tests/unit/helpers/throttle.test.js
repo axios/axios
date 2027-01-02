@@ -50,6 +50,25 @@ describe('helpers::throttle', () => {
     expect(listener.mock.calls).toEqual([['first'], ['latest']]);
   });
 
+  it('should wait at most one interval when the system clock moves backward', () => {
+    const listener = vi.fn();
+    const [throttled] = throttle(listener, 1);
+
+    throttled('first');
+    vi.setSystemTime(Date.now() - 60000);
+    throttled('pending');
+    vi.advanceTimersByTime(999);
+    throttled('latest');
+    expect(listener.mock.calls).toEqual([['first']]);
+
+    vi.advanceTimersByTime(1);
+    expect(listener.mock.calls).toEqual([['first'], ['latest']]);
+
+    throttled('next');
+    vi.advanceTimersByTime(1000);
+    expect(listener.mock.calls).toEqual([['first'], ['latest'], ['next']]);
+  });
+
   it('should cancel the trailing timer on flush and restart the window from the flush', () => {
     const listener = vi.fn();
     const [throttled, flush] = throttle(listener, 1);

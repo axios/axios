@@ -27,6 +27,18 @@ const parsedHeaderParameters: axios.AxiosHeaderParameters = headers.get(
   axios.AxiosHeaders.parseParameters
 );
 
+const rawHeaders = [
+  headers.getContentType(),
+  headers.getContentLength(),
+  headers.getAccept(),
+  headers.getUserAgent(),
+  headers.getAuthorization(),
+] as const;
+const headerStrings: typeof rawHeaders = ['text/plain', '42', '*/*', 'client', 'Bearer token'];
+// @ts-expect-error -- only a RegExp argument selects the match overload
+const invalidMatch: RegExpExecArray | null = headers.getContentType();
+const contentTypeMatch: RegExpExecArray | null = headers.getContentType(/text/);
+
 const encodingHeaders = new axios.AxiosHeaders();
 encodingHeaders.setContentEncoding('gzip');
 encodingHeaders.setAcceptEncoding('gzip, br');

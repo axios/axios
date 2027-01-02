@@ -2,6 +2,7 @@ var axios = require("../../../index");
 var http = require("http");
 var https = require("https");
 var net = require("net");
+var stream = require("stream");
 // Pre-load `dns` so it isn't lazy-required from inside an http request
 // after a test pollutes `Object.prototype.get` — on older Node versions
 // the lazy `Object.defineProperty` call in dns.js inherits the polluted
@@ -855,6 +856,190 @@ describe("supports http with nodejs", function () {
           })
           .catch(done);
       });
+  });
+
+  describe("reusing a request config with another body", function () {
+    var client;
+
+    function respondWithRequest(req, res, statusCode) {
+      var chunks = [];
+      req.on("data", function (chunk) {
+        chunks.push(chunk);
+      });
+      req.on("end", function () {
+        res.statusCode = statusCode || 200;
+        res.setHeader("Content-Type", "application/json");
+        res.end(
+          JSON.stringify({
+            method: req.method,
+            contentLength: req.headers["content-length"],
+            transferEncoding: req.headers["transfer-encoding"],
+            body: Buffer.concat(chunks).toString(),
+          })
+        );
+      });
+    }
+
+    function start(handler) {
+      return new Promise(function (resolve) {
+        server = http.createServer(handler || function (req, res) {
+          respondWithRequest(req, res);
+        });
+        server.listen(0, "127.0.0.1", function () {
+          // The timeout turns a request that waits for missing body bytes into a failure.
+          client = axios.create({
+            baseURL: "http://127.0.0.1:" + server.address().port,
+            proxy: false,
+            timeout: 2000,
+          });
+          resolve();
+        });
+      });
+    }
+
+    function reuse(config, changes) {
+      return client.request(Object.assign({}, config, changes));
+    }
+
+    function hasContentLength(headers) {
+      return Object.keys(headers).some(function (name) {
+        return name.toLowerCase() === "content-length";
+      });
+    }
+
+    [undefined, 0].forEach(function (maxRedirects) {
+      it("sends the length of the new body (maxRedirects: " + maxRedirects + ")", async function () {
+        await start();
+        var first = await client.post("/", { note: "first" }, { maxRedirects: maxRedirects });
+        var longer = await reuse(first.config, { data: { note: "a longer note" } });
+        var shorter = await reuse(longer.config, { data: { n: 1 } });
+
+        assert.strictEqual(longer.data.body, '{"note":"a longer note"}');
+        assert.strictEqual(longer.data.contentLength, "24");
+        assert.strictEqual(shorter.data.body, '{"n":1}');
+        assert.strictEqual(shorter.data.contentLength, "7");
+      });
+    });
+
+    it("sends the length of a new body after an error response", async function () {
+      var attempts = 0;
+      await start(function (req, res) {
+        attempts += 1;
+        respondWithRequest(req, res, attempts === 1 ? 503 : 200);
+      });
+      var error = await client.post("/", "first").then(assert.fail, function (reason) {
+        return reason;
+      });
+      var response = await reuse(error.config, { data: "a longer second body" });
+
+      assert.strictEqual(response.data.body, "a longer second body");
+      assert.strictEqual(response.data.contentLength, "20");
+    });
+
+    it("sends the length of a body that transformRequest changes on a retry", async function () {
+      var bodies = ["first", "a longer second body"];
+      await start();
+      var first = await client.post("/", null, {
+        transformRequest: [
+          function () {
+            return bodies.shift();
+          },
+        ],
+      });
+      var response = await client.request(first.config);
+
+      assert.strictEqual(response.data.body, "a longer second body");
+      assert.strictEqual(response.data.contentLength, "20");
+    });
+
+    it("does not declare a length when the body is removed or streamed", async function () {
+      await start();
+      var first = await client.post("/", "first");
+      var removed = await reuse(first.config, { method: "get", data: undefined });
+      var streamed = await reuse(first.config, {
+        data: stream.Readable.from(["a streamed ", "body"]),
+      });
+
+      assert.strictEqual(removed.data.method, "GET");
+      assert.strictEqual(removed.data.contentLength, undefined);
+      assert.strictEqual(streamed.data.body, "a streamed body");
+      assert.strictEqual(streamed.data.contentLength, undefined);
+      assert.strictEqual(streamed.data.transferEncoding, "chunked");
+    });
+
+    it("keeps the body and its length across a 307 redirect", async function () {
+      await start(function (req, res) {
+        if (req.url === "/redirect") {
+          req.resume();
+          res.writeHead(307, { Location: "/" });
+          res.end();
+          return;
+        }
+        respondWithRequest(req, res);
+      });
+      var first = await client.post("/redirect", "first");
+      var second = await reuse(first.config, { data: "a longer body" });
+
+      assert.strictEqual(first.data.body, "first");
+      assert.strictEqual(first.data.contentLength, "5");
+      assert.strictEqual(second.data.body, "a longer body");
+      assert.strictEqual(second.data.contentLength, "13");
+    });
+
+    it("keeps a Content-Length set by the caller", async function () {
+      await start();
+      var response = await client.post("/", stream.Readable.from(["body"]), {
+        headers: { "content-length": 4 },
+      });
+
+      assert.strictEqual(response.data.contentLength, "4");
+      assert.strictEqual(response.data.transferEncoding, undefined);
+      assert.strictEqual(response.config.headers["content-length"], "4");
+    });
+
+    it("restores a caller Content-Length that the form headers replace", async function () {
+      await start();
+      var form = new FormData();
+      form.append("field", "value");
+      var length = form.getLengthSync();
+      var response = await client.post("/", form, {
+        headers: { "content-length": 3 },
+        transformRequest: [
+          function (data) {
+            var getHeaders = data.getHeaders;
+            data.getHeaders = function () {
+              return Object.assign(getHeaders.call(data), { "content-length": length });
+            };
+            return data;
+          },
+        ],
+      });
+
+      assert.strictEqual(response.data.contentLength, String(length));
+      assert.strictEqual(response.data.body.length, length);
+      assert.strictEqual(response.config.headers["content-length"], "3");
+    });
+
+    it("does not keep the computed length but keeps the User-Agent on the config", async function () {
+      await start();
+      var response = await client.post("/", "first");
+      var error = await client
+        .post("/", "first", {
+          params: { a: 1 },
+          paramsSerializer: function () {
+            throw new Error("cannot serialize");
+          },
+        })
+        .then(assert.fail, function (reason) {
+          return reason;
+        });
+
+      assert.strictEqual(response.data.contentLength, "5");
+      assert.strictEqual(hasContentLength(response.config.headers), false);
+      assert.ok(/^axios\//.test(response.config.headers["User-Agent"]));
+      assert.strictEqual(error.message, "cannot serialize");
+      assert.strictEqual(hasContentLength(error.config.headers), false);
+    });
   });
 
   it("should allow the Content-Length header to be overridden", function (done) {

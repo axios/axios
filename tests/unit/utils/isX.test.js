@@ -339,4 +339,11 @@ describe('utils::isX', () => {
       expect(utils.isPlainObject(Object.freeze({}))).toEqual(true);
     });
   });
+
+  it('should flatten strict-mode functions without throwing', () => {
+    const fn = () => {};
+    fn.url = '/test';
+    const flattened = utils.toSafeFlatObject(fn);
+    expect(flattened.url).toEqual('/test');
+  });
 });

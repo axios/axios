@@ -18,7 +18,7 @@ const { data, headers, status } = await axios.post(
 
 ## `http2Options`
 
-可以通过 `http2Options` 配置对象传入内部 `session.request()` 调用的原生额外选项，其中还包括自定义的 `sessionTimeout` 参数，用于控制空闲 HTTP/2 会话在关闭前保持存活的时间（毫秒），默认值为 `1000ms`。
+可以通过 `http2Options` 配置对象传入内部 `http2.connect()` 调用的原生额外选项（包括 `ca`、`rejectUnauthorized` 等 TLS 选项），其中还包括自定义的 `sessionTimeout` 参数，用于控制空闲 HTTP/2 会话在关闭前保持存活的时间（毫秒），默认值为 `1000ms`。
 
 ```js
 {
@@ -101,4 +101,4 @@ const { data, headers, status } = await axios.post(
 | `httpVersion` | `number` | `1` | 使用的 HTTP 协议版本，设置为 `2` 可启用 HTTP/2。 |
 | `http2Options.sessionTimeout` | `number` | `1000` | 空闲 HTTP/2 会话关闭前等待的时间（毫秒）。 |
 
-Node.js 内置 `http2` 模块支持的其他原生 `session.request()` 选项也可以通过 `http2Options` 传入。
+Node.js 内置 `http2` 模块支持的其他原生 [`http2.connect()`](https://nodejs.org/api/http2.html#http2connectauthority-options-listener) 选项也可以通过 `http2Options` 传入。`session.request()` 的单次请求选项（例如 `endStream`）不会生效。

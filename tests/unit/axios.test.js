@@ -333,6 +333,34 @@ describe('Axios', () => {
     assert.strictEqual(response.config.headers.get('query'), 'd');
   });
 
+  it('should prefer method headers over common headers regardless of casing', async () => {
+    const client = axios.create({ headers: { common: { 'X-Color': 'red' } } });
+
+    const response = await client.get('/colors', {
+      headers: {
+        common: { 'x-color': 'green' },
+        get: { 'X-Color': 'blue' },
+      },
+      adapter: echoHeaders,
+    });
+
+    assert.strictEqual(response.config.headers.get('X-Color'), 'blue');
+  });
+
+  it('should apply method overrides before locking disabled headers', async () => {
+    const response = await axios.get('/colors', {
+      headers: {
+        common: { 'X-Color': false, 'X-Size': 'small' },
+        get: { 'x-color': 'blue', 'x-size': false },
+        'X-Size': 'large',
+      },
+      adapter: echoHeaders,
+    });
+
+    assert.strictEqual(response.config.headers.get('X-Color'), 'blue');
+    assert.strictEqual(response.config.headers.get('X-Size'), false);
+  });
+
   it('should treat an AxiosHeaders instance under a method name as defaults', async () => {
     const client = axios.create();
 

@@ -78,3 +78,11 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Required content:** State the default and how to opt in. axios does not expose pushed streams on the response. Say that `createConnection`, `lookup`, `path`, `servername` and `socket` apply to the session only when axios or `http2Options` sets them.
 - **Examples:** `http2Options: { settings: { enablePush: true } }`
 - **Notes:** None.
+
+### Header rewrite matchers
+
+- **Change:** Header rewrite matchers.
+- **Source:** [#11247](https://github.com/axios/axios/issues/11247).
+- **Status:** Pending.
+- **Docs targets:** README and docs site sections for `AxiosHeaders#set` and named setters.
+- **Required content:** Explain that callbacks, string substrings, and regular expressions match the current string value when setting a single named header. Bulk setters continue to accept a boolean rewrite argument. A callback receives the current value, stored header name, and headers instance, with the instance also bound as `this`. Missing or undefined headers are set without invoking the matcher. Null, false, and multi-value headers keep their existing value when a matcher is supplied. Replacing a stored `false` still requires passing `true` as the rewrite argument.

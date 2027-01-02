@@ -9,6 +9,10 @@ type AxiosHeaderMatcher =
   | RegExp
   | ((this: AxiosHeaders, value: string, name: string) => boolean);
 
+type AxiosHeaderRewriteMatcher =
+  | string
+  | RegExp
+  | ((this: AxiosHeaders, value: string, name: string, headers: AxiosHeaders) => boolean);
 type AxiosHeaderParser = (this: AxiosHeaders, value: axios.AxiosHeaderValue, header: string) => any;
 
 type CommonRequestHeadersList =
@@ -47,7 +51,7 @@ declare class AxiosHeaders {
   set(
     headerName?: string,
     value?: axios.AxiosHeaderValue,
-    rewrite?: boolean | AxiosHeaderMatcher
+    rewrite?: boolean | AxiosHeaderRewriteMatcher
   ): AxiosHeaders;
   set(headers?: axios.RawAxiosHeaders | AxiosHeaders | string, rewrite?: boolean): AxiosHeaders;
   set(headers?: Iterable<[string, axios.AxiosHeaderValue]>, rewrite?: boolean): AxiosHeaders;
@@ -85,32 +89,38 @@ declare class AxiosHeaders {
     ...targets: Array<AxiosHeaders | axios.RawAxiosHeaders | string | undefined | null>
   ): AxiosHeaders;
 
-  setContentType(value: ContentType, rewrite?: boolean | AxiosHeaderMatcher): AxiosHeaders;
+  setContentType(value: ContentType, rewrite?: boolean | AxiosHeaderRewriteMatcher): AxiosHeaders;
   getContentType(parser?: RegExp): RegExpExecArray | null;
   getContentType(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
   hasContentType(matcher?: AxiosHeaderMatcher): boolean;
 
   setContentLength(
     value: axios.AxiosHeaderValue,
-    rewrite?: boolean | AxiosHeaderMatcher
+    rewrite?: boolean | AxiosHeaderRewriteMatcher
   ): AxiosHeaders;
   getContentLength(parser?: RegExp): RegExpExecArray | null;
   getContentLength(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
   hasContentLength(matcher?: AxiosHeaderMatcher): boolean;
 
-  setAccept(value: axios.AxiosHeaderValue, rewrite?: boolean | AxiosHeaderMatcher): AxiosHeaders;
+  setAccept(
+    value: axios.AxiosHeaderValue,
+    rewrite?: boolean | AxiosHeaderRewriteMatcher
+  ): AxiosHeaders;
   getAccept(parser?: RegExp): RegExpExecArray | null;
   getAccept(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
   hasAccept(matcher?: AxiosHeaderMatcher): boolean;
 
-  setUserAgent(value: axios.AxiosHeaderValue, rewrite?: boolean | AxiosHeaderMatcher): AxiosHeaders;
+  setUserAgent(
+    value: axios.AxiosHeaderValue,
+    rewrite?: boolean | AxiosHeaderRewriteMatcher
+  ): AxiosHeaders;
   getUserAgent(parser?: RegExp): RegExpExecArray | null;
   getUserAgent(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
   hasUserAgent(matcher?: AxiosHeaderMatcher): boolean;
 
   setContentEncoding(
     value: axios.AxiosHeaderValue,
-    rewrite?: boolean | AxiosHeaderMatcher
+    rewrite?: boolean | AxiosHeaderRewriteMatcher
   ): AxiosHeaders;
   getContentEncoding(parser: typeof AxiosHeaders.parseParameters): axios.AxiosHeaderParameters;
   getContentEncoding(parser: RegExp): RegExpExecArray | null;
@@ -119,7 +129,7 @@ declare class AxiosHeaders {
 
   setAcceptEncoding(
     value: axios.AxiosHeaderValue,
-    rewrite?: boolean | AxiosHeaderMatcher
+    rewrite?: boolean | AxiosHeaderRewriteMatcher
   ): AxiosHeaders;
   getAcceptEncoding(parser: typeof AxiosHeaders.parseParameters): axios.AxiosHeaderParameters;
   getAcceptEncoding(parser: RegExp): RegExpExecArray | null;
@@ -128,7 +138,7 @@ declare class AxiosHeaders {
 
   setAuthorization(
     value: axios.AxiosHeaderValue,
-    rewrite?: boolean | AxiosHeaderMatcher
+    rewrite?: boolean | AxiosHeaderRewriteMatcher
   ): AxiosHeaders;
   getAuthorization(parser?: RegExp): RegExpExecArray | null;
   getAuthorization(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;

@@ -26,6 +26,12 @@ const parsedHeaderParameters: axios.AxiosHeaderParameters = headers.get(
   'content-type',
   axios.AxiosHeaders.parseParameters
 );
+headers.set('Content-Type', 'application/json', function (value, name, instance) {
+  return instance === this && instance.has(name) && value.startsWith('text/');
+});
+headers.setContentType('text/plain', (value, name, instance) => {
+  return instance.has(name) && value.startsWith('application/');
+});
 
 const encodingHeaders = new axios.AxiosHeaders();
 encodingHeaders.setContentEncoding('gzip');

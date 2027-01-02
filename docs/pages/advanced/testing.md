@@ -49,9 +49,14 @@ describe("getUser", () => {
 
 To test error-handling paths that inspect `error.response`, create an `AxiosError` instance directly:
 
+`vi.mock("axios")` also mocks the `AxiosError` class, so an error built from the mocked class has no `message`, `code` or `response`. Load the real class with `vi.importActual`:
+
 ```js
-import axios, { AxiosError } from "axios";
+import axios from "axios";
 import { vi } from "vitest";
+
+vi.mock("axios");
+const { AxiosError } = await vi.importActual("axios");
 
 const mockError = new AxiosError(
   "Not Found",

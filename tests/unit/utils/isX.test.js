@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import vm from 'node:vm';
 import utils from '../../../lib/utils.js';
 
 describe('utils::isX', () => {
@@ -216,6 +217,30 @@ describe('utils::isX', () => {
 
     expect(utils.getSafeProp(source, behavior)).toEqual(undefined);
     expect(Object.prototype.hasOwnProperty.call(flattened, behavior)).toEqual(false);
+  });
+
+  it('should flatten function sources without reading forbidden caller/arguments properties', () => {
+    const sources = [
+      () => {},
+      async () => {},
+      function strictFn() {},
+      class Example {},
+      vm.runInNewContext('(() => {})'),
+      vm.runInNewContext('(function foreignFn() {})'),
+    ];
+
+    for (const source of sources) {
+      source.url = '/test';
+      const flattened = utils.toSafeFlatObject(source);
+
+      expect(flattened.url).toEqual('/test');
+      expect(Object.getPrototypeOf(flattened)).toEqual(null);
+      expect(Object.prototype.hasOwnProperty.call(flattened, 'caller')).toEqual(false);
+      expect(Object.prototype.hasOwnProperty.call(flattened, 'callee')).toEqual(false);
+      expect(Object.prototype.hasOwnProperty.call(flattened, 'arguments')).toEqual(false);
+      expect(Object.prototype.hasOwnProperty.call(flattened, 'apply')).toEqual(false);
+      expect(Object.prototype.hasOwnProperty.call(flattened, 'call')).toEqual(false);
+    }
   });
 
   it('should validate Date', () => {

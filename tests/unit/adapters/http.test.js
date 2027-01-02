@@ -7054,6 +7054,286 @@ describe('supports http with nodejs', () => {
         }
       );
     });
+
+    describe('mid-body NO_ERROR reset with Content-Length', () => {
+      const encodeH2Frame = (type, flags, streamId, payload = Buffer.alloc(0)) => {
+        const header = Buffer.alloc(9);
+        header.writeUIntBE(payload.length, 0, 3);
+        header[3] = type;
+        header[4] = flags;
+        header.writeUInt32BE(streamId & 0x7fffffff, 5);
+        return Buffer.concat([header, payload]);
+      };
+
+      const encodeIndexedNameHeader = (nameIndex, value) => {
+        const valueBuf = Buffer.from(String(value), 'ascii');
+        const nameBytes = nameIndex < 15 ? [nameIndex] : [0x0f, nameIndex - 15];
+        return Buffer.concat([Buffer.from([...nameBytes, valueBuf.length]), valueBuf]);
+      };
+
+      const startRawH2Server = async ({
+        statusByte = 0x88,
+        headersBuf = Buffer.alloc(0),
+        headerFlags = 0x04,
+        body = null,
+        dataFlags = 0x00,
+        rstCode = null,
+        rstDelayMs = 20,
+      }) => {
+        const sockets = new Set();
+        const server = net.createServer((socket) => {
+          sockets.add(socket);
+          socket.on('close', () => sockets.delete(socket));
+          socket.on('error', () => {});
+
+          let buffer = Buffer.alloc(0);
+          let prefaceRead = false;
+          let responded = false;
+
+          socket.on('data', (chunk) => {
+            buffer = Buffer.concat([buffer, chunk]);
+            if (!prefaceRead) {
+              if (buffer.length < 24) return;
+              prefaceRead = true;
+              buffer = buffer.subarray(24);
+              socket.write(encodeH2Frame(0x04, 0x00, 0));
+            }
+
+            while (buffer.length >= 9) {
+              const length = buffer.readUIntBE(0, 3);
+              if (buffer.length < 9 + length) break;
+              const type = buffer[3];
+              const flags = buffer[4];
+              const streamId = buffer.readUInt32BE(5) & 0x7fffffff;
+              buffer = buffer.subarray(9 + length);
+
+              if (type === 0x04 && !(flags & 0x01)) {
+                socket.write(encodeH2Frame(0x04, 0x01, 0));
+              } else if (type === 0x01 && !responded) {
+                responded = true;
+                socket.write(
+                  encodeH2Frame(
+                    0x01,
+                    headerFlags,
+                    streamId,
+                    Buffer.concat([Buffer.from([statusByte]), headersBuf])
+                  )
+                );
+                if (body !== null) {
+                  socket.write(encodeH2Frame(0x00, dataFlags, streamId, body));
+                }
+                if (rstCode !== null) {
+                  const sendReset = () => {
+                    if (socket.destroyed) return;
+                    const payload = Buffer.alloc(4);
+                    payload.writeUInt32BE(rstCode, 0);
+                    socket.write(encodeH2Frame(0x03, 0x00, streamId, payload));
+                  };
+                  if (rstDelayMs > 0) {
+                    setTimeout(sendReset, rstDelayMs);
+                  } else {
+                    sendReset();
+                  }
+                }
+              }
+            }
+          });
+        });
+
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+        return {
+          url: `http://127.0.0.1:${server.address().port}/`,
+          close: async () => {
+            for (const socket of sockets) {
+              socket.destroy();
+            }
+            await new Promise((resolve) => server.close(resolve));
+          },
+        };
+      };
+
+      it('should reject a buffered response cut off mid-body by RST_STREAM(NO_ERROR) when Content-Length is declared', async () => {
+        const server = await startRawH2Server({
+          headersBuf: encodeIndexedNameHeader(28, '100'),
+          body: Buffer.from('{"items":[1,2,'),
+          dataFlags: 0x00,
+          rstCode: 0,
+        });
+
+        try {
+          await assert.rejects(axios.get(server.url, { httpVersion: 2, proxy: false }), (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ERR_BAD_RESPONSE);
+            assert.strictEqual(error.message, 'stream has been aborted');
+            assert.strictEqual(error.response?.status, 200);
+            assert.strictEqual(error.response?.headers['content-length'], '100');
+            return true;
+          });
+        } finally {
+          await server.close();
+        }
+      });
+
+      it('should reject a buffered response reset by NO_ERROR before any DATA frame when Content-Length is positive', async () => {
+        const server = await startRawH2Server({
+          headersBuf: encodeIndexedNameHeader(28, '100'),
+          headerFlags: 0x04,
+          body: null,
+          rstCode: 0,
+        });
+
+        try {
+          await assert.rejects(axios.get(server.url, { httpVersion: 2, proxy: false }), (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ERR_BAD_RESPONSE);
+            assert.strictEqual(error.message, 'stream has been aborted');
+            return true;
+          });
+        } finally {
+          await server.close();
+        }
+      });
+
+      it('should reject a gzipped response cut off after a complete member when wire bytes are shorter than Content-Length', async () => {
+        const gzChunk = zlib.gzipSync('hi');
+        const server = await startRawH2Server({
+          headersBuf: Buffer.concat([
+            encodeIndexedNameHeader(28, String(gzChunk.length + 50)),
+            encodeIndexedNameHeader(26, 'gzip'),
+          ]),
+          body: gzChunk,
+          dataFlags: 0x00,
+          rstCode: 0,
+        });
+
+        try {
+          await assert.rejects(axios.get(server.url, { httpVersion: 2, proxy: false }), (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ERR_BAD_RESPONSE);
+            assert.strictEqual(error.message, 'stream has been aborted');
+            return true;
+          });
+        } finally {
+          await server.close();
+        }
+      });
+
+      it('should resolve a complete gzipped response whose decompressed size is smaller than Content-Length', async () => {
+        const gzHi = zlib.gzipSync('hi');
+        assert.ok(gzHi.length > 2);
+
+        const server = await startRawH2Server({
+          headersBuf: Buffer.concat([
+            encodeIndexedNameHeader(28, String(gzHi.length)),
+            encodeIndexedNameHeader(26, 'gzip'),
+          ]),
+          body: gzHi,
+          dataFlags: 0x01,
+          rstCode: null,
+        });
+
+        try {
+          const response = await axios.get(server.url, { httpVersion: 2, proxy: false });
+          assert.strictEqual(response.status, 200);
+          assert.strictEqual(response.data, 'hi');
+        } finally {
+          await server.close();
+        }
+      });
+
+      it('should reject a truncated NO_ERROR reset response when onDownloadProgress is configured', async () => {
+        const server = await startRawH2Server({
+          headersBuf: encodeIndexedNameHeader(28, '100'),
+          body: Buffer.from('{"items":[1,2,'),
+          dataFlags: 0x00,
+          rstCode: 0,
+        });
+
+        try {
+          await assert.rejects(
+            axios.get(server.url, {
+              httpVersion: 2,
+              proxy: false,
+              onDownloadProgress: () => {},
+            }),
+            (error) => {
+              assert.ok(error instanceof AxiosError);
+              assert.strictEqual(error.code, AxiosError.ERR_BAD_RESPONSE);
+              assert.strictEqual(error.message, 'stream has been aborted');
+              return true;
+            }
+          );
+        } finally {
+          await server.close();
+        }
+      });
+
+      it('should resolve a complete response matching Content-Length even with a trailing NO_ERROR reset', async () => {
+        const body = Buffer.from('{"items":[1,2]}');
+        const server = await startRawH2Server({
+          headersBuf: encodeIndexedNameHeader(28, String(body.length)),
+          body,
+          dataFlags: 0x01,
+          rstCode: 0,
+          rstDelayMs: 5,
+        });
+
+        try {
+          const response = await axios.get(server.url, { httpVersion: 2, proxy: false });
+          assert.strictEqual(response.status, 200);
+          assert.deepStrictEqual(response.data, { items: [1, 2] });
+        } finally {
+          await server.close();
+        }
+      });
+
+      it('should resolve HEAD and 304 responses that declare a positive Content-Length without a body', async () => {
+        const headServer = await startRawH2Server({
+          headersBuf: encodeIndexedNameHeader(28, '100'),
+          headerFlags: 0x05,
+        });
+        const status304Server = await startRawH2Server({
+          statusByte: 0x8b, // :status 304 (static table index 11)
+          headersBuf: encodeIndexedNameHeader(28, '100'),
+          headerFlags: 0x05,
+        });
+
+        try {
+          const headRes = await axios.head(headServer.url, { httpVersion: 2, proxy: false });
+          assert.strictEqual(headRes.status, 200);
+          assert.strictEqual(headRes.data, '');
+
+          const res304 = await axios.get(status304Server.url, {
+            httpVersion: 2,
+            proxy: false,
+            validateStatus: () => true,
+          });
+          assert.strictEqual(res304.status, 304);
+          assert.strictEqual(res304.data, '');
+        } finally {
+          await Promise.all([headServer.close(), status304Server.close()]);
+        }
+      });
+
+      it('should ignore an inherited content-length property from Object.prototype', async () => {
+        const server = await startRawH2Server({
+          body: Buffer.from('OK'),
+          dataFlags: 0x01,
+          rstCode: null,
+        });
+
+        Object.prototype['content-length'] = '100';
+        try {
+          const response = await axios.get(server.url, { httpVersion: 2, proxy: false });
+          assert.strictEqual(response.status, 200);
+          assert.strictEqual(response.data, 'OK');
+        } finally {
+          delete Object.prototype['content-length'];
+          await server.close();
+        }
+      });
+    });
   });
 
   it('should not abort stream on settle rejection', async () => {

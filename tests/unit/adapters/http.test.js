@@ -7081,6 +7081,8 @@ describe('supports http with nodejs', () => {
         rstDelayMs = 20,
       }) => {
         const sockets = new Set();
+        const timers = new Set();
+        let resetSent = false;
         const server = net.createServer((socket) => {
           sockets.add(socket);
           socket.on('close', () => sockets.delete(socket));
@@ -7127,10 +7129,15 @@ describe('supports http with nodejs', () => {
                     if (socket.destroyed) return;
                     const payload = Buffer.alloc(4);
                     payload.writeUInt32BE(rstCode, 0);
+                    resetSent = true;
                     socket.write(encodeH2Frame(0x03, 0x00, streamId, payload));
                   };
                   if (rstDelayMs > 0) {
-                    setTimeout(sendReset, rstDelayMs);
+                    const timer = setTimeout(() => {
+                      timers.delete(timer);
+                      sendReset();
+                    }, rstDelayMs);
+                    timers.add(timer);
                   } else {
                     sendReset();
                   }
@@ -7144,7 +7151,14 @@ describe('supports http with nodejs', () => {
 
         return {
           url: `http://127.0.0.1:${server.address().port}/`,
+          get resetSent() {
+            return resetSent;
+          },
           close: async () => {
+            for (const timer of timers) {
+              clearTimeout(timer);
+            }
+            timers.clear();
             for (const socket of sockets) {
               socket.destroy();
             }
@@ -7269,18 +7283,42 @@ describe('supports http with nodejs', () => {
         }
       });
 
+      it('should reject a truncated buffered response when Content-Length exceeds Number.MAX_SAFE_INTEGER', async () => {
+        const largeLength = String(Number.MAX_SAFE_INTEGER + 1);
+        const server = await startRawH2Server({
+          headersBuf: encodeIndexedNameHeader(28, largeLength),
+          body: Buffer.from('{"items":[1,2,'),
+          dataFlags: 0x00,
+          rstCode: 0,
+        });
+
+        try {
+          await assert.rejects(axios.get(server.url, { httpVersion: 2, proxy: false }), (error) => {
+            assert.ok(error instanceof AxiosError);
+            assert.strictEqual(error.code, AxiosError.ERR_BAD_RESPONSE);
+            assert.strictEqual(error.message, 'stream has been aborted');
+            assert.strictEqual(error.response?.status, 200);
+            assert.strictEqual(error.response?.headers['content-length'], largeLength);
+            return true;
+          });
+        } finally {
+          await server.close();
+        }
+      });
+
       it('should resolve a complete response matching Content-Length even with a trailing NO_ERROR reset', async () => {
         const body = Buffer.from('{"items":[1,2]}');
         const server = await startRawH2Server({
           headersBuf: encodeIndexedNameHeader(28, String(body.length)),
           body,
-          dataFlags: 0x01,
+          dataFlags: 0x00,
           rstCode: 0,
           rstDelayMs: 5,
         });
 
         try {
           const response = await axios.get(server.url, { httpVersion: 2, proxy: false });
+          assert.strictEqual(server.resetSent, true);
           assert.strictEqual(response.status, 200);
           assert.deepStrictEqual(response.data, { items: [1, 2] });
         } finally {

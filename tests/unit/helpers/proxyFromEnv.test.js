@@ -68,10 +68,18 @@ describe('helpers::proxyFromEnv', () => {
     });
 
     it('should prefer the lower-case variable over the upper-case one', () => {
-      process.env.http_proxy = 'http://lower.local:1';
-      process.env.HTTP_PROXY = 'http://upper.local:2';
-
-      assert.strictEqual(getProxyForUrl('http://example.com/'), 'http://lower.local:1');
+      // Windows treats environment variable names as case-insensitive.
+      const env = process.env;
+      try {
+        process.env = {
+          ...env,
+          http_proxy: 'http://lower.local:1',
+          HTTP_PROXY: 'http://upper.local:2',
+        };
+        assert.strictEqual(getProxyForUrl('http://example.com/'), 'http://lower.local:1');
+      } finally {
+        process.env = env;
+      }
     });
 
     it('should fall back to all_proxy when no scheme variable is set', () => {

@@ -6133,6 +6133,366 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  describe('reusing a request config with another body', () => {
+    const echoRequest = (req, res) => {
+      const chunks = [];
+
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            method: req.method,
+            signature: req.headers['x-signature'],
+            contentLength: req.headers['content-length'],
+            transferEncoding: req.headers['transfer-encoding'],
+            body: Buffer.concat(chunks).toString(),
+          })
+        );
+      });
+    };
+
+    const withEchoServer = async (test, handler = echoRequest) => {
+      const server = await startHTTPServer(handler);
+
+      try {
+        // The timeout turns a request that waits for missing body bytes into a failure.
+        await test(
+          axios.create({
+            baseURL: `http://localhost:${server.address().port}`,
+            proxy: false,
+            timeout: 2000,
+          })
+        );
+      } finally {
+        await stopHTTPServer(server);
+      }
+    };
+
+    [undefined, 0].forEach((maxRedirects) => {
+      it(`sends the length of the new body (maxRedirects: ${maxRedirects})`, async () => {
+        await withEchoServer(async (client) => {
+          const first = await client.post('/', { note: 'first' }, { maxRedirects });
+          const longer = await client.request({ ...first.config, data: { note: 'a longer note' } });
+          const shorter = await client.request({ ...longer.config, data: { n: 1 } });
+
+          assert.strictEqual(longer.data.body, '{"note":"a longer note"}');
+          assert.strictEqual(longer.data.contentLength, '24');
+          assert.strictEqual(shorter.data.body, '{"n":1}');
+          assert.strictEqual(shorter.data.contentLength, '7');
+        });
+      });
+    });
+
+    it('sends the length of a body changed in a retry interceptor', async () => {
+      let attempts = 0;
+
+      await withEchoServer(
+        async (client) => {
+          client.interceptors.response.use(null, (error) => {
+            if (attempts > 1) throw error;
+            error.config.data = JSON.stringify({ attempt: 2, note: 'retry' });
+            return client.request(error.config);
+          });
+
+          const { data } = await client.post('/', { attempt: 1 });
+
+          assert.strictEqual(data.body, '{"attempt":2,"note":"retry"}');
+          assert.strictEqual(attempts, 2);
+        },
+        (req, res) => {
+          attempts += 1;
+          res.statusCode = attempts === 1 ? 503 : 200;
+          echoRequest(req, res);
+        }
+      );
+    });
+
+    it('does not declare a length when the body is removed', async () => {
+      await withEchoServer(async (client) => {
+        const first = await client.post('/', { note: 'first' });
+        const { data } = await client.request({ ...first.config, method: 'get', data: undefined });
+
+        assert.strictEqual(data.method, 'GET');
+        assert.strictEqual(data.contentLength, undefined);
+      });
+    });
+
+    [
+      ['a string', () => 'first'],
+      ['a Buffer', () => Buffer.from('first')],
+      ['a Blob', () => new BlobSpecCompliant(['first'])],
+      [
+        'a spec-compliant FormData',
+        () => {
+          const form = new FormDataSpecCompliant();
+          form.append('field', 'first');
+          return form;
+        },
+      ],
+      [
+        'a form-data package form',
+        () => {
+          const form = new FormDataLegacy();
+          form.append('field', 'first');
+          return form;
+        },
+      ],
+    ].forEach(([name, createBody]) => {
+      it(`streams a body after ${name} without the old length`, async () => {
+        await withEchoServer(async (client) => {
+          const first = await client.post('/', createBody());
+          const { data } = await client.request({
+            ...first.config,
+            data: stream.Readable.from(['a streamed ', 'body']),
+          });
+
+          assert.ok(Number(first.data.contentLength) > 0);
+          assert.strictEqual(data.body, 'a streamed body');
+          assert.strictEqual(data.contentLength, undefined);
+          assert.strictEqual(data.transferEncoding, 'chunked');
+        });
+      });
+    });
+
+    it('sends the length of a new form-data package form', async () => {
+      await withEchoServer(async (client) => {
+        const createForm = (value) => {
+          const form = new FormDataLegacy();
+          form.append('field', value);
+          return form;
+        };
+        const first = await client.post('/', createForm('first'));
+        const second = createForm('a longer second value');
+        const { data } = await client.request({ ...first.config, data: second });
+
+        assert.ok(data.body.includes('a longer second value'));
+        assert.strictEqual(data.contentLength, String(data.body.length));
+      });
+    });
+
+    it('sends a smaller body after a maxBodyLength rejection', async () => {
+      await withEchoServer(async (client) => {
+        const error = await client.post('/', 'too long', { maxBodyLength: 4 }).then(
+          () => assert.fail('should have rejected'),
+          (reason) => reason
+        );
+        const { data } = await client.request({ ...error.config, data: 'ok' });
+
+        assert.strictEqual(error.code, AxiosError.ERR_BAD_REQUEST);
+        assert.strictEqual(data.body, 'ok');
+        assert.strictEqual(data.contentLength, '2');
+      });
+    });
+
+    it('sends the length of the new body after a redirect that keeps the body', async () => {
+      await withEchoServer(
+        async (client) => {
+          const first = await client.post('/redirect', { note: 'first' });
+          const { data } = await client.request({ ...first.config, data: { note: 'second one' } });
+
+          assert.strictEqual(first.data.body, '{"note":"first"}');
+          assert.strictEqual(data.body, '{"note":"second one"}');
+          assert.strictEqual(data.contentLength, '21');
+        },
+        (req, res) => {
+          if (req.url === '/redirect') {
+            req.resume();
+            res.writeHead(307, { Location: '/' });
+            res.end();
+            return;
+          }
+          echoRequest(req, res);
+        }
+      );
+    });
+
+    it('sends the length of the new body through a forward proxy', async () => {
+      const proxy = await startHTTPServer(echoRequest);
+
+      try {
+        const first = await axios.post(
+          'http://origin.invalid/',
+          { note: 'first' },
+          { proxy: { host: 'localhost', port: proxy.address().port }, timeout: 2000 }
+        );
+        const { data } = await axios.request({ ...first.config, data: { note: 'second one' } });
+
+        assert.strictEqual(data.body, '{"note":"second one"}');
+        assert.strictEqual(data.contentLength, '21');
+      } finally {
+        await stopHTTPServer(proxy);
+      }
+    });
+
+    it('keeps a Content-Length set by the caller', async () => {
+      await withEchoServer(async (client) => {
+        const { data, config } = await client.post('/', stream.Readable.from(['body']), {
+          headers: { 'content-length': 4 },
+        });
+
+        assert.strictEqual(data.contentLength, '4');
+        assert.strictEqual(data.transferEncoding, undefined);
+        assert.strictEqual(config.headers.getContentLength(), '4');
+      });
+    });
+
+    it('keeps a Content-Length set by the caller for a form-data package form', async () => {
+      await withEchoServer(async (client) => {
+        const form = new FormDataLegacy();
+        form.append('field', 'value');
+        const length = String(form.getLengthSync());
+        // A wrong length, to show that the adapter does not use it.
+        form.getLength = (callback) => callback(null, 1);
+
+        const { data, config } = await client.post('/', form, {
+          headers: { 'Content-Length': length },
+        });
+
+        assert.strictEqual(data.contentLength, length);
+        assert.strictEqual(config.headers.getContentLength(), length);
+      });
+    });
+
+    [false, null].forEach((value) => {
+      it(`keeps a Content-Length of ${value} for the next request`, async () => {
+        await withEchoServer(async (client) => {
+          const first = await client.post('/', 'first', { headers: { 'Content-Length': value } });
+          const { data } = await client.request({ ...first.config, data: 'a longer body' });
+
+          assert.strictEqual(first.config.headers.getContentLength(), value);
+          assert.strictEqual(data.body, 'a longer body');
+          assert.strictEqual(data.contentLength, undefined);
+          assert.strictEqual(data.transferEncoding, 'chunked');
+        });
+      });
+    });
+
+    it('sends the headers that paramsSerializer sets', async () => {
+      await withEchoServer(async (client) => {
+        client.interceptors.request.use((config) => {
+          config.paramsSerializer = {
+            serialize: () => {
+              config.headers.set('X-Signature', 'signed');
+              return 'a=1';
+            },
+          };
+          return config;
+        });
+
+        const { data, config } = await client.post('/', 'first', { params: { a: 1 } });
+
+        assert.strictEqual(data.signature, 'signed');
+        assert.strictEqual(data.contentLength, '5');
+        assert.strictEqual(config.headers.hasContentLength(), false);
+      });
+    });
+
+    [
+      ['a Blob', () => new BlobSpecCompliant(['a longer body'])],
+      [
+        'a spec-compliant FormData',
+        () => {
+          const form = new FormDataSpecCompliant();
+          form.append('field', 'value');
+          return form;
+        },
+      ],
+    ].forEach(([name, createBody]) => {
+      it(`sends the length of ${name} but keeps the one set by the caller on the config`, async () => {
+        await withEchoServer(async (client) => {
+          const { data, config } = await client.post('/', createBody(), {
+            headers: { 'content-length': 3 },
+          });
+
+          assert.ok(data.body.length > 3);
+          assert.strictEqual(data.contentLength, String(data.body.length));
+          assert.strictEqual(config.headers.getContentLength(), '3');
+        });
+      });
+    });
+
+    it('sends the length of a body that transformRequest changes on a retry', async () => {
+      const bodies = ['first', 'a longer second body'];
+
+      await withEchoServer(async (client) => {
+        const first = await client.post('/', null, { transformRequest: [() => bodies.shift()] });
+        const { data } = await client.request(first.config);
+
+        assert.strictEqual(first.data.body, 'first');
+        assert.strictEqual(data.body, 'a longer second body');
+        assert.strictEqual(data.contentLength, '20');
+      });
+    });
+
+    it('does not keep the computed length when the params cannot be serialized', async () => {
+      await withEchoServer(async (client) => {
+        const error = await client
+          .post('/', 'first', {
+            params: { a: 1 },
+            paramsSerializer: {
+              serialize: () => {
+                throw new Error('cannot serialize');
+              },
+            },
+          })
+          .then(
+            () => assert.fail('should have rejected'),
+            (reason) => reason
+          );
+
+        assert.strictEqual(error.message, 'cannot serialize');
+        assert.strictEqual(error.config.headers.hasContentLength(), false);
+      });
+    });
+
+    it('sends the Accept-Encoding of the retry after the params could not be serialized', async () => {
+      await withEchoServer(async (client) => {
+        const error = await client
+          .post('/', 'first', {
+            params: { a: 1 },
+            paramsSerializer: {
+              serialize: () => {
+                throw new Error('cannot serialize');
+              },
+            },
+            transitional: { advertiseZstdAcceptEncoding: true },
+          })
+          .then(
+            () => assert.fail('should have rejected'),
+            (reason) => reason
+          );
+
+        assert.strictEqual(error.message, 'cannot serialize');
+        assert.strictEqual(error.config.headers.has('Accept-Encoding'), false);
+
+        const { request } = await client.request({
+          ...error.config,
+          paramsSerializer: undefined,
+          transitional: { advertiseZstdAcceptEncoding: false },
+        });
+
+        assert.match(request.getHeader('Accept-Encoding'), /gzip/);
+        assert.doesNotMatch(request.getHeader('Accept-Encoding'), /zstd/);
+      });
+    });
+
+    it('keeps the other headers the adapter adds on the response config', async () => {
+      await withEchoServer(async (client) => {
+        const form = new FormDataSpecCompliant();
+        form.append('field', 'value');
+
+        const { config, request } = await client.post('/', form);
+
+        assert.match(config.headers.get('User-Agent'), /^axios\//);
+        assert.match(config.headers.get('Accept-Encoding'), /gzip/);
+        assert.match(config.headers.getContentType(), /^multipart\/form-data; boundary=/);
+        assert.ok(!Object.keys(config.headers).some((name) => /^content-length$/i.test(name)));
+        assert.ok(Number(request.getHeader('Content-Length')) > 0);
+      });
+    });
+  });
+
   describe('DNS', () => {
     it('should support a custom DNS lookup function', async () => {
       const server = await startHTTPServer(SERVER_HANDLER_STREAM_ECHO);
@@ -6340,6 +6700,40 @@ describe('supports http with nodejs', () => {
         const http2Axios = createHttp2Axios(localServerURL);
         const { data } = await http2Axios.get(localServerURL);
         assert.deepStrictEqual(data, 'OK');
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('should send the length of the new body when a config is reused', async () => {
+      const server = await startHTTPServer(
+        (req, res) => {
+          const chunks = [];
+
+          req.on('data', (chunk) => chunks.push(chunk));
+          req.on('end', () => {
+            res.setHeader('Content-Type', 'application/json');
+            res.end(
+              JSON.stringify({
+                contentLength: req.headers['content-length'],
+                body: Buffer.concat(chunks).toString(),
+              })
+            );
+          });
+        },
+        {
+          useHTTP2: true,
+        }
+      );
+
+      try {
+        const http2Axios = createHttp2Axios(`https://localhost:${server.address().port}`);
+        const first = await http2Axios.post('/', 'first', { timeout: 2000 });
+        const { data } = await http2Axios.request({ ...first.config, data: 'a longer body' });
+
+        assert.strictEqual(first.config.headers.hasContentLength(), false);
+        assert.strictEqual(data.body, 'a longer body');
+        assert.strictEqual(data.contentLength, '13');
       } finally {
         await stopHTTPServer(server);
       }

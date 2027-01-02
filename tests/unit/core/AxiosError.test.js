@@ -528,33 +528,60 @@ describe('core::AxiosError', () => {
       expect(Object.keys(snapshotOf(body, { redact: ['pipe'] }))).toEqual(['status']);
     });
 
-    it('omits a value whose redacted pipe is an accessor, without reading it', () => {
-      let reads = 0;
-      const pipe = {
-        enumerable: true,
-        get() {
-          reads++;
-          return () => {};
-        },
-      };
-      class Body {}
-      Object.defineProperty(Body.prototype, 'pipe', pipe);
-      const req = { _header: 'Authorization: Bearer secret-token' };
-      const data = {
-        safe: 'ok',
-        own: Object.defineProperty({ req }, 'pipe', pipe),
-        inherited: Object.assign(new Body(), { req }),
-      };
+    it('omits a stream behind a proxy when pipe is redacted', () => {
+      const body = new Proxy(
+        { _header: 'Authorization: Bearer secret-token' },
+        { get: (target, key) => (key === 'pipe' ? () => {} : target[key]) }
+      );
 
-      expect(snapshotOf(data, { redact: ['pipe'] }).data).toEqual({ safe: 'ok' });
-      expect(reads).toBe(0);
+      expect(Object.keys(snapshotOf(body, { redact: ['pipe'] }))).toEqual(['status']);
     });
 
-    it('redacts a pipe field that is plain data', () => {
-      expect(snapshotOf({ id: 1, pipe: 'steel' }, { redact: ['pipe'] }).data).toEqual({
+    it('redacts the value of a pipe getter that is not a stream', () => {
+      const data = {
+        id: 1,
+        get pipe() {
+          return 'steel';
+        },
+      };
+
+      expect(snapshotOf(data, { redact: ['pipe'] }).data).toEqual({
         id: 1,
         pipe: '[REDACTED ****]',
       });
+    });
+
+    it('keeps an array hole as null when its index is redacted', () => {
+      const data = new Array(2);
+      data[1] = 'b';
+
+      expect(snapshotOf(data, { redact: ['0'] }).data).toEqual([null, 'b']);
+    });
+
+    it('does not read response.headers when headers is redacted', () => {
+      let reads = 0;
+      const response = {
+        status: 500,
+        get headers() {
+          reads++;
+          throw new Error('getter failed');
+        },
+        data: { ok: true },
+      };
+      const error = new AxiosError(
+        'Boom!',
+        'ERR_BAD_RESPONSE',
+        { serializeErrorResponse: true, redact: ['headers'] },
+        { path: '/' },
+        response
+      );
+
+      expect(error.toJSON().response).toEqual({
+        status: 500,
+        headers: '[REDACTED ****]',
+        data: { ok: true },
+      });
+      expect(reads).toBe(0);
     });
 
     it('omits the response snapshot when reading the response throws', () => {

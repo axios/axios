@@ -78,3 +78,13 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Required content:** State the default and how to opt in. axios does not expose pushed streams on the response. Say that `createConnection`, `lookup`, `path`, `servername` and `socket` apply to the session only when axios or `http2Options` sets them.
 - **Examples:** `http2Options: { settings: { enablePush: true } }`
 - **Notes:** None.
+
+### Node fetch upload progress
+
+- **Change:** Preserve `Content-Length` for known-size uploads with `onUploadProgress`.
+- **Source:** [#11617](https://github.com/axios/axios/issues/11617), [#11619](https://github.com/axios/axios/pull/11619)
+- **Status:** Pending
+- **Docs targets:** README progress capturing and fetch adapter sections.
+- **Required content:** In Node, enabling upload progress preserves the byte length of a buffered body. The fetch adapter still streams the upload, so fetch cannot replay it for a 307 or 308 redirect.
+- **Examples:** For a redirecting endpoint, use the final upload URL directly.
+- **Notes:** No change to browser header handling or the public API.

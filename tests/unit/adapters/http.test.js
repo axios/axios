@@ -4802,6 +4802,115 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  // Requests that do not go through follow-redirects rely on the request timeout.
+  [
+    { name: 'maxRedirects: 0', useHTTP2: false, config: { maxRedirects: 0 } },
+    {
+      name: 'httpVersion: 2',
+      useHTTP2: true,
+      config: { httpVersion: 2, http2Options: { rejectUnauthorized: false } },
+    },
+  ].forEach(({ name, useHTTP2, config }) => {
+    const protocol = useHTTP2 ? 'https' : 'http';
+    const readAll = (readable) =>
+      new Promise((resolve, reject) => {
+        let received = '';
+        readable.on('data', (chunk) => {
+          received += chunk;
+        });
+        readable.on('error', reject);
+        readable.on('end', () => resolve(received));
+      });
+
+    it(`should report a timeout on a stalled streamed response body with ${name}`, async () => {
+      const server = await startHTTPServer(
+        (req, res) => {
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.write('chunk 1');
+
+          const timer = setTimeout(() => {
+            if (!res.destroyed) {
+              res.end('chunk 2');
+            }
+          }, 1000);
+          res.once('close', () => clearTimeout(timer));
+        },
+        { useHTTP2 }
+      );
+
+      try {
+        const response = await axios.get(`${protocol}://localhost:${server.address().port}/`, {
+          ...config,
+          responseType: 'stream',
+          timeout: 200,
+          timeoutErrorMessage: 'custom timeout',
+        });
+
+        await assert.rejects(readAll(response.data), (error) => {
+          assert.ok(error instanceof AxiosError);
+          assert.strictEqual(error.code, AxiosError.ECONNABORTED);
+          assert.strictEqual(error.message, 'custom timeout');
+
+          return true;
+        });
+        assert.strictEqual(response.data.destroyed, true);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it(`should not time out a streamed response that keeps arriving with ${name}`, async () => {
+      const server = await startHTTPServer(
+        (req, res) => {
+          let sent = 0;
+          const timer = setInterval(() => {
+            res.write('x');
+            if (++sent === 8) {
+              clearInterval(timer);
+              res.end();
+            }
+          }, 100);
+          res.once('close', () => clearInterval(timer));
+        },
+        { useHTTP2 }
+      );
+
+      try {
+        const response = await axios.get(`${protocol}://localhost:${server.address().port}/`, {
+          ...config,
+          responseType: 'stream',
+          timeout: 500,
+        });
+
+        assert.strictEqual(await readAll(response.data), 'x'.repeat(8));
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it(`should not time out a complete streamed response that is read late with ${name}`, async () => {
+      const body = 'x'.repeat(1024);
+      const server = await startHTTPServer((req, res) => res.end(body), {
+        keepAlive: 10000,
+        useHTTP2,
+      });
+
+      try {
+        const response = await axios.get(`${protocol}://localhost:${server.address().port}/`, {
+          ...config,
+          responseType: 'stream',
+          timeout: 200,
+        });
+
+        await setTimeoutAsync(500);
+
+        assert.strictEqual(await readAll(response.data), body);
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+  });
+
   it('should not leave response timeout listeners on a reused keep-alive socket', async () => {
     // A general guard against leaking the response timeout listener onto a
     // pooled socket. On the Node.js versions this suite runs on, the response

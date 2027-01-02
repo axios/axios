@@ -33,14 +33,14 @@ const instance = axios.create({ adapter: ["fetch", "xhr", "http"] });
 
 ```js
 import axios from "axios";
-import { settle } from "axios/unsafe/core/settle.js";
+import settle from "axios/unsafe/core/settle.js";
 
 function myAdapter(config) {
   /**
    * 到此时：
    * - config 已与默认配置合并
-   * - 请求转换器已执行
    * - 请求拦截器已执行
+   * - 请求转换器已执行
    *
    * 适配器现在负责发起请求
    * 并返回有效的响应对象。

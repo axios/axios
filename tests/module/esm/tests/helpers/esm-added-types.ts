@@ -64,6 +64,34 @@ const hasAcceptEncoding: boolean = encodingHeaders.hasAcceptEncoding('gzip');
 // @ts-expect-error -- getAcceptEncoding only accepts a RegExp, true, or a parser function
 encodingHeaders.getAcceptEncoding(1);
 
+const contentHeaders = new AxiosHeaders({
+  'Content-Type': 'text/plain',
+  'Content-Length': '12',
+  Accept: 'application/json',
+  'User-Agent': 'axios/1.23.0',
+  Authorization: 'Bearer token',
+});
+const contentTypeValue: AxiosHeaderValue = contentHeaders.getContentType();
+const contentLengthValue: AxiosHeaderValue = contentHeaders.getContentLength();
+const acceptValue: AxiosHeaderValue = contentHeaders.getAccept();
+const userAgentValue: AxiosHeaderValue = contentHeaders.getUserAgent();
+const authorizationValue: AxiosHeaderValue = contentHeaders.getAuthorization();
+const contentTypeMatch: RegExpExecArray | null = contentHeaders.getContentType(/text\/plain/);
+const contentLengthMatch: RegExpExecArray | null = contentHeaders.getContentLength(/\d+/);
+const acceptMatch: RegExpExecArray | null = contentHeaders.getAccept(/json/);
+const userAgentMatch: RegExpExecArray | null = contentHeaders.getUserAgent(/axios/);
+const authorizationMatch: RegExpExecArray | null = contentHeaders.getAuthorization(/Bearer/);
+// @ts-expect-error -- getContentType() without a parser returns the header value, not a RegExp match
+const invalidContentTypeMatch: RegExpExecArray | null = contentHeaders.getContentType();
+// @ts-expect-error -- getContentLength() without a parser returns the header value, not a RegExp match
+const invalidContentLengthMatch: RegExpExecArray | null = contentHeaders.getContentLength();
+// @ts-expect-error -- getAccept() without a parser returns the header value, not a RegExp match
+const invalidAcceptMatch: RegExpExecArray | null = contentHeaders.getAccept();
+// @ts-expect-error -- getUserAgent() without a parser returns the header value, not a RegExp match
+const invalidUserAgentMatch: RegExpExecArray | null = contentHeaders.getUserAgent();
+// @ts-expect-error -- getAuthorization() without a parser returns the header value, not a RegExp match
+const invalidAuthorizationMatch: RegExpExecArray | null = contentHeaders.getAuthorization();
+
 const source = axios.CancelToken.source();
 source.token.subscribe((cancel) => {
   const message: string | undefined = cancel && cancel.message;

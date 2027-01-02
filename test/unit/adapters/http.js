@@ -1053,6 +1053,39 @@ describe("supports http with nodejs", function () {
       assert.strictEqual(hasContentLength(response.config.headers), false);
     });
 
+    it("calls paramsSerializer once and sends nothing when it throws", async function () {
+      var calls = 0;
+      var requests = 0;
+      await start(function (req, res) {
+        requests += 1;
+        respondWithRequest(req, res);
+      });
+      function serialize() {
+        calls += 1;
+        if (calls === 2) {
+          throw new Error("cannot serialize");
+        }
+        return "a=1";
+      }
+      var options = { params: { a: 1 }, paramsSerializer: serialize };
+      var response = await client.post("/", "first", options);
+
+      assert.strictEqual(calls, 1);
+      assert.strictEqual(hasContentLength(response.config.headers), false);
+
+      var error = await client.post("/", "first", options).then(assert.fail, function (reason) {
+        return reason;
+      });
+
+      assert.strictEqual(error.message, "cannot serialize");
+      assert.strictEqual(calls, 2);
+      assert.strictEqual(hasContentLength(error.config.headers), false);
+
+      // A later request would arrive after any request that the failed one had sent.
+      await client.get("/");
+      assert.strictEqual(requests, 2);
+    });
+
     it("sends the new host when a proxied config is reused without the proxy", async function () {
       await start();
       var port = server.address().port;

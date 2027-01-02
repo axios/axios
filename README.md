@@ -1267,7 +1267,9 @@ The response to a request contains the following information.
   // Example: `response.headers['content-type']`
   headers: {},
 
-  // `config` is the config that was provided to `axios` for the request
+  // `config` is the config used for the request, after request interceptors
+  // and `transformRequest`. Its `data` may be serialized (e.g. a JSON string
+  // instead of the original request object).
   config: {},
 
   // `request` is the request that generated this response

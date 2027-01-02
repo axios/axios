@@ -18,8 +18,8 @@ Every axios request resolves to a response object with the following shape. The 
   // Header names are lower-cased. You can access them using bracket or dot notation.
   headers: {},
 
-  // The axios config that was used for this request, including baseURL,
-  // headers, timeout, params, and any other options you provided.
+  // The axios config used for this request, after request interceptors
+  // and transformRequest have run.
   config: {},
 
   // The underlying request object.
@@ -46,6 +46,20 @@ interface AxiosResponse<T = any, D = any, H = {}, P = any> {
   request?: any;
 }
 ```
+
+## Request data in the response config
+
+`response.config.data` is request data after `transformRequest` has run, not a copy of the original request payload. For example, sending a plain object as JSON normally leaves a JSON string in `response.config.data`. It is distinct from `response.data`, which contains the response payload.
+
+```js
+const payload = { name: "Jay" };
+const response = await axios.post("/api/users", payload);
+
+console.log(response.config.data); // '{"name":"Jay"}'
+console.log(payload.name);         // "Jay"
+```
+
+If you need the original request data later, retain it separately. A custom request transform can change the type of `config.data`, so the TypeScript request data generic is not a guarantee that the value remains that type after dispatch.
 
 ## Accessing response fields
 

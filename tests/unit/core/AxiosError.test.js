@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { inspect } from 'node:util';
 import { isNativeError } from 'node:util/types';
 import vm from 'node:vm';
 import http from 'http';
@@ -2236,6 +2237,688 @@ describe('core::AxiosError', () => {
         agent.destroy();
         await stopHTTPServer(server);
       }
+    });
+  });
+
+  describe('util.inspect redaction via config.redact (issue #11702)', () => {
+    const CUSTOM_INSPECT = Symbol.for('nodejs.util.inspect.custom');
+
+    it('prints identically to default Error inspection when redact is unset or empty', () => {
+      const customChild = {
+        [CUSTOM_INSPECT]() {
+          return '<custom-child>';
+        },
+      };
+
+      for (const extra of [{}, { redact: [] }, { redact: false }, { redact: null }]) {
+        const config = {
+          url: '/api',
+          headers: { Authorization: 'Bearer visible-token' },
+          customChild,
+          ...extra,
+        };
+        const request = { _currentRequest: { _header: 'Authorization: Bearer visible-token\r\n' } };
+        const error = new AxiosError('Boom', 'ERR_TEST', config, request);
+
+        const output = inspect(error);
+
+        expect(output).toContain('AxiosError: Boom');
+        expect(output).toContain('Bearer visible-token');
+        expect(output).toContain('request:');
+        expect(output).toContain('<custom-child>');
+      }
+    });
+
+    it('ignores an inherited redact property when inspecting', () => {
+      const proto = {};
+      Object.defineProperty(proto, 'redact', {
+        get() {
+          throw new Error('inherited redact getter should not run');
+        },
+      });
+      const config = Object.create(proto);
+      config.headers = { Authorization: 'Bearer visible-token' };
+      const error = new AxiosError('Boom', 'ERR_TEST', config, { path: '/raw' });
+
+      const output = inspect(error);
+
+      expect(output).toContain('Bearer visible-token');
+      expect(output).toContain('request:');
+    });
+
+    it('masks matching config keys and omits request when redact is set', () => {
+      const headers = new AxiosHeaders();
+      headers.set('Authorization', 'Bearer secret-token');
+      headers.set('X-Trace', 'trace-123');
+
+      const config = {
+        url: 'https://example.com/api',
+        headers,
+        auth: { username: 'alice', password: 'secret-password' },
+        proxy: { host: 'proxy.local', port: 8080, auth: { username: 'pu', password: 'proxy-secret' } },
+        httpAgent: new http.Agent(),
+        redact: ['authorization', 'password'],
+      };
+      const request = {
+        _currentRequest: {
+          _header: 'GET /api HTTP/1.1\r\nAuthorization: Bearer secret-token\r\n\r\n',
+        },
+      };
+      const error = new AxiosError('Request failed', 'ERR_BAD_REQUEST', config, request);
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain('AxiosError: Request failed');
+      expect(output).toContain("code: 'ERR_BAD_REQUEST'");
+      expect(output).toContain("Authorization: '[REDACTED ****]'");
+      expect(output).toContain("'X-Trace': 'trace-123'");
+      expect(output).toContain("password: '[REDACTED ****]'");
+      expect(output).toContain("httpAgent: '[Agent]'");
+      expect(output).not.toContain('secret-token');
+      expect(output).not.toContain('secret-password');
+      expect(output).not.toContain('proxy-secret');
+      expect(output).not.toContain('_currentRequest');
+      expect(output).not.toContain('request:');
+
+      // Does not mutate original error, config, headers, or request in place
+      expect(error.config).toBe(config);
+      expect(error.request).toBe(request);
+      expect(headers.get('Authorization')).toBe('Bearer secret-token');
+      expect(config.auth.password).toBe('secret-password');
+    });
+
+    it('hides secrets from both config and raw Node request on a real HTTP connection error', async () => {
+      const server = await startHTTPServer((req, res) => {
+        res.end('ok');
+      });
+      const { port } = server.address();
+      await stopHTTPServer(server);
+
+      const error = await axios
+        .post(
+          `http://127.0.0.1:${port}/`,
+          {},
+          {
+            headers: { Authorization: 'Bearer real-connrefused-token' },
+            redact: ['authorization'],
+          }
+        )
+        .catch((err) => err);
+
+      expect(error).toBeInstanceOf(AxiosError);
+      expect(error.request).toBeDefined();
+
+      const inspected = inspect(error, { depth: 10 });
+
+      expect(inspected).toContain('[REDACTED ****]');
+      expect(inspected).not.toContain('real-connrefused-token');
+      expect(inspected).not.toContain('_currentRequest');
+      // Original error keeps live request & config untouched
+      expect(error.config.headers.get('Authorization')).toBe('Bearer real-connrefused-token');
+    });
+
+    it('redacts response headers/data and omits response.config/response.request on HTTP 401 errors', async () => {
+      const server = await startHTTPServer((req, res) => {
+        res.statusCode = 401;
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Set-Cookie', 'sid=cookie-secret-value');
+        res.end(JSON.stringify({ token: 'body-secret-value', detail: 'unauthorized' }));
+      });
+
+      try {
+        const { port } = server.address();
+        const error = await axios
+          .get(`http://127.0.0.1:${port}/protected`, {
+            headers: { Authorization: 'Bearer http-401-secret' },
+            redact: ['authorization', 'set-cookie', 'token'],
+          })
+          .catch((err) => err);
+
+        expect(error).toBeInstanceOf(AxiosError);
+        expect(error.status).toBe(401);
+        expect(error.response).toBeDefined();
+        expect(error.response.request).toBeDefined();
+        expect(error.response.config).toBeDefined();
+
+        const inspected = inspect(error, { depth: 10 });
+
+        expect(inspected).toContain('AxiosError: Request failed with status code 401');
+        expect(inspected).toContain('status: 401');
+        expect(inspected).toContain("detail: 'unauthorized'");
+        expect(inspected).toContain('[REDACTED ****]');
+        expect(inspected).not.toContain('http-401-secret');
+        expect(inspected).not.toContain('cookie-secret-value');
+        expect(inspected).not.toContain('body-secret-value');
+        expect(inspected).not.toContain('_currentRequest');
+
+        // Original response & config are not mutated
+        expect(error.config.headers.get('Authorization')).toBe('Bearer http-401-secret');
+        expect(error.response.data.token).toBe('body-secret-value');
+      } finally {
+        await stopHTTPServer(server);
+      }
+    });
+
+    it('preserves cause, stack, name, and customProps for AxiosError.from()', () => {
+      const cause = new TypeError('socket hang up');
+      const error = AxiosError.from(
+        cause,
+        'ECONNRESET',
+        { headers: { Authorization: 'Bearer from-secret' }, redact: ['authorization'] },
+        { _header: 'Authorization: Bearer from-secret' },
+        undefined,
+        { extraTag: 'keep-me', authorization: 'top-level-secret' }
+      );
+
+      const inspected = inspect(error);
+
+      expect(error.name).toBe('TypeError');
+      expect(inspected).toContain('AxiosError [TypeError]: socket hang up');
+      expect(inspected).toContain('at AxiosError.from');
+      expect(inspected).toContain('Caused by: TypeError: socket hang up');
+      expect(error[CUSTOM_INSPECT]().stack).toBe(error.stack);
+      expect(inspected).toContain('[cause]: TypeError: socket hang up');
+      expect(inspected).toContain("code: 'ECONNRESET'");
+      expect(inspected).toContain("extraTag: 'keep-me'");
+      expect(inspected).toContain("authorization: '[REDACTED ****]'");
+      expect(inspected).not.toContain('from-secret');
+      expect(inspected).not.toContain('top-level-secret');
+      expect(inspected).not.toContain('_header');
+    });
+
+    it('handles depth < 0 and nested inspection cleanly without leaking secrets', () => {
+      const error = new AxiosError(
+        'Boom',
+        'ERR_TEST',
+        { headers: { Authorization: 'Bearer depth-secret' }, redact: ['authorization'] },
+        { _header: 'Authorization: Bearer depth-secret' }
+      );
+
+      const shallow = inspect(error, { depth: -1 });
+      const nested = inspect({ a: { b: error } }, { depth: 1 });
+
+      expect(shallow).toBe('[AxiosError]');
+      expect(nested).toContain('[AxiosError]');
+      expect(shallow).not.toContain('depth-secret');
+      expect(nested).not.toContain('depth-secret');
+    });
+
+    it('handles null/undefined config, throwing getters, and circular references safely', () => {
+      // null/undefined config
+      expect(inspect(new AxiosError('No config', 'ERR_TEST', null))).toContain(
+        'AxiosError: No config'
+      );
+      expect(inspect(new AxiosError('Undef config', 'ERR_TEST', undefined))).toContain(
+        'AxiosError: Undef config'
+      );
+
+      // Throwing config getter on error
+      const throwingConfigErr = new AxiosError('Throwing config', 'ERR_TEST');
+      Object.defineProperty(throwingConfigErr, 'config', {
+        enumerable: true,
+        get() {
+          throw new Error('config getter exploded');
+        },
+      });
+      expect(() => inspect(throwingConfigErr)).not.toThrow();
+
+      // Throwing getter on a redacted key inside config must not be invoked
+      const redactedGetterConfig = { redact: ['secret'] };
+      Object.defineProperty(redactedGetterConfig, 'secret', {
+        enumerable: true,
+        get() {
+          throw new Error('redacted getter must not run');
+        },
+      });
+      const redactedGetterErr = new AxiosError('Redacted getter', 'ERR_TEST', redactedGetterConfig);
+      expect(inspect(redactedGetterErr)).toContain("secret: '[REDACTED ****]'");
+
+      // Throwing getter on a non-redacted key inside config must NOT leak unredacted secrets
+      const brokenConfig = {
+        headers: { Authorization: 'Bearer must-not-leak' },
+        redact: ['authorization'],
+      };
+      Object.defineProperty(brokenConfig, 'broken', {
+        enumerable: true,
+        get() {
+          throw new Error('non-redacted getter failed');
+        },
+      });
+      const brokenErr = new AxiosError('Broken config', 'ERR_TEST', brokenConfig, {
+        _header: 'Authorization: Bearer must-not-leak',
+      });
+      const brokenOut = inspect(brokenErr);
+      expect(brokenOut).toContain('AxiosError: Broken config');
+      expect(brokenOut).not.toContain('must-not-leak');
+
+      // Circular references: error.self, indirect owner cycle, circular config, circular cause
+      const cyclicConfig = {
+        headers: { Authorization: 'Bearer cycle-secret' },
+        redact: ['authorization'],
+      };
+      cyclicConfig.self = cyclicConfig;
+      const cyclicErr = new AxiosError('Cyclic', 'ERR_TEST', cyclicConfig, {
+        _header: 'Authorization: Bearer cycle-secret',
+      });
+      cyclicErr.self = cyclicErr;
+      const owner = { err: cyclicErr };
+      cyclicErr.owner = owner;
+      Object.defineProperty(cyclicErr, 'cause', {
+        value: cyclicErr,
+        enumerable: false,
+        configurable: true,
+      });
+
+      const cyclicOut = inspect(cyclicErr);
+      expect(cyclicOut).toContain('[Circular');
+      expect(cyclicOut).toContain('[REDACTED ****]');
+      expect(cyclicOut).not.toContain('cycle-secret');
+      expect(inspect(owner)).not.toContain('cycle-secret');
+    });
+
+    it('supports direct invocation of the custom inspect method without arguments', () => {
+      const error = new AxiosError(
+        'Direct call',
+        'ERR_TEST',
+        { headers: { Authorization: 'Bearer direct-secret' }, redact: ['authorization'] },
+        { _header: 'Authorization: Bearer direct-secret' }
+      );
+
+      const result = error[CUSTOM_INSPECT]();
+      expect(result).toBeInstanceOf(AxiosError);
+      expect(result.request).toBeUndefined();
+      expect(result.config.headers.Authorization).toBe('[REDACTED ****]');
+      expect(inspect(result)).not.toContain('direct-secret');
+    });
+
+    it('redacts response as a whole when response is listed in redact without invoking its getter', () => {
+      const error = new AxiosError('Boom', 'ERR_BAD_REQUEST', { redact: ['response'] });
+      Object.defineProperty(error, 'response', {
+        enumerable: true,
+        get() {
+          throw new Error('response getter must not run');
+        },
+      });
+
+      const output = inspect(error);
+      expect(output).toContain("response: '[REDACTED ****]'");
+    });
+
+    it('redacts config as a whole when config is listed in redact', () => {
+      const config = {
+        url: 'https://example.com/secret',
+        headers: { Authorization: 'Bearer config-whole-secret' },
+        auth: { username: 'alice', password: 'config-whole-password' },
+        redact: ['config'],
+      };
+      const error = new AxiosError('Boom', 'ERR_BAD_REQUEST', config, {
+        _header: 'Authorization: Bearer config-whole-secret',
+      });
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain("config: '[REDACTED ****]'");
+      expect(output).not.toContain('config-whole-secret');
+      expect(output).not.toContain('config-whole-password');
+      expect(output).not.toContain('_header');
+      expect(error.config).toBe(config);
+    });
+
+    it('sanitizes error.cause chains, nested AxiosError causes, and supports redact: ["cause"]', () => {
+      // Nested cause chain with headers, secret fields, request, and inner AxiosError without redact
+      const innerAxios = new AxiosError(
+        'Inner axios failure',
+        'ERR_BAD_REQUEST',
+        { headers: { Authorization: 'Bearer inner-axios-secret' } },
+        { _currentRequest: { _header: 'Authorization: Bearer inner-axios-secret' } }
+      );
+      const cause = new Error('upstream failure');
+      cause.authorization = 'Bearer cause-direct-secret';
+      cause.headers = { Authorization: 'Bearer cause-header-secret', 'X-Safe': 'ok' };
+      cause.request = {
+        _currentRequest: { _header: 'Authorization: Bearer cause-req-secret' },
+      };
+      Object.defineProperty(cause, 'cause', {
+        value: innerAxios,
+        enumerable: false,
+        configurable: true,
+      });
+
+      const error = AxiosError.from(
+        cause,
+        'ERR_NETWORK',
+        { headers: { Authorization: 'Bearer outer-secret' }, redact: ['authorization'] },
+        { _currentRequest: { _header: 'Authorization: Bearer outer-secret' } }
+      );
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain('upstream failure');
+      expect(output).toContain('Inner axios failure');
+      expect(output).toContain("'X-Safe': 'ok'");
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).toContain("Authorization: '[REDACTED ****]'");
+      expect(output).not.toContain('cause-direct-secret');
+      expect(output).not.toContain('cause-header-secret');
+      expect(output).not.toContain('cause-req-secret');
+      expect(output).not.toContain('inner-axios-secret');
+      expect(output).not.toContain('outer-secret');
+      expect(output).not.toContain('_currentRequest');
+
+      // Live cause is never mutated
+      expect(cause.authorization).toBe('Bearer cause-direct-secret');
+      expect(cause.headers.Authorization).toBe('Bearer cause-header-secret');
+      expect(cause.request).toBeDefined();
+
+      // redact: ['cause'] masks cause without invoking its getter
+      const maskedCauseErr = new AxiosError('Masked cause', 'ERR_TEST', { redact: ['cause'] });
+      Object.defineProperty(maskedCauseErr, 'cause', {
+        enumerable: false,
+        get() {
+          throw new Error('cause getter must not run');
+        },
+      });
+      expect(inspect(maskedCauseErr)).toContain("[cause]: '[REDACTED ****]'");
+    });
+
+    it('recursively sanitizes nested request refs, redacted keys, and cycles in custom properties', () => {
+      const request = {
+        _currentRequest: { _header: 'Authorization: Bearer nested-req-secret' },
+      };
+      const responseRequest = {
+        _currentRequest: { _header: 'Authorization: Bearer nested-res-req-secret' },
+      };
+      const config = {
+        headers: { Authorization: 'Bearer nested-cfg-secret' },
+        redact: ['authorization'],
+      };
+      const response = {
+        status: 401,
+        request: responseRequest,
+        config,
+      };
+
+      const error = new AxiosError('Custom props', 'ERR_BAD_REQUEST', config, request, response);
+      const context = {
+        request,
+        resReq: responseRequest,
+        authorization: 'Bearer context-secret',
+        nested: [request, responseRequest, 'keep-me'],
+        safe: 'visible',
+      };
+      context.self = context;
+      context.err = error;
+      error.context = context;
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain("safe: 'visible'");
+      expect(output).toContain("'keep-me'");
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).toContain('[Circular');
+      expect(output).not.toContain('nested-req-secret');
+      expect(output).not.toContain('nested-res-req-secret');
+      expect(output).not.toContain('nested-cfg-secret');
+      expect(output).not.toContain('context-secret');
+      expect(output).not.toContain('_currentRequest');
+
+      // Live custom property is not mutated
+      expect(error.context.request).toBe(request);
+      expect(error.context.authorization).toBe('Bearer context-secret');
+      expect(error.context.nested).toEqual([request, responseRequest, 'keep-me']);
+    });
+
+    it('combines inner and outer redact keys for nested AxiosErrors without affecting outer siblings', () => {
+      const inner = new AxiosError(
+        'Inner failure',
+        'ERR_BAD_REQUEST',
+        {
+          headers: { Authorization: 'Bearer inner-auth-secret' },
+          auth: { username: 'bob', password: 'inner-password-secret' },
+          redact: ['password'],
+        },
+        { _currentRequest: { _header: 'Authorization: Bearer inner-auth-secret' } }
+      );
+      const outer = AxiosError.from(
+        inner,
+        'ERR_NETWORK',
+        {
+          headers: { Authorization: 'Bearer outer-auth-secret' },
+          redact: ['authorization'],
+        },
+        { _currentRequest: { _header: 'Authorization: Bearer outer-auth-secret' } },
+        undefined,
+        { sibling: { password: 'outer-sibling-visible' } }
+      );
+
+      const output = inspect(outer, { depth: 10 });
+
+      expect(output).toContain("password: '[REDACTED ****]'");
+      expect(output).toContain("Authorization: '[REDACTED ****]'");
+      expect(output).toContain("password: 'outer-sibling-visible'");
+      expect(output).not.toContain('inner-auth-secret');
+      expect(output).not.toContain('inner-password-secret');
+      expect(output).not.toContain('outer-auth-secret');
+      expect(output).not.toContain('_currentRequest');
+    });
+
+    it('sanitizes URLSearchParams entries without mutating the original', () => {
+      const params = new URLSearchParams([
+        ['token', 'secret-val'],
+        ['page', '1'],
+      ]);
+      const error = new AxiosError('Params error', 'ERR_TEST', { redact: ['token'] });
+      error.query = params;
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain('URLSearchParams');
+      expect(output).toContain("'token' => '[REDACTED ****]'");
+      expect(output).toContain("'page' => '1'");
+      expect(output).not.toContain('secret-val');
+      expect(params.get('token')).toBe('secret-val');
+    });
+
+    it('preserves and sanitizes Map and Set values without mutating originals', () => {
+      const request = { _currentRequest: { _header: 'Authorization: Bearer coll-req-secret' } };
+      const map = new Map([
+        ['safeKey', 'safeValue'],
+        ['authorization', 'Bearer map-secret'],
+        ['reqRef', request],
+      ]);
+      const set = new Set(['keep-item', { authorization: 'Bearer set-secret', ok: true }, request]);
+
+      const error = new AxiosError(
+        'Collection error',
+        'ERR_TEST',
+        { redact: ['authorization'] },
+        request
+      );
+      error.metaMap = map;
+      error.metaSet = set;
+
+      const output = inspect(error, { depth: 10 });
+
+      expect(output).toContain('Map(');
+      expect(output).toContain("'safeKey' => 'safeValue'");
+      expect(output).toContain("'authorization' => '[REDACTED ****]'");
+      expect(output).toContain('Set(');
+      expect(output).toContain("'keep-item'");
+      expect(output).toContain('ok: true');
+      expect(output).not.toContain('map-secret');
+      expect(output).not.toContain('set-secret');
+      expect(output).not.toContain('coll-req-secret');
+      expect(output).not.toContain('_currentRequest');
+
+      // Originals are untouched
+      expect(map.get('authorization')).toBe('Bearer map-secret');
+      expect(map.get('reqRef')).toBe(request);
+      expect(set.has(request)).toBe(true);
+    });
+
+    it('bounds large dense and huge sparse arrays quickly without leaking secrets', () => {
+      const dense = new Array(50000).fill('item');
+      dense[0] = { authorization: 'Bearer dense-secret', ok: 1 };
+
+      const sparse = [];
+      sparse[0] = { authorization: 'Bearer sparse-head-secret' };
+      sparse[10000000] = 'tail';
+
+      const error = new AxiosError('Array bounds', 'ERR_TEST', { redact: ['authorization'] });
+      error.dense = dense;
+      error.sparse = sparse;
+
+      const start = Date.now();
+      const output = inspect(error, { depth: 10, maxArrayLength: 5 });
+      const elapsed = Date.now() - start;
+
+      expect(elapsed).toBeLessThan(2000);
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).not.toContain('dense-secret');
+      expect(output).not.toContain('sparse-head-secret');
+      expect(output).not.toContain('tail');
+    });
+
+    it('handles a throwing Proxy on error.response without crashing util.inspect', () => {
+      const hostileResponse = new Proxy(
+        {},
+        {
+          getOwnPropertyDescriptor() {
+            throw new Error('hostile response descriptor trap');
+          },
+          get() {
+            throw new Error('hostile response get trap');
+          },
+        }
+      );
+      const error = new AxiosError(
+        'Proxy response',
+        'ERR_BAD_RESPONSE',
+        { headers: { Authorization: 'Bearer proxy-res-secret' }, redact: ['authorization'] },
+        { _header: 'Authorization: Bearer proxy-res-secret' },
+        { status: 500 }
+      );
+      error.response = hostileResponse;
+
+      let output;
+      expect(() => {
+        output = inspect(error, { depth: 10 });
+      }).not.toThrow();
+      expect(output).toContain('AxiosError: Proxy response');
+      expect(output).toContain("Authorization: '[REDACTED ****]'");
+      expect(output).not.toContain('proxy-res-secret');
+    });
+
+    it('sanitizes custom enumerable properties attached to Date, URL, and Buffer leaves', () => {
+      const date = new Date('2026-01-01T00:00:00.000Z');
+      date.authorization = 'Bearer date-leaf-secret';
+      date.note = 'date-ok';
+
+      const urlObj = new URL('https://example.com/path');
+      urlObj.authorization = 'Bearer url-leaf-secret';
+      urlObj.note = 'url-ok';
+
+      const buf = Buffer.from('hello');
+      buf.authorization = 'Bearer buf-leaf-secret';
+      buf.note = 'buf-ok';
+
+      const error = new AxiosError('Leaf props', 'ERR_TEST', { redact: ['authorization'] });
+      error.date = date;
+      error.urlObj = urlObj;
+      error.buf = buf;
+
+      const output = inspect(error, { depth: 10 });
+      const view = error[CUSTOM_INSPECT]();
+
+      expect(output).toContain('2026-01-01T00:00:00.000Z');
+      expect(output).toContain("note: 'date-ok'");
+      expect(output).toContain('https://example.com/path');
+      expect(view.urlObj.authorization).toBe('[REDACTED ****]');
+      expect(view.urlObj.note).toBe('url-ok');
+      expect(output).toContain("note: 'buf-ok'");
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).not.toContain('date-leaf-secret');
+      expect(output).not.toContain('url-leaf-secret');
+      expect(output).not.toContain('buf-leaf-secret');
+
+      // Originals are not mutated
+      expect(date.authorization).toBe('Bearer date-leaf-secret');
+      expect(urlObj.authorization).toBe('Bearer url-leaf-secret');
+      expect(buf.authorization).toBe('Bearer buf-leaf-secret');
+    });
+
+    it('does not over-read a partial cross-realm DataView and redacts its custom properties', () => {
+      const view = vm.runInNewContext(`
+        const backing = new ArrayBuffer(12);
+        const bytes = new Uint8Array(backing);
+        bytes.set([0xde, 0xad, 0xbe, 0xef, 0x11, 0x22, 0x33, 0x44, 0xca, 0xfe, 0xba, 0xbe]);
+        const dv = new DataView(backing, 4, 4);
+        dv.authorization = 'Bearer cross-realm-dv-secret';
+        dv.note = 'dv-ok';
+        dv;
+      `);
+
+      const error = new AxiosError('Cross-realm DataView', 'ERR_TEST', {
+        redact: ['authorization'],
+      });
+      error.slice = view;
+
+      const inspectedView = error[CUSTOM_INSPECT]();
+      const output = inspect(error, { depth: 10 });
+
+      expect(inspectedView.slice).toBeInstanceOf(DataView);
+      expect(inspectedView.slice.byteOffset).toBe(4);
+      expect(inspectedView.slice.byteLength).toBe(4);
+      expect(inspectedView.slice.buffer).toBe(view.buffer);
+      expect(inspectedView.slice.getUint32(0)).toBe(0x11223344);
+      expect(() => inspectedView.slice.getUint8(4)).toThrow(RangeError);
+      expect(inspectedView.slice.authorization).toBe('[REDACTED ****]');
+      expect(inspectedView.slice.note).toBe('dv-ok');
+
+      expect(output).toContain('[byteLength]: 4');
+      expect(output).toContain('[byteOffset]: 4');
+      expect(output).not.toContain('[byteLength]: 8');
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).toContain("note: 'dv-ok'");
+      expect(output).not.toContain('cross-realm-dv-secret');
+
+      // Live DataView is not mutated
+      expect(view.authorization).toBe('Bearer cross-realm-dv-secret');
+      expect(view.byteOffset).toBe(4);
+      expect(view.byteLength).toBe(4);
+    });
+
+    it('bounds ArrayBuffer cloning when inspecting large ArrayBuffers with custom properties', () => {
+      const largeBuf = new ArrayBuffer(4 * 1024 * 1024);
+      new Uint8Array(largeBuf, 0, 4).set([0xaa, 0xbb, 0xcc, 0xdd]);
+      largeBuf.authorization = 'Bearer large-ab-secret';
+      largeBuf.note = 'ab-ok';
+
+      const error = new AxiosError('Large ArrayBuffer', 'ERR_TEST', {
+        redact: ['authorization'],
+      });
+      error.payload = largeBuf;
+
+      const inspectedView = error[CUSTOM_INSPECT](10, { maxArrayLength: Infinity });
+      const output = inspect(error, { depth: 10, maxArrayLength: Infinity });
+
+      expect(inspectedView.payload).toBeInstanceOf(ArrayBuffer);
+      expect(inspectedView.payload.byteLength).toBeLessThanOrEqual(256);
+      expect(inspectedView.payload.byteLength).toBeGreaterThan(0);
+      expect(new Uint8Array(inspectedView.payload, 0, 4)).toEqual(
+        new Uint8Array([0xaa, 0xbb, 0xcc, 0xdd])
+      );
+      expect(inspectedView.payload.authorization).toBe('[REDACTED ****]');
+      expect(inspectedView.payload.note).toBe('ab-ok');
+
+      expect(output).toContain('ArrayBuffer');
+      expect(output).toContain("authorization: '[REDACTED ****]'");
+      expect(output).toContain("note: 'ab-ok'");
+      expect(output).not.toContain('large-ab-secret');
+
+      // Live ArrayBuffer is not mutated
+      expect(largeBuf.byteLength).toBe(4 * 1024 * 1024);
+      expect(largeBuf.authorization).toBe('Bearer large-ab-secret');
     });
   });
 });

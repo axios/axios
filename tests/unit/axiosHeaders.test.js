@@ -508,6 +508,17 @@ describe('AxiosHeaders', () => {
         );
       });
 
+      it('should decode adjacent escapes at both ends and preserve a dangling escape', () => {
+        const parameters = AxiosHeaders.parseParameters(
+          String.raw`attachment; filename="\a\b.txt\!"; broken="a\b\"`
+        );
+
+        assert.deepStrictEqual({ ...parameters }, {
+          filename: 'ab.txt!',
+          broken: String.raw`"a\b\"`,
+        });
+      });
+
       it('should preserve whitespace inside quotes and support empty quoted values', () => {
         const parameters = AxiosHeaders.parseParameters('text/plain; empty=""; padded=" value "');
 

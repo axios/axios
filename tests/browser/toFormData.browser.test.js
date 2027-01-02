@@ -96,6 +96,33 @@ describe('helpers::toFormData (vitest browser)', () => {
     expect(form.get('nested[arr][0]')).toBe('hello');
   });
 
+  it('serializes a nested FileList like a nested array of files', () => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['first'], 'first.txt'));
+    transfer.items.add(new File(['second'], 'second.txt'));
+    const files = transfer.files;
+
+    const form = toFormData({ profile: { files }, files });
+
+    expect(form.get('profile[files][0]')).toBe(files[0]);
+    expect(form.get('profile[files][1]')).toBe(files[1]);
+    expect(form.getAll('files[]')).toEqual(Array.from(files));
+  });
+
+  it('uses dotted indexes for nested FileLists and skips empty ones', () => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['data'], 'photo.jpg'));
+
+    const form = toFormData(
+      { users: [{ photos: transfer.files }, { photos: new DataTransfer().files }] },
+      null,
+      { dots: true }
+    );
+
+    expect(Array.from(form.keys())).toEqual(['users.0.photos.0']);
+    expect(form.get('users.0.photos.0')).toBe(transfer.files[0]);
+  });
+
   it('appends value whose key ends with [] as separate values with the same key', () => {
     const data = {
       'arr[]': [1, 2, 3],

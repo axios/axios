@@ -45,7 +45,7 @@ export class AxiosHeaders {
 
   clear(matcher?: AxiosHeaderMatcher): boolean;
 
-  normalize(format: boolean): AxiosHeaders;
+  normalize(format?: boolean): AxiosHeaders;
 
   concat(
     ...targets: Array<AxiosHeaders | RawAxiosHeaders | string | undefined | null>

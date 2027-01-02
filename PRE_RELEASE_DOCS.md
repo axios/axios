@@ -20,6 +20,15 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Optional format flag in `AxiosHeaders#normalize`
+
+- **Change:** The TypeScript declarations now match the existing no-argument call.
+- **Source:** [PR #11643](https://github.com/axios/axios/pull/11643).
+- **Status:** Pending.
+- **Docs targets:** `docs/pages/advanced/api-reference.md` and its Spanish, French and Chinese translations.
+- **Required content:** Show `normalize(format?: boolean)` in each AxiosHeaders signature.
+- **Examples:** Both `headers.normalize()` and `headers.normalize(true)` remain valid.
+
 ### Fetch adapter `withCredentials` mapping
 
 - **Change:** With the fetch adapter, a falsy non-string `withCredentials` (`false`, `null`, `0`) now sends `credentials: 'same-origin'`, the same as leaving it unset.

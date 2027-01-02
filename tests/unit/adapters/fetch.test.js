@@ -1,4 +1,4 @@
-import { describe, it, vi } from 'vitest';
+import { describe, it, onTestFinished, vi } from 'vitest';
 import assert from 'assert';
 import {
   startHTTPServer,
@@ -2183,7 +2183,7 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
       }
     });
 
-    it('should send the content headers of a form-data package object when browser globals exist', async () => {
+    it('should send the Content-Type of a form-data package object when browser globals exist', async () => {
       const server = await startHTTPServer(async (req, res) => {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
@@ -2203,12 +2203,17 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           )});
 
           const host = 'localhost:${server.address().port}/';
-          const createForm = () => {
+          const createForm = (wrap = (headers) => headers) => {
             const form = new FormData();
             const getHeaders = form.getHeaders;
             form.append('foo', 'bar');
             form.getHeaders = function () {
-              return { ...getHeaders.call(this), Authorization: 'from form', 'X-Form': 'yes' };
+              return wrap({
+                ...getHeaders.call(this),
+                Authorization: 'from form',
+                'Content-Length': '3',
+                'X-Form': 'yes',
+              });
             };
             return form;
           };
@@ -2219,12 +2224,24 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
             await axios.post('http://' + host, createForm(), options),
             await axios.post('http://' + host, createForm(), { ...options, auth }),
             await axios.post('http://user:pass@' + host, createForm(), options),
+            await axios.post('http://' + host, createForm((headers) => new Headers(headers)), options),
           ];
+          const untyped = await axios.post('http://' + host, createForm(), {
+            ...options,
+            headers: { 'Content-Type': false },
+          });
 
-          console.log(JSON.stringify(responses.map((response) => response.data)));
+          console.log(
+            JSON.stringify({
+              results: responses.map((response) => response.data),
+              untyped: untyped.data.headers['content-type'] || null,
+            })
+          );
         `);
 
-        const results = JSON.parse(output);
+        const { results, untyped } = JSON.parse(output);
+
+        assert.strictEqual(untyped, null);
 
         for (const { headers, body } of results) {
           const [, boundary] = /^multipart\/form-data; ?boundary=(.+)$/.exec(
@@ -2233,37 +2250,60 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           assert.ok(body.startsWith(`--${boundary}\r\n`));
           assert.ok(body.includes('name="foo"\r\n\r\nbar\r\n'));
           assert.strictEqual(headers['x-form'], undefined);
+          assert.strictEqual(headers['content-length'], String(Buffer.byteLength(body)));
         }
 
         const basic = `Basic ${Buffer.from('user:pass').toString('base64')}`;
         assert.deepStrictEqual(
           results.map(({ headers }) => headers.authorization),
-          [undefined, undefined, basic, basic]
+          [undefined, undefined, basic, basic, undefined]
         );
       } finally {
         await stopHTTPServer(server);
       }
     });
 
-    it('should reject when the bytes of a form-data package object cannot be allocated', async () => {
-      const failure = new RangeError('Array buffer allocation failed');
-      const size = 300000;
-      const form = new NodeFormData();
-      form.append('file', Buffer.alloc(size), { filename: 'a.bin' });
+    // A form of buffers ends synchronously while it is being read, and a form with a stream value
+    // ends later, in a listener, where a throw would be uncaught.
+    it.each([
+      ['buffer', (bytes) => bytes],
+      [
+        'stream',
+        (bytes) =>
+          new stream.Readable({
+            autoDestroy: false,
+            read() {
+              this.push(bytes);
+              this.push(null);
+            },
+          }),
+      ],
+    ])(
+      'should reject when the bytes of a form-data package object with a %s value cannot be allocated',
+      async (type, createValue) => {
+        const failure = new RangeError('Array buffer allocation failed');
+        const size = 300000;
+        const value = createValue(Buffer.alloc(size));
+        const form = new NodeFormData();
+        form.append('file', value, { filename: 'a.bin' });
 
-      const OriginalUint8Array = globalThis.Uint8Array;
-      let fetchCalls = 0;
+        const OriginalUint8Array = globalThis.Uint8Array;
+        let fetchCalls = 0;
 
-      globalThis.Uint8Array = new Proxy(OriginalUint8Array, {
-        construct(target, args, newTarget) {
-          if (args.length === 1 && args[0] > size) {
-            throw failure;
-          }
-          return Reflect.construct(target, args, newTarget);
-        },
-      });
+        // Not in `finally`, which would not run if the request never settled.
+        onTestFinished(() => {
+          globalThis.Uint8Array = OriginalUint8Array;
+        });
 
-      try {
+        globalThis.Uint8Array = new Proxy(OriginalUint8Array, {
+          construct(target, args, newTarget) {
+            if (args.length === 1 && args[0] > size) {
+              throw failure;
+            }
+            return Reflect.construct(target, args, newTarget);
+          },
+        });
+
         await assert.rejects(
           fetchAxios.post('http://localhost/form', form, {
             env: {
@@ -2275,11 +2315,52 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
           }),
           (err) => err instanceof AxiosError && err.cause === failure
         );
-      } finally {
-        globalThis.Uint8Array = OriginalUint8Array;
+
+        assert.strictEqual(fetchCalls, 0);
+        if (type === 'stream') {
+          assert.strictEqual(value.destroyed, true);
+        }
       }
+    );
+
+    it('should reject when a field after a stream value of a form-data package object cannot be encoded', async () => {
+      const failure = new RangeError('Array buffer allocation failed');
+      const value = new stream.Readable({
+        autoDestroy: false,
+        read() {
+          this.push('content');
+          this.push(null);
+        },
+      });
+      const form = new NodeFormData();
+      form.append('file', value, { filename: 'a.txt' });
+      form.append('field', 'cannot be encoded');
+
+      const encode = TextEncoder.prototype.encode;
+      const spy = vi.spyOn(TextEncoder.prototype, 'encode').mockImplementation(function (text) {
+        if (text === 'cannot be encoded') {
+          throw failure;
+        }
+        return encode.call(this, text);
+      });
+      let fetchCalls = 0;
+
+      onTestFinished(() => spy.mockRestore());
+
+      await assert.rejects(
+        fetchAxios.post('http://localhost/form', form, {
+          env: {
+            fetch: async () => {
+              fetchCalls++;
+              return new Response('ok');
+            },
+          },
+        }),
+        (err) => err instanceof AxiosError && err.cause === failure
+      );
 
       assert.strictEqual(fetchCalls, 0);
+      assert.strictEqual(value.destroyed, true);
     });
 
     it('should keep the cause when a stream value of a form-data package object fails', async () => {

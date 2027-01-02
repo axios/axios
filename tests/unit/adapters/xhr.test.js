@@ -398,3 +398,32 @@ describe('xhr adapter progress listener cleanup', () => {
     }
   );
 });
+
+describe('xhr adapter protocol validation', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it.each([
+    ['leading ASCII space', ' ftp://example.com/file', 'ftp'],
+    ['leading C0 control', '\u0000ftp://example.com/file', 'ftp'],
+    ['leading tab', '\tjavascript:alert(1)', 'javascript'],
+    ['embedded tab in scheme', 'f\ttp://example.com/file', 'ftp'],
+    ['embedded LF in scheme', 'f\ntp://example.com/file', 'ftp'],
+    ['embedded CR in scheme', 'f\rtp://example.com/file', 'ftp'],
+  ])(
+    'rejects unsupported protocol with %s before sending',
+    async (_label, url, expectedProtocol) => {
+      const axios = await importAxiosForPage('http://localhost/index.html');
+      const sendSpy = vi.spyOn(StubXMLHttpRequest.prototype, 'send');
+
+      await expect(axios.get(url, { adapter: 'xhr' })).rejects.toMatchObject({
+        code: axios.AxiosError.ERR_BAD_REQUEST,
+        message: `Unsupported protocol ${expectedProtocol}:`,
+      });
+      expect(sendSpy).not.toHaveBeenCalled();
+    }
+  );
+});

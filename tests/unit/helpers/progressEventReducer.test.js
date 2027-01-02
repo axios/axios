@@ -48,6 +48,53 @@ describe('helpers::progressEventReducer', () => {
     expect(events[0].bytes).toBe(50);
   });
 
+  it.each([NaN, Infinity, -Infinity])(
+    'should ignore a non-finite loaded value (%s) without losing later bytes',
+    (loaded) => {
+      const events = [];
+      const [onProgress] = progressEventReducer((data) => events.push(data), true, Infinity);
+
+      onProgress({ loaded: 10 });
+      onProgress({ loaded });
+      onProgress({ loaded: 30 });
+
+      expect(events.map((event) => event.bytes)).toEqual([10, 20]);
+    }
+  );
+
+  it.each([NaN, Infinity, -Infinity, -1])(
+    'should treat an invalid total (%s) as unknown',
+    (total) => {
+      const events = [];
+      const [onProgress] = progressEventReducer((data) => events.push(data), false, Infinity);
+
+      onProgress({ loaded: 10, lengthComputable: true, total });
+      onProgress({ loaded: 30, lengthComputable: true, total: 50 });
+
+      expect(events[0]).toMatchObject({
+        loaded: 10,
+        total: undefined,
+        lengthComputable: false,
+        progress: undefined,
+      });
+      expect(events[1].bytes).toBe(20);
+    }
+  );
+
+  it('should keep a computable zero total', () => {
+    const events = [];
+    const [onProgress] = progressEventReducer((data) => events.push(data), false, Infinity);
+
+    onProgress({ loaded: 10, lengthComputable: true, total: 0 });
+
+    expect(events[0]).toMatchObject({
+      loaded: 0,
+      total: 0,
+      lengthComputable: true,
+      progress: undefined,
+    });
+  });
+
   it('should clamp negative loaded values to zero', () => {
     const events = [];
     const [onProgress, flush] = progressEventReducer((data) => {

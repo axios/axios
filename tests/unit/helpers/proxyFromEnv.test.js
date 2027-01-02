@@ -170,6 +170,29 @@ describe('helpers::proxyFromEnv', () => {
       assert.strictEqual(getProxyForUrl('http://[::2]:8080/'), 'http://proxy.local:8080');
     });
 
+    it('should match unbracketed IPv6 literals in no_proxy without misparsing a port', () => {
+      process.env.HTTP_PROXY = 'http://proxy.local:8080';
+      process.env.NO_PROXY = '::1,2001:db8::80,2001:DB8::a';
+
+      assert.strictEqual(getProxyForUrl('http://[::1]/'), '');
+      assert.strictEqual(getProxyForUrl('http://[::1]:8080/'), '');
+      assert.strictEqual(getProxyForUrl('http://[2001:db8::80]/'), '');
+      assert.strictEqual(getProxyForUrl('http://[2001:db8::80]:8080/'), '');
+      assert.strictEqual(getProxyForUrl('http://[2001:db8::a]/'), '');
+      assert.strictEqual(getProxyForUrl('http://[::2]/'), 'http://proxy.local:8080');
+      assert.strictEqual(getProxyForUrl('http://example.com:1/'), 'http://proxy.local:8080');
+    });
+
+    it('should respect explicit ports and fail closed on malformed bracketed IPv6 no_proxy entries', () => {
+      process.env.HTTP_PROXY = 'http://proxy.local:8080';
+      process.env.NO_PROXY = '[::1]:8080,[::2]:badport,[::3';
+
+      assert.strictEqual(getProxyForUrl('http://[::1]:8080/'), '');
+      assert.strictEqual(getProxyForUrl('http://[::1]:9090/'), 'http://proxy.local:8080');
+      assert.strictEqual(getProxyForUrl('http://[::2]:8080/'), 'http://proxy.local:8080');
+      assert.strictEqual(getProxyForUrl('http://[::3]:8080/'), 'http://proxy.local:8080');
+    });
+
     it('should ignore proxy variables inherited from Object.prototype', () => {
       Object.prototype.http_proxy = 'http://inherited.local:1';
       Object.prototype.HTTPS_PROXY = 'http://inherited.local:2';

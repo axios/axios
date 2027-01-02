@@ -33,14 +33,14 @@ To create a custom adapter, write a function that accepts a `config` object and 
 
 ```js
 import axios from "axios";
-import { settle } from "axios/unsafe/core/settle.js";
+import settle from "axios/unsafe/core/settle.js";
 
 function myAdapter(config) {
   /**
    * At this point:
    * - config has been merged with defaults
-   * - request transformers have run
    * - request interceptors have run
+   * - request transformers have run
    *
    * The adapter is now responsible for making the request
    * and returning a valid response object.

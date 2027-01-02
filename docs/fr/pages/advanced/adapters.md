@@ -33,14 +33,14 @@ Pour créer un adaptateur personnalisé, écrivez une fonction qui accepte un ob
 
 ```js
 import axios from "axios";
-import { settle } from "axios/unsafe/core/settle.js";
+import settle from "axios/unsafe/core/settle.js";
 
 function myAdapter(config) {
   /**
    * À ce stade :
    * - la configuration a été fusionnée avec les valeurs par défaut
-   * - les transformateurs de requête ont été exécutés
    * - les intercepteurs de requête ont été exécutés
+   * - les transformateurs de requête ont été exécutés
    *
    * L'adaptateur est maintenant responsable de l'exécution de la requête
    * et du retour d'un objet de réponse valide.

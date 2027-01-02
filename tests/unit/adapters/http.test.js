@@ -6143,6 +6143,7 @@ describe('supports http with nodejs', () => {
         res.end(
           JSON.stringify({
             method: req.method,
+            signature: req.headers['x-signature'],
             contentLength: req.headers['content-length'],
             transferEncoding: req.headers['transfer-encoding'],
             body: Buffer.concat(chunks).toString(),
@@ -6333,6 +6334,57 @@ describe('supports http with nodejs', () => {
         assert.strictEqual(data.contentLength, '4');
         assert.strictEqual(data.transferEncoding, undefined);
         assert.strictEqual(config.headers.getContentLength(), '4');
+      });
+    });
+
+    it('keeps a Content-Length set by the caller for a form-data package form', async () => {
+      await withEchoServer(async (client) => {
+        const form = new FormDataLegacy();
+        form.append('field', 'value');
+        const length = String(form.getLengthSync());
+        // A wrong length, to show that the adapter does not use it.
+        form.getLength = (callback) => callback(null, 1);
+
+        const { data, config } = await client.post('/', form, {
+          headers: { 'Content-Length': length },
+        });
+
+        assert.strictEqual(data.contentLength, length);
+        assert.strictEqual(config.headers.getContentLength(), length);
+      });
+    });
+
+    [false, null].forEach((value) => {
+      it(`keeps a Content-Length of ${value} for the next request`, async () => {
+        await withEchoServer(async (client) => {
+          const first = await client.post('/', 'first', { headers: { 'Content-Length': value } });
+          const { data } = await client.request({ ...first.config, data: 'a longer body' });
+
+          assert.strictEqual(first.config.headers.getContentLength(), value);
+          assert.strictEqual(data.body, 'a longer body');
+          assert.strictEqual(data.contentLength, undefined);
+          assert.strictEqual(data.transferEncoding, 'chunked');
+        });
+      });
+    });
+
+    it('sends the headers that paramsSerializer sets', async () => {
+      await withEchoServer(async (client) => {
+        client.interceptors.request.use((config) => {
+          config.paramsSerializer = {
+            serialize: () => {
+              config.headers.set('X-Signature', 'signed');
+              return 'a=1';
+            },
+          };
+          return config;
+        });
+
+        const { data, config } = await client.post('/', 'first', { params: { a: 1 } });
+
+        assert.strictEqual(data.signature, 'signed');
+        assert.strictEqual(data.contentLength, '5');
+        assert.strictEqual(config.headers.hasContentLength(), false);
       });
     });
 

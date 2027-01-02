@@ -3891,6 +3891,82 @@ describe('supports http with nodejs', () => {
     }
   });
 
+  it.each([
+    ['process.env.http_proxy', 'http_proxy', undefined],
+    ['process.env.HTTP_PROXY', 'HTTP_PROXY', undefined],
+    ['the proxy config object', undefined, { password: 'secret' }],
+  ])('should send password-only proxy credentials from %s', async (_, envName, credentials) => {
+    const proxy = await startHTTPServer(
+      (req, res) => {
+        res.end(req.headers['proxy-authorization']);
+      },
+      { port: PROXY_PORT }
+    );
+    const { port } = proxy.address();
+
+    vi.stubEnv('http_proxy', '');
+    vi.stubEnv('HTTP_PROXY', '');
+    if (envName) {
+      vi.stubEnv(envName, `http://:secret@localhost:${port}/`);
+    }
+    vi.stubEnv('no_proxy', '');
+    vi.stubEnv('NO_PROXY', '');
+
+    try {
+      const { data } = await axios.get('http://origin.invalid/', {
+        proxy: credentials && { host: 'localhost', port, ...credentials },
+      });
+
+      assert.strictEqual(data, `Basic ${Buffer.from(':secret').toString('base64')}`);
+    } finally {
+      vi.unstubAllEnvs();
+      await stopHTTPServer(proxy);
+    }
+  });
+
+  it('should keep proxy.auth when the proxy object also has a top-level password', async () => {
+    const proxy = await startHTTPServer(
+      (req, res) => {
+        res.end(req.headers['proxy-authorization']);
+      },
+      { port: PROXY_PORT }
+    );
+
+    try {
+      const { data } = await axios.get('http://origin.invalid/', {
+        proxy: {
+          host: 'localhost',
+          port: proxy.address().port,
+          password: 'ignored',
+          auth: { username: 'user', password: 'pass' },
+        },
+      });
+
+      assert.strictEqual(data, `Basic ${Buffer.from('user:pass').toString('base64')}`);
+    } finally {
+      await stopHTTPServer(proxy);
+    }
+  });
+
+  it('should not replace an explicitly empty proxy.auth with a top-level password', async () => {
+    const proxy = await startHTTPServer(
+      (req, res) => {
+        res.end(req.headers['proxy-authorization'] || 'none');
+      },
+      { port: PROXY_PORT }
+    );
+
+    try {
+      const { data } = await axios.get('http://origin.invalid/', {
+        proxy: { host: 'localhost', port: proxy.address().port, password: 'ignored', auth: '' },
+      });
+
+      assert.strictEqual(data, 'none');
+    } finally {
+      await stopHTTPServer(proxy);
+    }
+  });
+
   describe('when invalid proxy options are provided', () => {
     it('should throw error', async () => {
       const proxy = {

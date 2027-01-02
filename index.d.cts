@@ -88,6 +88,8 @@ declare class AxiosHeaders {
   setContentType(value: ContentType, rewrite?: boolean | AxiosHeaderMatcher): AxiosHeaders;
   getContentType(parser?: RegExp): RegExpExecArray | null;
   getContentType(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
+  getContentType(parser: typeof AxiosHeaders.parseParameters): axios.AxiosHeaderParameters;
+  getContentType(parser: true | AxiosHeaderParser): axios.AxiosHeaderValue;
   hasContentType(matcher?: AxiosHeaderMatcher): boolean;
 
   setContentLength(
@@ -96,16 +98,22 @@ declare class AxiosHeaders {
   ): AxiosHeaders;
   getContentLength(parser?: RegExp): RegExpExecArray | null;
   getContentLength(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
+  getContentLength(parser: typeof AxiosHeaders.parseParameters): axios.AxiosHeaderParameters;
+  getContentLength(parser: true | AxiosHeaderParser): axios.AxiosHeaderValue;
   hasContentLength(matcher?: AxiosHeaderMatcher): boolean;
 
   setAccept(value: axios.AxiosHeaderValue, rewrite?: boolean | AxiosHeaderMatcher): AxiosHeaders;
   getAccept(parser?: RegExp): RegExpExecArray | null;
   getAccept(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
+  getAccept(parser: typeof AxiosHeaders.parseParameters): axios.AxiosHeaderParameters;
+  getAccept(parser: true | AxiosHeaderParser): axios.AxiosHeaderValue;
   hasAccept(matcher?: AxiosHeaderMatcher): boolean;
 
   setUserAgent(value: axios.AxiosHeaderValue, rewrite?: boolean | AxiosHeaderMatcher): AxiosHeaders;
   getUserAgent(parser?: RegExp): RegExpExecArray | null;
   getUserAgent(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
+  getUserAgent(parser: typeof AxiosHeaders.parseParameters): axios.AxiosHeaderParameters;
+  getUserAgent(parser: true | AxiosHeaderParser): axios.AxiosHeaderValue;
   hasUserAgent(matcher?: AxiosHeaderMatcher): boolean;
 
   setContentEncoding(
@@ -132,6 +140,8 @@ declare class AxiosHeaders {
   ): AxiosHeaders;
   getAuthorization(parser?: RegExp): RegExpExecArray | null;
   getAuthorization(matcher?: AxiosHeaderMatcher): axios.AxiosHeaderValue;
+  getAuthorization(parser: typeof AxiosHeaders.parseParameters): axios.AxiosHeaderParameters;
+  getAuthorization(parser: true | AxiosHeaderParser): axios.AxiosHeaderValue;
   hasAuthorization(matcher?: AxiosHeaderMatcher): boolean;
 
   getSetCookie(): string[];

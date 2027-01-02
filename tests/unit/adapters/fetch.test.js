@@ -55,6 +55,26 @@ const createBrokenDOMExceptionLikeError = () =>
   );
 
 describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => {
+  it('keeps a caller-provided CancelToken signal connected after a request settles', async () => {
+    const shared = axios.CancelToken.source();
+    const request = axios.CancelToken.source();
+    const signal = shared.token.toAbortSignal();
+
+    await fetchAxios.get('/', {
+      signal,
+      cancelToken: request.token,
+      env: { fetch: async () => new Response('ok') },
+    });
+
+    assert.strictEqual(getEventListeners(signal, 'abort').length, 0);
+    shared.cancel('stop remaining requests');
+    await shared.token.promise;
+
+    assert.strictEqual(signal.aborted, true);
+    assert.strictEqual(signal.reason, shared.token.reason);
+    assert.strictEqual(request.token._listeners.length, 0);
+  });
+
   it('rejects malformed HTTP URLs before fetch normalization and preserves config', async () => {
     for (const url of ['\u0000https:example.com/users', 'h\nttp:example.com/users']) {
       await assert.rejects(

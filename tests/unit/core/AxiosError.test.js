@@ -996,6 +996,35 @@ describe('core::AxiosError', () => {
     });
   });
 
+  it('handles cyclic AxiosHeaders and preserves Set values when redacting config', () => {
+    const headers = new AxiosHeaders({ Authorization: 'Bearer secret', 'X-Ok': '1' });
+    headers.self = headers;
+
+    const foreignSet = vm.runInNewContext(`new Set(['a', { authorization: 'secret' }, 'b'])`);
+    const error = new AxiosError('Boom!', 'ESOMETHING', {
+      headers,
+      tags: new Set(['x', 'y']),
+      foreignSet,
+      redact: ['authorization'],
+    });
+
+    const snapshot = error.toJSON().config;
+    expect(snapshot.headers.Authorization).toBe('[REDACTED ****]');
+    expect(snapshot.headers['X-Ok']).toBe('1');
+    expect(snapshot.headers.self).toBeUndefined();
+    expect(snapshot.tags).toEqual(['x', 'y']);
+    expect(snapshot.foreignSet).toEqual(['a', { authorization: '[REDACTED ****]' }, 'b']);
+
+    const customSet = new Set(['hidden-member']);
+    customSet.toJSON = () => ({ count: customSet.size });
+    const customError = new AxiosError('Boom!', 'ESOMETHING', {
+      customSet,
+      redact: ['authorization'],
+    });
+    expect(customError.toJSON().config.customSet).toBe(customSet);
+    expect(JSON.parse(JSON.stringify(customError)).config.customSet).toEqual({ count: 1 });
+  });
+
   describe('AxiosError.from', () => {
     it('adds config, code, request and response to the wrapped error', () => {
       const error = new Error('Boom!');
@@ -2076,6 +2105,22 @@ describe('core::AxiosError', () => {
 
       const seen = new AxiosError('Boom', 'ECODE', config).toJSON().config.seen;
       expect(seen).toEqual(['[Agent]']);
+    });
+
+    it('serializes objects with a throwing Symbol.toStringTag getter during redact', () => {
+      const hostile = { ok: true, password: 'secret' };
+      Object.defineProperty(hostile, Symbol.toStringTag, {
+        get() {
+          throw new Error('boom');
+        },
+      });
+
+      const json = new AxiosError('Boom', 'ECODE', {
+        hostile,
+        redact: ['password'],
+      }).toJSON();
+
+      expect(json.config.hostile).toEqual({ ok: true, password: '[REDACTED ****]' });
     });
 
     it('labels a custom agent class by its shape and constructor name', () => {

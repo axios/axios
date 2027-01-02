@@ -32,6 +32,8 @@
 
 ## Maintenance
 
+- **Form serialization:** Handle strings, numbers and booleans before checking for dates or binary values in `toFormData`, reducing work for common form fields and query parameters. Serialized values and public types are unchanged. ([#11653](https://github.com/axios/axios/pull/11653))
+
 <!-- Record test-only changes, internal refactors, tooling, dependency updates, and CI changes without a user-visible behavior change here. -->
 
 - **Release tooling - README CDN examples:** `gulp version` now also sets the pinned jsDelivr and unpkg script tags in `README.md` to the version being released, so the examples no longer fall behind between manual updates. Prerelease versions leave the existing examples unchanged. The task fails if either example is missing or malformed, so a release cannot continue with a stale pin. When `npm version` runs the task through its `preversion` script, the README and `lib/env/data.js` now use the new version instead of the one still in `package.json`. The release pull request now includes this README change. No runtime, public API, or type changes. ([#11663](https://github.com/axios/axios/pull/11663))

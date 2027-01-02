@@ -63,6 +63,22 @@ describe('helpers::toFormData', () => {
     assert.ok(formData._streams.length > 0);
   });
 
+  it('should preserve strings and numbers while converting booleans and dates', () => {
+    const formData = createRNFormDataSpy();
+    const date = new Date(0);
+
+    toFormData({ text: '', count: 0, items: ['01', -1, false, date] }, formData);
+
+    assert.deepStrictEqual(formData.calls, [
+      ['text', ''],
+      ['count', 0],
+      ['items[]', '01'],
+      ['items[]', -1],
+      ['items[]', 'false'],
+      ['items[]', date.toISOString()],
+    ]);
+  });
+
   it('should convert a nested object to FormData', () => {
     const data = {
       foo: {

@@ -475,12 +475,11 @@ describe('core::AxiosError', () => {
       defineGetter(data, 'Secret');
       defineGetter(data, 'constructor');
       defineGetter(data.nested, 'secret');
-      defineGetter(data.nested, 'pipe');
       defineGetter(data.items, '1');
 
-      expect(snapshotOf(data, { redact: ['secret', 'pipe', '1'] }).data).toEqual({
+      expect(snapshotOf(data, { redact: ['secret', '1'] }).data).toEqual({
         safe: 'ok',
-        nested: { id: 1, secret: '[REDACTED ****]', pipe: '[REDACTED ****]' },
+        nested: { id: 1, secret: '[REDACTED ****]' },
         items: ['a', '[REDACTED ****]'],
         Secret: '[REDACTED ****]',
       });
@@ -527,6 +526,35 @@ describe('core::AxiosError', () => {
       const body = Object.assign(new Body(), { secret: 'value' });
 
       expect(Object.keys(snapshotOf(body, { redact: ['pipe'] }))).toEqual(['status']);
+    });
+
+    it('omits a value whose redacted pipe is an accessor, without reading it', () => {
+      let reads = 0;
+      const pipe = {
+        enumerable: true,
+        get() {
+          reads++;
+          return () => {};
+        },
+      };
+      class Body {}
+      Object.defineProperty(Body.prototype, 'pipe', pipe);
+      const req = { _header: 'Authorization: Bearer secret-token' };
+      const data = {
+        safe: 'ok',
+        own: Object.defineProperty({ req }, 'pipe', pipe),
+        inherited: Object.assign(new Body(), { req }),
+      };
+
+      expect(snapshotOf(data, { redact: ['pipe'] }).data).toEqual({ safe: 'ok' });
+      expect(reads).toBe(0);
+    });
+
+    it('redacts a pipe field that is plain data', () => {
+      expect(snapshotOf({ id: 1, pipe: 'steel' }, { redact: ['pipe'] }).data).toEqual({
+        id: 1,
+        pipe: '[REDACTED ****]',
+      });
     });
 
     it('omits the response snapshot when reading the response throws', () => {

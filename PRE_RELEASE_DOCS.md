@@ -39,6 +39,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 - **Examples:** `await axios.postForm(url, { name: 'x' }, { adapter: 'fetch' })` sends the fields as `multipart/form-data`. A `form-data` object with `form.append('file', fs.createReadStream(path))` sent with `adapter: 'fetch'` uploads the file after reading it into memory.
 - **Notes:** The HTTP adapter and spec-compliant `FormData` bodies are unchanged. A later change may stream `form-data` objects through the fetch adapter where the runtime supports request streams, instead of reading them into memory first.
 
+### Getters on redacted keys in response snapshots
+
+- **Change:** With `serializeErrorResponse: true`, `error.toJSON()` no longer runs a getter on a key listed in `redact` while walking the response `headers` or `data`.
+- **Source:** [PR #11722](https://github.com/axios/axios/pull/11722); the "Error response snapshots - redacted getters" entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** The `redact` and `serializeErrorResponse` text in the error handling section of `README.md` and in `docs/pages/advanced/error-handling.md`, plus the matching `docs/es`, `docs/fr` and `docs/zh` pages.
+- **Required content:** Replace the sentence "In a response snapshot, getters on masked keys nested in `headers` or `data` still run." Say that those getters do not run, that array indexes listed in `redact` are masked the same way in a response snapshot, and that a custom `toJSON()` on a response value is still called before its result is masked, so it can read those keys itself.
+- **Examples:** None needed.
+- **Notes:** The list of exceptions for the config is unchanged. If `redact` lists `pipe`, a value whose `pipe` is a getter is left out of the snapshot as a possible stream.
+
 ### Proxy `CONNECT` errors
 
 - **Change:** An `https:` request whose proxy `CONNECT` is not answered with `200` rejects with no `error.response`. `error.status` is set when the reply has a readable status line, and left unset for a malformed reply.

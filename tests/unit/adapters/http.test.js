@@ -6394,6 +6394,37 @@ describe('supports http with nodejs', () => {
       });
     });
 
+    it('sends the Accept-Encoding of the retry after the params could not be serialized', async () => {
+      await withEchoServer(async (client) => {
+        const error = await client
+          .post('/', 'first', {
+            params: { a: 1 },
+            paramsSerializer: {
+              serialize: () => {
+                throw new Error('cannot serialize');
+              },
+            },
+            transitional: { advertiseZstdAcceptEncoding: true },
+          })
+          .then(
+            () => assert.fail('should have rejected'),
+            (reason) => reason
+          );
+
+        assert.strictEqual(error.message, 'cannot serialize');
+        assert.strictEqual(error.config.headers.has('Accept-Encoding'), false);
+
+        const { request } = await client.request({
+          ...error.config,
+          paramsSerializer: undefined,
+          transitional: { advertiseZstdAcceptEncoding: false },
+        });
+
+        assert.match(request.getHeader('Accept-Encoding'), /gzip/);
+        assert.doesNotMatch(request.getHeader('Accept-Encoding'), /zstd/);
+      });
+    });
+
     it('keeps the other headers the adapter adds on the response config', async () => {
       await withEchoServer(async (client) => {
         const form = new FormDataSpecCompliant();

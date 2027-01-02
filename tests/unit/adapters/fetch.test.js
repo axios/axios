@@ -107,6 +107,27 @@ describe.runIf(typeof fetch === 'function')('supports fetch with nodejs', () => 
     }
   });
 
+  it('should return a single set-cookie response header as an array, like the http adapter', async () => {
+    const server = await startHTTPServer((req, res) => {
+      res.setHeader('Set-Cookie', 'session=abc; Path=/');
+      res.end('ok');
+    });
+
+    try {
+      const url = `http://localhost:${server.address().port}/`;
+      const fetchResponse = await axios.get(url, { adapter: 'fetch' });
+      const httpResponse = await axios.get(url, { adapter: 'http' });
+
+      assert.deepStrictEqual(fetchResponse.headers['set-cookie'], ['session=abc; Path=/']);
+      assert.deepStrictEqual(
+        fetchResponse.headers['set-cookie'],
+        httpResponse.headers['set-cookie']
+      );
+    } finally {
+      await stopHTTPServer(server);
+    }
+  });
+
   it('should not use inherited Symbol.iterator for request headers', async ({ skip }) => {
     const server = await startHTTPServer((req, res) => {
       res.setHeader('Content-Type', 'application/json');

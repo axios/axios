@@ -10,12 +10,12 @@ axios.defaults.headers.post["Content-Type"] =
 ```
 
 ::: warning Les en-têtes globaux sont envoyés à chaque hôte
-Si votre application communique avec plus d'un domaine, définir `axios.defaults.headers.common["Authorization"]` enverra le token à **tous** ces domaines, y compris à des APIs tierces que vous ne contrôlez peut-être pas. Utilisez une [instance personnalisée](#valeurs-par-defaut-d-une-instance-personnalisee) avec une `baseURL` limitée pour tout client qui transporte des identifiants.
+Si votre application communique avec plus d'un domaine, définir `axios.defaults.headers.common["Authorization"]` enverra le token à **tous** ces domaines, y compris à des APIs tierces que vous ne contrôlez peut-être pas. Utilisez une [instance personnalisée](#valeurs-par-défaut-dune-instance-personnalisée) avec une `baseURL` limitée pour tout client qui transporte des identifiants.
 :::
 
 ## Valeurs par défaut des en-têtes par méthode
 
-`headers.common` s'applique à toutes les requêtes, tandis que `headers.get`, `headers.post` et les autres noms de méthode en minuscules ne s'appliquent qu'aux requêtes utilisant cette méthode. Ces groupes de valeurs par défaut doivent être des objets simples, des objets à prototype nul ou des instances d'`AxiosHeaders`. Toute autre valeur placée sous l'une de ces clés est traitée comme une valeur d'en-tête littérale ; consultez [En-têtes portant le nom d'une méthode HTTP](/fr/pages/advanced/headers#en-tetes-portant-le-nom-d-une-methode-http).
+`headers.common` s'applique à toutes les requêtes, tandis que `headers.get`, `headers.post` et les autres noms de méthode en minuscules ne s'appliquent qu'aux requêtes utilisant cette méthode. Ces groupes de valeurs par défaut doivent être des objets simples, des objets à prototype nul ou des instances d'`AxiosHeaders`. Toute autre valeur placée sous l'une de ces clés est traitée comme une valeur d'en-tête littérale ; consultez [En-têtes portant le nom d'une méthode HTTP](/fr/pages/advanced/headers#en-têtes-portant-le-nom-dune-méthode-http).
 
 Si vous construisez les valeurs par défaut avec votre propre classe, convertissez l'instance avant de l'affecter comme groupe :
 

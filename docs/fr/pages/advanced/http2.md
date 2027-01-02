@@ -18,7 +18,7 @@ const { data, headers, status } = await axios.post(
 
 ## `http2Options`
 
-Des options natives supplémentaires pour l'appel interne `session.request()` peuvent être passées via l'objet de configuration `http2Options`. Cela inclut également le paramètre personnalisé `sessionTimeout`, qui contrôle la durée (en millisecondes) pendant laquelle une session HTTP/2 inactive est maintenue avant d'être fermée. La valeur par défaut est `1000ms`.
+Des options natives supplémentaires pour l'appel interne `http2.connect()`, y compris les options TLS comme `ca` et `rejectUnauthorized`, peuvent être passées via l'objet de configuration `http2Options`. Cela inclut également le paramètre personnalisé `sessionTimeout`, qui contrôle la durée (en millisecondes) pendant laquelle une session HTTP/2 inactive est maintenue avant d'être fermée. La valeur par défaut est `1000ms`.
 
 ```js
 {
@@ -101,4 +101,4 @@ const { data, headers, status } = await axios.post(
 | `httpVersion` | `number` | `1` | Version du protocole HTTP à utiliser. Définissez à `2` pour activer HTTP/2. |
 | `http2Options.sessionTimeout` | `number` | `1000` | Durée en millisecondes avant qu'une session HTTP/2 inactive soit fermée. |
 
-Toutes les autres options natives de `session.request()` supportées par le module `http2` intégré de Node.js peuvent également être passées dans `http2Options`.
+Toutes les autres options natives de [`http2.connect()`](https://nodejs.org/api/http2.html#http2connectauthority-options-listener) supportées par le module `http2` intégré de Node.js peuvent également être passées dans `http2Options`. Les options propres à chaque requête de `session.request()`, comme `endStream`, ne sont pas appliquées.

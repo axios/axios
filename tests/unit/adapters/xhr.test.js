@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The xhr adapter fixes `isXHRAdapterSupported` and `platform.origin` at module load,
 // so each case stubs the globals first and imports axios into a fresh module registry.
-// The stub fires only readystatechange and loadend with status 0, which is both the
-// Firefox 152 navigation-cancel shape (https://bugzilla.mozilla.org/show_bug.cgi?id=1505389)
-// and the shape of a successful file: read in an environment without responseURL.
+// By default the stub fires readystatechange, load and loadend with status 0, the
+// shape of a successful file: read in an environment without responseURL. Tests
+// override send() to fire loadend without load, the Firefox 152 navigation-cancel
+// shape (https://bugzilla.mozilla.org/show_bug.cgi?id=1505389).
 
 // Use native dispatch semantics, including removal during event delivery.
 const $listeners = Symbol('listeners');
@@ -46,6 +47,7 @@ class StubXMLHttpRequest extends StubEventTarget {
     this.responseText = '';
     this.response = '';
     this.timeout = 0;
+    this.onload = null;
     this.onloadend = null;
     this.onabort = null;
     this.onerror = null;
@@ -81,6 +83,7 @@ class StubXMLHttpRequest extends StubEventTarget {
     this.responseText = responseText;
     this.response = responseText;
     this.onreadystatechange && this.onreadystatechange();
+    this.onload && this.onload();
     this.onloadend && this.onloadend();
   }
 
@@ -88,6 +91,7 @@ class StubXMLHttpRequest extends StubEventTarget {
     setTimeout(() => {
       this.readyState = 4;
       this.onreadystatechange && this.onreadystatechange();
+      this.onload && this.onload();
       this.onloadend && this.onloadend();
     });
   }
@@ -146,6 +150,26 @@ describe('xhr adapter status 0 handling', () => {
       .catch((error) => error);
     expect(reason).toBeInstanceOf(axios.AxiosError);
     expect(reason.code).toBe(axios.AxiosError.ECONNABORTED);
+  });
+
+  it('should reject with ECONNABORTED when loadend fires without load at a 2xx status', async () => {
+    const axios = await importAxiosForPage('http://localhost/index.html');
+    const sendSpy = vi.spyOn(StubXMLHttpRequest.prototype, 'send').mockImplementation(function () {
+      setTimeout(() => {
+        this.readyState = 4;
+        this.status = 200;
+        this.responseText = '';
+        this.onreadystatechange && this.onreadystatechange();
+        this.onloadend && this.onloadend(new Event('loadend'));
+      });
+    });
+    try {
+      const reason = await axios.get('data.json', { adapter: 'xhr' }).catch((error) => error);
+      expect(reason).toBeInstanceOf(axios.AxiosError);
+      expect(reason.code).toBe(axios.AxiosError.ECONNABORTED);
+    } finally {
+      sendSpy.mockRestore();
+    }
   });
 
   it.each([

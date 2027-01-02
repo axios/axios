@@ -36,6 +36,7 @@ class MockXMLHttpRequest extends ProgressEventTarget {
     this.timeout = 0;
     this.withCredentials = false;
     this.onreadystatechange = null;
+    this.onload = null;
     this.onloadend = null;
     this.onabort = null;
     this.onerror = null;
@@ -106,6 +107,7 @@ class MockXMLHttpRequest extends ProgressEventTarget {
     });
 
     queueMicrotask(() => {
+      this.onload && this.onload();
       if (this.onloadend) {
         this.emit('loadend', 'request', {
           loaded: this.responseText.length,

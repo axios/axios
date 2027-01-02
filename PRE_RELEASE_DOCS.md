@@ -20,6 +20,16 @@ Do not store raw diffs or line-number-only instructions here; prefer stable sect
 
 ## Unreleased
 
+### Header inputs in config merging
+
+- **Change:** Headers supplied as a `Headers` object, a `Map`, another entry iterable, or a header string are kept when configs merge, instead of being dropped or replacing default headers. A method header bucket overrides a differently cased `common` header.
+- **Source:** [issue #11677](https://github.com/axios/axios/issues/11677); the "Header merging and error redaction" entry in `PRE_RELEASE_CHANGELOG.md`.
+- **Status:** Pending.
+- **Docs targets:** README request config and headers sections, plus translated docs where they list accepted header shapes.
+- **Required content:** List the accepted header shapes and note that method-specific defaults win over `common` defaults regardless of header casing.
+- **Examples:** `axios.post(url, data, { headers: new Headers({ 'X-Auth': 'secret' }) })` keeps the header.
+- **Notes:** Runtime only for now: `AxiosRequestConfig.headers` does not accept `Headers`, `Map`, entry iterables, or header strings in the typings, so do not document those shapes as typed usage until the declarations are updated.
+
 ### Fetch adapter `withCredentials` mapping
 
 - **Change:** With the fetch adapter, a falsy non-string `withCredentials` (`false`, `null`, `0`) now sends `credentials: 'same-origin'`, the same as leaving it unset.

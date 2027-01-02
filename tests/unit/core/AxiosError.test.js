@@ -40,6 +40,60 @@ describe('core::AxiosError', () => {
     expect(json.response).toBeUndefined();
   });
 
+  it('redacts cyclic AxiosHeaders and Set values without overflowing', () => {
+    const headers = new AxiosHeaders({ a: '1', authorization: 'secret' });
+    headers.self = headers;
+
+    const error = new AxiosError('fail', 'ERR', {
+      headers,
+      tags: new Set(['a', 'b']),
+      redact: ['authorization'],
+    });
+    const json = error.toJSON();
+
+    expect(json.config.headers).toEqual({ a: '1', authorization: '[REDACTED ****]' });
+    expect(json.config.tags).toEqual(['a', 'b']);
+  });
+
+  it('keeps a custom Set toJSON under redaction and does not throw on a spoofed Set', () => {
+    class CustomSet extends Set {
+      toJSON() {
+        return ['custom'];
+      }
+    }
+
+    const custom = new AxiosError('fail', 'ERR', {
+      tags: new CustomSet(['a']),
+      redact: ['authorization'],
+    });
+    expect(custom.toJSON().config.tags.toJSON()).toEqual(['custom']);
+    expect(JSON.stringify(custom.toJSON().config)).toContain('"tags":["custom"]');
+
+    const spoofed = {
+      [Symbol.toStringTag]: 'Set',
+      forEach() {
+        throw new Error('should not run');
+      },
+    };
+    const spoofedError = new AxiosError('fail', 'ERR', { tags: spoofed, redact: ['a'] });
+    expect(() => spoofedError.toJSON()).not.toThrow();
+  });
+
+  it('does not run a polluted Array.prototype.toJSON on redacted snapshots', () => {
+    Array.prototype.toJSON = function () {
+      return 'polluted';
+    };
+    try {
+      const error = new AxiosError('fail', 'ERR', {
+        tags: new Set(['a']),
+        redact: ['authorization'],
+      });
+      expect(JSON.stringify(error.toJSON().config)).toContain('"tags":["a"]');
+    } finally {
+      delete Array.prototype.toJSON;
+    }
+  });
+
   describe('toJSON serializeErrorResponse via config.serializeErrorResponse', () => {
     it('includes a plain response snapshot when opted in', () => {
       const request = { path: '/foo' };
